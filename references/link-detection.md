@@ -2,7 +2,7 @@
 
 Use `scripts/url-rules.js` as the single URL-normalization contract. Feed it only Page-authored comment-body text, body anchors, anchor destinations, and preview-card destinations; exclude author/profile and Facebook interface anchors before calling it.
 
-For `/full-check` and `/auto-update-link`, collect those DOM observations through the shared direct-function reader in `references/direct-dom-reading.md`. Author qualification and URL decisions run on that returned data; they do not require another DOM representation or a destination visit.
+For `/auto-update-link`, collect those DOM observations through the shared direct-function reader in `references/direct-dom-reading.md`. Author qualification and URL decisions run on that returned data; they do not require another DOM representation or a destination visit.
 
 In one DOM read, collect obvious URL candidates from the currently displayed comment-body text and body-level anchors. Accept a simple `http://`, `https://`, `www.`, bare-domain URL, or body-level clickable HTTP(S) destination as soon as it can be normalized locally. A shortened, redirected, tracking, Facebook-wrapped, or Facebook-hosted URL qualifies without resolving or opening it. Use expanded text or preview-card destinations only when no URL is already visible and the comment needs one `Xem thêm` / `See more` expansion.
 

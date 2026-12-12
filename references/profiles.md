@@ -15,7 +15,7 @@ The fixed site is `https://fbtool.site/` in `config/hostinger.json`. Use it with
 node scripts/profile-sync.js prepare CONVERSATION_DIRECTORY RUN_DIRECTORY
 ```
 
-Use a fresh working directory and run `prepare` before starting each new `/stats-fanpage`, `/full-check`, or `/auto-update-link`. The helper reads the active profile from Hostinger and returns the pinned report path and `baseRun`. Treat that API response as the sole report source. A confirmed empty profile returns `-`. An API failure blocks the scan. Use the stored source and journal only when resuming the same run.
+Use a fresh working directory and run `prepare` before starting each new `/stats-fanpage` or `/auto-update-link`. The helper reads the active profile from Hostinger and returns the pinned report path and `baseRun`. Treat that API response as the sole report source. A confirmed empty profile returns `-`. An API failure blocks the scan. Use the stored source and journal only when resuming the same run.
 
 Use explicitly supplied Page URLs when present. Otherwise use the stored `statsScope`, then the stored current Page order and canonical URLs. Ask for URLs only if a measurement has no scope in either place. For `/auto-update-link`, require a stored current report. Store report outputs in the run directory.
 
@@ -25,7 +25,7 @@ Use explicitly supplied Page URLs when present. Otherwise use the stored `statsS
 
 ## Publish after final verification
 
-The skill owner has granted standing authorization to publish the verified JSON from `/stats-fanpage`, `/full-check`, and `/auto-update-link` to the active profile on the fixed Hostinger site. After finalization, run the publish command directly without a separate confirmation in chat. The destination must be the profile already bound to the conversation and verified for that run. Honor a later instruction to keep a report local or pause syncing.
+The skill owner has granted standing authorization to publish the verified JSON from `/stats-fanpage` and `/auto-update-link` to the active profile on the fixed Hostinger site. After finalization, run the publish command directly without a separate confirmation in chat. The destination must be the profile already bound to the conversation and verified for that run. Honor a later instruction to keep a report local or pause syncing.
 
 ```text
 node scripts/profile-sync.js publish CONVERSATION_DIRECTORY PATH_TO_FRESH_DELIVERY_JSON

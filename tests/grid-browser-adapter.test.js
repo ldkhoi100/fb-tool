@@ -193,8 +193,8 @@ test('direct comment data still requires author qualification and retains a load
   assert.deepEqual(pageCommentLinkDecision({...observed, authorQualified: observed.authorId === page.pageId}), {action: 'continue'});
 });
 
-test('all measurement modes pass the same function object and bounded data to page evaluation', async () => {
-  for (const mode of ['stats-fanpage', 'full-check']) {
+test('the measurement adapter passes the same function object and bounded data to page evaluation', async () => {
+  for (const mode of ['stats-fanpage']) {
     const events = [];
     const tab = {goto: async function (url) {assert.equal(arguments.length, 1); events.push(url);}, playwright: {
       evaluate: async (reader, args, options) => {
@@ -212,7 +212,7 @@ test('all measurement modes pass the same function object and bounded data to pa
       }
     }};
     const worker = createDirectGridAdapter({tab, rules, readGrid: readFixture, readArgs: {fixtureCards, waitForFollowers: true}});
-    const result = await runGridQueue([page], [worker], {holdWorkerForCommit: mode === 'full-check', onCommit: () => {events.push('commit');}});
+    const result = await runGridQueue([page], [worker], {onCommit: () => {events.push('commit');}});
     assert.equal(result.results[0].kind, 'committed');
     assert.equal(result.results[0].cards[0].views, 0);
     assert.deepEqual(events, [page.url + '&sk=reels_tab', 'read', 'commit']);
@@ -294,7 +294,7 @@ test('official unavailable and explicit empty results need no wait or alternate 
   }
 });
 
-test('full-check link reads use direct functions while invalid grid shapes remain read errors', async () => {
+test('link reads use direct functions while invalid grid shapes remain read errors', async () => {
   function readLinks(args) {return args.links;}
   const tab = {playwright: {evaluate: async (reader, args) => reader(args)}};
   const worker = createDirectGridAdapter({tab, rules, readGrid: readLinks, readArgs: {links: []}});

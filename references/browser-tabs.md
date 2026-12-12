@@ -1,6 +1,6 @@
 # Facebook task tab lifecycle
 
-Apply this contract to every active command: /stats-fanpage, /full-check, and /auto-update-link.
+Apply this contract to every active command: /stats-fanpage and /auto-update-link.
 
 - Treat maxPageWorkers in config/rules.json as the ceiling for both concurrent workers and the total retained Chrome tabs belonging to Facebook tasks. Count active, idle, blank replacement, and error tabs, including chrome-error tabs whose observed history/title identifies them as Facebook task tabs. Leave unrelated user tabs untouched.
 - Before dispatch, inventory tabs once, retain usable task tabs preferentially, and close task tabs above maxPageWorkers by observed tab ID. Reconcile closure before assigning work. Do not leave excess error tabs outside the worker count.

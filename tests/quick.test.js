@@ -84,18 +84,19 @@ test('current storage baseline does not force an increased Reel back to zero K/H
 });
 
 test('only the current slash workflows remain active', () => {
-  assert.deepEqual(fs.readdirSync(path.join(__dirname, '..', 'slash')).sort(), ['auto-update-link.md', 'full-check.md', 'set-username.md', 'setting.md', 'stats-fanpage.md']);
+  assert.deepEqual(fs.readdirSync(path.join(__dirname, '..', 'slash')).sort(), ['auto-update-link.md', 'set-username.md', 'setting.md', 'stats-fanpage.md']);
   const skill = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
   assert.equal(fs.existsSync(path.join(__dirname, '..', 'slash', 'stats-view.md')), false);
   assert.equal(fs.existsSync(path.join(__dirname, '..', 'slash', 'update-link.md')), false);
-  assert.ok(skill.includes('/stats-fanpage')); assert.ok(skill.includes('/full-check')); assert.ok(skill.includes('/auto-update-link')); assert.ok(skill.includes('/set-username')); assert.ok(skill.includes('/setting'));
+  assert.equal(fs.existsSync(path.join(__dirname, '..', 'slash', 'full-check.md')), false);
+  assert.ok(skill.includes('/stats-fanpage')); assert.ok(skill.includes('/auto-update-link')); assert.ok(skill.includes('/set-username')); assert.ok(skill.includes('/setting'));
+  assert.equal(skill.includes('/full-check'), false);
   assert.equal(skill.includes('/stats-view'), false); assert.equal(skill.includes('/update-link'), false);
 });
 
 test('configured-worker scan accepts the first simple Page link with task tab cleanup', () => {
   const auto = fs.readFileSync(path.join(__dirname, '..', 'slash', 'auto-update-link.md'), 'utf8');
   const stats = fs.readFileSync(path.join(__dirname, '..', 'slash', 'stats-fanpage.md'), 'utf8');
-  const full = fs.readFileSync(path.join(__dirname, '..', 'slash', 'full-check.md'), 'utf8');
   const skill = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
   const stateOutput = fs.readFileSync(path.join(__dirname, '..', 'references', 'state-and-output.md'), 'utf8');
   assert.match(auto, /Xem thêm.*See more/); assert.match(auto, /first obvious URL is enough/i); assert.match(auto, /If no URL is visible.*expand it once/i);
@@ -104,20 +105,17 @@ test('configured-worker scan accepts the first simple Page link with task tab cl
   assert.equal(RULES.maxPageWorkers, 4);
   assert.equal(RULES.statsZeroGridWaitMs, 2000);
   assert.match(auto, /maxPageWorkers/);
-  for (const slash of [stats, full]) assert.match(slash, /references\/grid-readiness\.md/);
+  assert.match(stats, /references\/grid-readiness\.md/);
   assert.match(skill, /references\/grid-readiness\.md/);
   assert.match(stateOutput, /browser-tabs\.md/);
-  for (const text of [skill, auto, stats, full, stateOutput]) assert.match(text, /browser-tabs\.md/);
+  for (const text of [skill, auto, stats, stateOutput]) assert.match(text, /browser-tabs\.md/);
 });
 
-test('measurement commands route browser behavior to the shared runtime contract', () => {
-  for (const command of ['stats-fanpage', 'full-check']) {
-    const slash = fs.readFileSync(path.join(__dirname, '..', 'slash', command + '.md'), 'utf8');
-    assert.ok(slash.includes('references/grid-readiness.md'));
-    assert.ok(slash.includes(command === 'stats-fanpage' ? 'createStatsPacedGridAdapter' : 'createDirectGridAdapter'));
-    if (command === 'stats-fanpage') assert.ok(slash.includes('waitForStatsGrid'));
-    else assert.ok(slash.includes('direct-function DOM reads'));
-  }
+test('measurement command routes browser behavior to the shared runtime contract', () => {
+  const slash = fs.readFileSync(path.join(__dirname, '..', 'slash', 'stats-fanpage.md'), 'utf8');
+  assert.ok(slash.includes('references/grid-readiness.md'));
+  assert.ok(slash.includes('createStatsPacedGridAdapter'));
+  assert.ok(slash.includes('waitForStatsGrid'));
   const grid = fs.readFileSync(path.join(__dirname, '..', 'references', 'grid-readiness.md'), 'utf8');
   assert.ok(grid.includes('scripts/grid-scan-runtime.js'));
   assert.ok(grid.includes('scripts/grid-browser-adapter.js'));
@@ -130,7 +128,7 @@ test('auto-update-link shares direct DOM reading without adopting the measuremen
   assert.ok(auto.includes('references/direct-dom-reading.md'));
   assert.ok(auto.includes('createDirectDomReader'));
   assert.ok(skill.includes('For all commands'));
-  for (const command of ['/stats-fanpage', '/full-check', '/auto-update-link']) assert.ok(shared.includes(command));
+  for (const command of ['/stats-fanpage', '/auto-update-link']) assert.ok(shared.includes(command));
   assert.match(auto, /Do not instantiate the grid adapter/);
   assert.match(auto, /missing\/unrendered control.*not a loaded no-number result/);
   assert.match(auto, /first qualified visible body URL.*✅ immediately/);
@@ -143,7 +141,7 @@ test('all commands use the sealed-state conversation summary', () => {
     reel(3, '103', metric(7000, '7K'), '☣️')
   ], {rawTotals: {pageCount: 1, reelCount: 3, totalViews: 18000}, meta: meta({totalViewsText: '18K', totalViewsDeltaText: '+3,5K'})});
   assert.equal(buildChatSummary(state(report)), 'Cập nhật: 09:00 04-10-2026 (giờ Việt Nam)\nSo với lần trước: Chưa có dữ liệu so sánh\n\nĐã quét đủ 1 Page:\n\n- 3 Reel · 18K Views (Tăng 3,5K)\n- Linked: 1 ✅ · 1 ❌ · 1 ☣️');
-  for (const file of ['stats-fanpage.md', 'full-check.md', 'auto-update-link.md']) {
+  for (const file of ['stats-fanpage.md', 'auto-update-link.md']) {
     assert.match(fs.readFileSync(path.join(__dirname, '..', 'slash', file), 'utf8'), /finalizer's exact `chatSummary`/);
   }
 });
@@ -256,7 +254,7 @@ test('finalizer delivers JSON and the summary by default', () => {
     const saved = state(current([reel(1, '101', metric(6000, '6K'), '☣️')]));
     fs.writeFileSync(input, JSON.stringify(saved));
     const finalize = path.join(__dirname, '../scripts/finalize-state.js');
-    const output = JSON.parse(execFileSync(process.execPath, [finalize, input, base, '/full-check'], {encoding: 'utf8'}));
+    const output = JSON.parse(execFileSync(process.execPath, [finalize, input, base, '/stats-fanpage'], {encoding: 'utf8'}));
     assert.deepEqual(output.deliveryPaths, {statePath: output.statePath});
     assert.equal(output.htmlPath, undefined);
     assert.equal(output.htmlBytes, undefined);
@@ -363,7 +361,7 @@ test('finalizer stores zero K/H when measured Views do not change', () => {
 const accessError = (command, extra = {}) => ({command, pageId: 'p2', pageName: 'Page lỗi', pageUrl: 'https://www.facebook.com/p2', reelId: '202', reelUrl: 'https://www.facebook.com/reel/202', message: 'Bạn hiện không xem được nội dung này', checkedAt: at, ...extra});
 
 test('all slash commands preserve unavailable-content errors in sealed JSON, HTML and chat', () => {
-  for (const command of ['/stats-fanpage', '/full-check', '/auto-update-link']) {
+  for (const command of ['/stats-fanpage', '/stats-fanpage', '/auto-update-link']) {
     const saved = state(current([reel(1, '101', metric(6001, '6K'), '☣️')]), {runErrors: [accessError(command)]});
     assert.deepEqual(saved.runErrors, [accessError(command)]);
     const summary = buildChatSummary(saved);
@@ -386,7 +384,7 @@ test('all-skipped measurement still finalizes a fresh report without a false zer
     const previousCurrent = current([reel(1, '101', metric(6001, '6K'), '☣️')]);
     const previous = state(previousCurrent, {baselines: {full: baselineFromCurrent(previousCurrent)}});
     const next = current([], {checkedAt: '2026-10-04T03:00:00Z', pageOrder: [], pages: {}, rawTotals: {pageCount: 0, reelCount: 0, totalViews: null}});
-    const candidate = {schema: 'facebook_reel_stats', current: next, baselines: {full: baselineFromCurrent(next)}, history: {full: []}, integrity: null, runErrors: [accessError('/full-check', {pageId: 'p1'})]};
+    const candidate = {schema: 'facebook_reel_stats', current: next, baselines: {full: baselineFromCurrent(next)}, history: {full: []}, integrity: null, runErrors: [accessError('/stats-fanpage', {pageId: 'p1'})]};
     const candidatePath = path.join(directory, 'candidate.json'); const statePath = path.join(directory, 'fb_stats_data.json'); const htmlPath = path.join(directory, 'fb_stats_html.html');
     fs.writeFileSync(statePath, JSON.stringify(previous)); fs.writeFileSync(candidatePath, JSON.stringify(candidate));
     const output = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'finalize-state.js'), candidatePath, statePath, htmlPath], {encoding: 'utf8'}));
@@ -410,10 +408,10 @@ test('skipped Page keeps numeric subtotal and compares the same Pages in JSON HT
     before.pageOrder.push('p2'); before.rawTotals = {pageCount: 2, reelCount: 2, totalViews: 10000};
     const previous = state(before, {baselines: {full: baselineFromCurrent(before)}, statsScope: {checkedAt: at, pageOrder: [...before.pageOrder], pages: Object.fromEntries(before.pageOrder.map(id => [id, {name: before.pages[id].name, url: before.pages[id].url}]))}});
     const next = current([reel(1, '101', metric(1500, '1,5K'))], {checkedAt: '2026-10-04T03:00:00Z'});
-    const candidate = {schema: 'facebook_reel_stats', current: next, baselines: {full: baselineFromCurrent(next)}, history: {full: []}, integrity: null, runErrors: [accessError('/full-check')]};
+    const candidate = {schema: 'facebook_reel_stats', current: next, baselines: {full: baselineFromCurrent(next)}, history: {full: []}, integrity: null, statsScope: {...previous.statsScope, checkedAt: next.checkedAt}, runErrors: [accessError('/stats-fanpage')]};
     const source = path.join(directory, 'fb_stats_data.json'), htmlPath = path.join(directory, 'fb_stats_html.html'), input = path.join(directory, 'candidate.json');
     fs.writeFileSync(source, JSON.stringify(previous)); fs.writeFileSync(input, JSON.stringify(candidate));
-    const output = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'finalize-state.js'), input, source, htmlPath, '/full-check'], {encoding: 'utf8'}));
+    const output = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'finalize-state.js'), input, source, htmlPath, '/stats-fanpage'], {encoding: 'utf8'}));
     const saved = validateState(JSON.parse(fs.readFileSync(output.statePath, 'utf8')));
     assert.equal(saved.current.rawTotals.totalViews, 1500);
     assert.equal(saved.current.meta.totalViewsDeltaText, '+500');
@@ -429,8 +427,8 @@ test('skipped Page keeps numeric subtotal and compares the same Pages in JSON HT
     delete saved.runErrors;
     assert.match(buildChatSummary(sealState(saved)), /Cùng 1 Page.*Tăng 500 Views/);
     const finalizeNext = report => {
-      fs.writeFileSync(input, JSON.stringify({schema: 'facebook_reel_stats', current: report, baselines: {full: baselineFromCurrent(report)}, history: {full: []}, integrity: null}));
-      const out = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'finalize-state.js'), input, source, htmlPath, '/full-check'], {encoding: 'utf8'}));
+      fs.writeFileSync(input, JSON.stringify({schema: 'facebook_reel_stats', current: report, baselines: {full: baselineFromCurrent(report)}, history: {full: []}, integrity: null, statsScope: {...previous.statsScope, checkedAt: report.checkedAt}}));
+      const out = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'finalize-state.js'), input, source, htmlPath, '/stats-fanpage'], {encoding: 'utf8'}));
       return JSON.parse(fs.readFileSync(out.statePath, 'utf8'));
     };
     const restored = structuredClone(before); restored.checkedAt = '2026-10-04T04:00:00Z';
@@ -476,7 +474,7 @@ test('legacy skipped report can plot its saved comparison as an approximate prio
     })
   });
   const history = {full: [{checkedAt: '2026-11-26T22:00:00Z', totalViews: 9000000}]};
-  const chart = toDashboard(state(report, {history, runErrors: [accessError('/full-check')]})).chart;
+  const chart = toDashboard(state(report, {history, runErrors: [accessError('/stats-fanpage')]})).chart;
   assert.deepEqual(chart.points.map(point => point.value), [4004100, 4200000]);
   assert.match(chart.points[0].text, /^≈/);
   assert.equal(chart.deltaText, '≈+195,9K');

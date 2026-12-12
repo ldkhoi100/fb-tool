@@ -7,7 +7,7 @@ const {UNCONFIRMED_GRID_COMPLETION, hasUnconfirmedGrid, isLegacyGridComparison, 
 const {statsScopeFromInput} = require('./page-grid-rules');
 const {jsonStateBasePath, versionBasePath, versionedPath, readLatestState, readPreparedState} = require('./state-files');
 
-const commands = new Set(['/stats-fanpage', '/full-check', '/auto-update-link']);
+const commands = new Set(['/stats-fanpage', '/auto-update-link']);
 
 function nextOutputPaths(baseStatePath, baseHtmlPath) {
   let timestamp = Date.now();

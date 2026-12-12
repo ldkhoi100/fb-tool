@@ -194,7 +194,7 @@ test('journal restores exact IDs, skips and link progress after a torn append', 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-snapshots-'));
   t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
   const file = path.join(dir, 'scan.jsonl');
-  const metadata = {runKey: 'run-1', command: '/full-check', sourceRunId: 'source-1', scope: ['a', 'b']};
+  const metadata = {runKey: 'run-1', command: '/stats-fanpage', sourceRunId: 'source-1', scope: ['a', 'b']};
   const journal = createSnapshotJournal(file, metadata);
   const card = {id: '2281893865991209', slot: 0, views: 7600, observedAt: '2026-11-09T00:00:00Z'};
   journal.append([{page: 'a', kind: 'committed', commitPending: true, cards: [card]}, {page: 'b', kind: 'skipped', message: 'Bạn hiện không xem được nội dung này'}]);
@@ -330,7 +330,7 @@ test('checkpoint write failure prevents dispatching the next Page', async () => 
   assert.deepEqual(seen, ['a']);
 });
 
-test('interrupted full-check resumes link pass from saved measurement without rereading grid', async () => {
+test('interrupted hold-worker run resumes from the saved checkpoint without rereading the grid', async () => {
   let disk;
   await assert.rejects(runGridQueue(['a'], [adapter([{cards: cards(5)}])], {holdWorkerForCommit: true, onCheckpoint: async checkpoint => {disk = JSON.stringify(checkpoint);}, onCommit: async () => {throw new Error('interrupted link pass');}}), /interrupted/);
   const resumed = await runGridQueue(['a'], [{navigate: async () => {throw new Error('must not navigate grid');}}], {checkpoint: JSON.parse(disk), holdWorkerForCommit: true, onCommit: async result => {assert.equal(result.cards.length, 5);}});
@@ -407,7 +407,7 @@ test('asynchronous comparisons do not hold a measurement worker idle', async () 
   assert.equal(result.results.length, 2);
 });
 
-test('full-check mode finishes link callback before reusing the worker', async () => {
+test('holdWorkerForCommit finishes the commit callback before reusing the worker', async () => {
   const sequence = [];
   await runGridQueue(['a', 'b'], [{
     navigate: async p => {sequence.push('open-' + p);}, read: async () => ({cards: cards(5)})

@@ -22,7 +22,7 @@ On successful finalization, use the returned `chatSummary` verbatim, publish `de
 
 ## Conversation summary
 
-The finalizer builds `chatSummary` only from the sealed and validated JSON state. Use it unchanged for `/stats-fanpage`, `/full-check` and `/auto-update-link`. The summary starts with the update time in Vietnam time and a comparison line naming the prior measurement time and the Views change:
+The finalizer builds `chatSummary` only from the sealed and validated JSON state. Use it unchanged for `/stats-fanpage` and `/auto-update-link`. The summary starts with the update time in Vietnam time and a comparison line naming the prior measurement time and the Views change:
 
 ```text
 Cập nhật: {HH:mm DD-MM-YYYY} (giờ Việt Nam)
@@ -80,7 +80,7 @@ Rules:
 
 - schema is always facebook_reel_stats; do not add a version field. current.kind and baselines.full.kind are always full.
 - When present, runErrors is a nonempty array of one entry per skipped Page or Page with unconfirmed Reel coverage. command is the invoked slash command; reelId/reelUrl are null for a Page-level entry. Read `unavailable-content.md` for Page skips and `stats-pipeline.md` for coverage notices. Omit runErrors on a clean run. Legacy states without it remain valid.
-- statsScope records only the latest finalized `/stats-fanpage` original input list for the selected Hostinger profile, with its checkedAt, canonical Page IDs in pageOrder, and name/url map. Include skipped Pages. `/full-check` and `/auto-update-link` carry it unchanged. Empty/failed stats runs cannot establish it. Legacy reports may omit it.
+- statsScope records only the latest finalized `/stats-fanpage` original input list for the selected Hostinger profile, with its checkedAt, canonical Page IDs in pageOrder, and name/url map. Include skipped Pages. `/auto-update-link` carries it unchanged. Empty/failed stats runs cannot establish it. Legacy reports may omit it.
 - integrity.payloadHash is SHA-256 of schema + current + baselines + history + runErrors + statsScope (optional fields only when present); runId ends with its first 12 hex characters. Both files must contain the same pair before completion is reported.
 - checkedAt and non-null observedAt use ISO 8601 UTC. The HTML formats the header as HH:mm DD-MM-YYYY in Vietnam time.
 - pageOrder and each reelOrder preserve the verified display order. Verified Reel keys are full numeric IDs; unresolved cards use stable _uN keys and id: null.
@@ -94,7 +94,6 @@ Rules:
 
 - /stats-fanpage: read Followers and the first configured Reel cards directly from sk=reels_tab; compare with baselines.full, derive Views deltas/K-H/Status, preserve confirmed ✅ by exact ID, derive other Linked markers from the shared threshold, append the prior current snapshot to history.full, then replace current and baselines.full.
 - Preserve the measurement comparison note/delta through link-only runs even when clearing runErrors. When measurement coverage changes because of current or previous skipped Pages, compare the common measured Page IDs with `compareMeasuredPages`, retaining numeric subtotals and labeling coverage. For an unrelated input-scope change, clear incompatible aggregate history and use “Không so sánh tổng do danh sách Page thay đổi”. Never count restored/missing Pages as growth or loss.
-- /full-check: perform the same measurement transaction, then inspect Page-authored link content for each eligible Reel. A skipped low-Views ❌ stays ❌; an unchecked Reel preserves its exact-ID marker.
 - /auto-update-link: inspect stored ☣️ records one at a time and change only their Linked marker. It does not read Views, does not append history, does not rewrite baselines, and carries the existing seven history points through the finalizer. A run-local `link-checkpoint.json` outside the report schema carries resume state; checkpoint fields never enter the JSON.
 
 ## Fresh attachment rule

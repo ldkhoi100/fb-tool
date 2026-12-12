@@ -24,7 +24,6 @@ Requires Node.js 18 or newer. No npm install step; the scripts use the Node stan
 - `/stats-fanpage` — measure Followers and Views.
 - `/stats-fanpage: mode: check-name` — measure and verify Fanpage names.
 - `/stats-fanpage: mode: auto-link` — measure, then publish stories for `☣️` Reels and write the part-2 link into the `Link Mới` column.
-- `/full-check` — measure and check Page-authored links.
 - `/auto-update-link` — update Linked markers for stored ☣️ Reels.
 - `/setting: api: ..., excel: ..., sheet: ...` — store the story-publishing configuration on Hostinger.
 - `/link-profile` — link another chat to an existing profile.

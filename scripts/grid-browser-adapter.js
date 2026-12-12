@@ -79,7 +79,7 @@ function createDirectGridAdapter({tab, rules, readGrid, readArgs = {}, navigateP
   };
 }
 
-// Opt-in wrapper: existing /full-check and /auto-update-link paths are unchanged.
+// Opt-in wrapper: the plain adapter and /auto-update-link paths are unchanged.
 function createStatsPacedGridAdapter({pacer, waitForStatsGrid, nameCheckSelectors, ...options}) {
   if (typeof pacer?.run !== 'function' || typeof pacer.stop !== 'function' || typeof pacer.assertActive !== 'function') throw new Error('Share the stats action pacer across workers');
   if (typeof waitForStatsGrid !== 'function') throw new Error('Supply a bounded condition wait for unresolved stats fields');

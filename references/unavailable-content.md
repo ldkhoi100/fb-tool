@@ -1,6 +1,6 @@
 # Confirmed unavailable content — all slash commands
 
-Apply this exception to `/stats-fanpage`, `/full-check`, and `/auto-update-link`, including each Page/Reel navigation, readiness poll, overlay, and link inspection.
+Apply this exception to `/stats-fanpage` and `/auto-update-link`, including each Page/Reel navigation, readiness poll, overlay, and link inspection.
 
 ## Classify the official panel first
 

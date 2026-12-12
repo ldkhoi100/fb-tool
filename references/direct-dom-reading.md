@@ -1,6 +1,6 @@
 # Shared direct-function DOM reading
 
-Use this one DOM-reading method for `/stats-fanpage`, `/full-check`, and `/auto-update-link`. Keep command scope, eligibility and decisions in the slash files; keep measurement scheduling/readiness in grid-readiness.md.
+Use this one DOM-reading method for `/stats-fanpage` and `/auto-update-link`. Keep command scope, eligibility and decisions in the slash files; keep measurement scheduling/readiness in grid-readiness.md.
 
 ## Execution models
 
@@ -13,7 +13,7 @@ Pick the row that matches the available browser API; do not mix them.
 
 ## Shared reader
 
-Use `createDirectDomReader` from `scripts/grid-browser-adapter.js`. It returns `readDom(reader, args)` and passes the original function object directly to `tab.playwright.evaluate(reader, args, options)`. The measurement adapter `createDirectGridAdapter` calls this same reader internally; `/auto-update-link` instantiates it directly, without a grid reader or a measurement request. `/full-check` uses its adapter's `readDom` for the link pass.
+Use `createDirectDomReader` from `scripts/grid-browser-adapter.js`. It returns `readDom(reader, args)` and passes the original function object directly to `tab.playwright.evaluate(reader, args, options)`. The measurement adapter `createDirectGridAdapter` calls this same reader internally; `/auto-update-link` instantiates it directly, without a grid reader or a measurement request.
 
 Define each DOM reader as a self-contained read-only function with an explicit return. Use only the current DOM and its serializable `args`; define parsing helpers inside that function. Pass selectors, canonical Page/Reel identity, exclusions and limits as data. Never capture orchestration variables or helper functions inside the page function. Ground selectors in the current interface; a benchmark's fixed ancestor depth or first matching avatar link is not a reusable comment-body selector.
 
@@ -42,7 +42,7 @@ Use the CommonJS scripts through `require` in the executor when it can operate t
 node scripts/build-browser-scanner.js RUN_DIRECTORY/fb-browser-scanner.mjs
 ```
 
-Import the generated module in the browser **controller**, through a module path or URL supported by that runtime. If it supports data-URL modules and uses a separate filesystem, `node scripts/build-browser-scanner.js --data-url` emits the exact same module for that import. Verify the required named exports are functions in the controller before dispatch. Use `rules` from this module, `createDirectDomReader` for link-only, and the bundled `readConfirmedPageName` for the additional name check in the stats adapter, `createDirectGridAdapter` and `runGridQueue` for full-check, and `createStatsPacedGridAdapter`, `createStatsTabPacer`, `createStatsPacerController` and `runGridQueue` for stats. Wire the same DOM function and structured args into those factories.
+Import the generated module in the browser **controller**, through a module path or URL supported by that runtime. If it supports data-URL modules and uses a separate filesystem, `node scripts/build-browser-scanner.js --data-url` emits the exact same module for that import. Verify the required named exports are functions in the controller before dispatch. Use `rules` from this module, `createDirectDomReader` for link-only, `createDirectGridAdapter` and `runGridQueue` for the base measurement queue, and the bundled `readConfirmedPageName` with `createStatsPacedGridAdapter`, `createStatsTabPacer`, `createStatsPacerController` and `runGridQueue` for stats. Wire the same DOM function and structured args into those factories.
 
 An empty namespace (`exports=[]`, `defaultType=undefined`) from importing a raw CommonJS script is a scanner-loading error. Switch to the built module and retry the import using the same tabs. If the generated module still fails, record the module/controller error and which exports are missing. Keep module loading out of `tab.playwright.evaluate`.
 
