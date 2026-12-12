@@ -1,0 +1,396 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+
+const {site: SITE} = require('../config/hostinger.json');
+
+const PROFILE_KEY = /^[0-9a-f]{64}$/;
+const STORYIFY = 'https://storyify.thenineagency.com/api';
+const GOOGLE_SHEET = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)/;
+const DOC_LINK = /\/document\/d\/([A-Za-z0-9_-]+)/;
+const DOC_TAB = /[?&]tab=([^&#]+)/;
+const CHAPTER = /^(PART|CHAPTER)\s*(\d+)\s*[:.\-\u2013]?\s*(.*)$/i;
+
+const ENTITIES = {amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ldquo: '\u201C', rdquo: '\u201D', lsquo: '\u2018', rsquo: '\u2019', mdash: '\u2014', ndash: '\u2013', hellip: '\u2026'};
+
+function decodeEntities(value) {
+  return String(value)
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
+    .replace(/&([a-z][a-z0-9]*);/gi, (whole, name) => (ENTITIES[name.toLowerCase()] ?? whole));
+}
+
+function stripTags(html) {
+  return decodeEntities(String(html).replace(/<br\s*\/?>/gi, ' ').replace(/<[^>]+>/g, ''))
+    .replace(/\u00A0/g, ' ')
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') { field += '"'; i++; } else { quoted = false; }
+      } else field += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ',') { row.push(field); field = ''; }
+    else if (ch === '\n') { row.push(field); rows.push(row); row = []; field = ''; }
+    else if (ch !== '\r') field += ch;
+  }
+  if (field || row.length) { row.push(field); rows.push(row); }
+  return rows;
+}
+
+function csvToObjects(text) {
+  const rows = parseCsv(text);
+  if (!rows.length) return [];
+  const header = rows[0].map(name => name.trim());
+  return rows.slice(1)
+    .filter(row => row.length > 1 || String(row[0] || '').trim() !== '')
+    .map(row => {
+      const object = {};
+      header.forEach((name, index) => { object[name] = row[index] ?? ''; });
+      return object;
+    });
+}
+
+function normalize(value) {
+  return String(value == null ? '' : value)
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function stripPartPrefix(value) {
+  return String(value || '').replace(/^\s*(?:part|phan)\s*\d+\s*[:.\-\u2013]?\s*/i, '');
+}
+
+function words(value) {
+  return normalize(value).split(' ').filter(Boolean);
+}
+
+function prefixScore(captionWords, candidateText) {
+  const candidate = words(candidateText);
+  let score = 0;
+  while (score < captionWords.length && score < candidate.length && captionWords[score] === candidate[score]) score += 1;
+  return score;
+}
+
+function matchCaption(rows, caption) {
+  const captionWords = words(caption);
+  if (!captionWords.length) return {matched: false, reason: 'empty_caption'};
+  const required = Math.min(15, captionWords.length);
+  const fields = [
+    {key: 'Title Facebook', transform: stripPartPrefix},
+    {key: 'Title', transform: value => value},
+    {key: 'Story mẫu', transform: value => value},
+  ];
+  for (const field of fields) {
+    const hits = [];
+    rows.forEach((row, index) => {
+      const score = prefixScore(captionWords, field.transform(row[field.key] || ''));
+      if (score >= required) {
+        hits.push({
+          stt: String(row.STT || '').trim(),
+          row: index + 2,
+          score,
+          field: field.key,
+          linkMoi: String(row['Link Mới'] || '').trim(),
+          title: String(row.Title || '').slice(0, 120),
+        });
+      }
+    });
+    if (hits.length) {
+      hits.sort((a, b) => b.score - a.score || a.row - b.row);
+      return {matched: true, required, best: hits[0], candidates: hits.slice(0, 5)};
+    }
+  }
+  return {matched: false, required};
+}
+
+function parseDocument(html) {
+  const blocks = [];
+  const pattern = /<p[^>]*>([\s\S]*?)<\/p>/gi;
+  let match;
+  while ((match = pattern.exec(html))) {
+    const text = stripTags(match[1]);
+    if (text) blocks.push(text);
+  }
+  const parts = [];
+  const glued = [];
+  let current = null;
+  for (const text of blocks) {
+    const heading = CHAPTER.exec(text);
+    if (heading) {
+      const title = String(heading[3] || '').trim();
+      const hasSentenceBreak = /\.\s/.test(title);
+      if (title.length <= 90 && !hasSentenceBreak) {
+        current = {number: Number(heading[2]), title, body: []};
+        parts.push(current);
+        continue;
+      }
+      glued.push({number: Number(heading[2]), heading: text.slice(0, 90), reason: 'text_after_title'});
+      current = null;
+      continue;
+    }
+    const inline = /CHAPTER\s+\d+\s*[:.\-\u2013]/i.exec(text);
+    if (inline) {
+      glued.push({number: null, heading: text.slice(inline.index, inline.index + 90), reason: inline.index > 0 ? 'text_before_heading' : 'text_after_title'});
+      current = null;
+      continue;
+    }
+    if (current) current.body.push(text);
+  }
+  return {blocks, parts, glued};
+}
+
+function buildContent(parts) {
+  const out = [];
+  for (const part of parts) {
+    out.push('<p>PART ' + part.number + ' - ' + escapeHtml(part.title) + '</p>');
+    for (const paragraph of part.body) out.push('<p>' + escapeHtml(paragraph) + '</p>');
+  }
+  return out.join('\n');
+}
+
+function readBinding(conversation) {
+  const file = path.join(path.resolve(conversation), 'profile-binding.json');
+  const binding = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (!PROFILE_KEY.test(binding.key || '')) throw new Error('Invalid conversation profile key');
+  if (!/^[a-z0-9]{1,32}$/.test(binding.profile || '')) throw new Error('Conversation has no active profile');
+  return binding;
+}
+
+async function requestJson(url, options, timeout) {
+  const response = await fetch(url, {...options, signal: AbortSignal.timeout(timeout)});
+  const text = await response.text();
+  let body;
+  try { body = JSON.parse(text); } catch { body = {raw: text.slice(0, 300)}; }
+  return {status: response.status, body, text};
+}
+
+async function requestText(url, timeout, allowHtml = false) {
+  const response = await fetch(url, {signal: AbortSignal.timeout(timeout)});
+  const text = await response.text();
+  const looksLikeHtml = /^\s*</.test(text);
+  if (!response.ok || (looksLikeHtml && !allowHtml)) {
+    throw new Error('Source not readable (' + response.status + '): ' + url.slice(0, 90));
+  }
+  if (allowHtml && (/accounts\.google\.com\/ServiceLogin/.test(text) || !/<body/i.test(text))) {
+    throw new Error('Document is not link-shared: ' + url.slice(0, 90));
+  }
+  return text;
+}
+
+async function retryOnce(run) {
+  try {
+    return await run();
+  } catch (error) {
+    if (error && error.noRetry) throw error;
+    return run();
+  }
+}
+
+async function loadSettings(profile, key) {
+  const url = new URL('/api/settings.php', SITE);
+  url.searchParams.set('profile', profile);
+  url.searchParams.set('reveal', '1');
+  const {status, body} = await requestJson(url, {headers: {'X-FB-Profile-Key': key}}, 30000);
+  if (status !== 200 || body.status !== 'settings') throw new Error('Settings unavailable (HTTP ' + status + ')');
+  const settings = body.settings || {};
+  const sheetId = GOOGLE_SHEET.exec(settings.excel || '');
+  if (!settings.api) throw new Error('Missing api setting');
+  if (!sheetId) throw new Error('Missing or invalid excel setting');
+  if (!settings.sheet) throw new Error('Missing sheet setting');
+  return {token: settings.api, sheetId: sheetId[1], sheetName: settings.sheet};
+}
+
+async function sheetQuery(sheetId, sheetName, query) {
+  const url = 'https://docs.google.com/spreadsheets/d/' + sheetId + '/gviz/tq?tqx=out:csv&sheet=' +
+    encodeURIComponent(sheetName) + '&tq=' + encodeURIComponent(query);
+  return csvToObjects(await requestText(url, 60000));
+}
+
+async function rowForStt(sheetId, sheetName, stt) {
+  const rows = await sheetQuery(sheetId, sheetName, 'select A,C,D,G,K where A = ' + Number(stt));
+  return rows.length ? rows[0] : null;
+}
+
+async function generateImage(profile, key, prompt) {
+  const url = new URL('/api/image.php', SITE);
+  url.searchParams.set('profile', profile);
+  const call = async () => {
+    const result = await requestJson(url, {
+      method: 'POST',
+      headers: {'X-FB-Profile-Key': key, 'Content-Type': 'application/json'},
+      body: JSON.stringify({prompt, aspect_ratio: '16:9', resolution: '1k'}),
+    }, 180000);
+    if (result.status === 200 && result.body.url) return result.body.url;
+    const error = new Error('Image failed (HTTP ' + result.status + ', ' + (result.body.status || 'unknown') + ')');
+    if (result.status < 500) error.noRetry = true;
+    throw error;
+  };
+  return retryOnce(call);
+}
+
+async function publishStory(token, story, content, imageUrl) {
+  const call = async () => {
+    const result = await requestJson(STORYIFY + '/stories', {
+      method: 'POST',
+      headers: {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Accept: 'application/json'},
+      body: JSON.stringify({title: story, content, status: 'published', image_url: imageUrl}),
+    }, 240000);
+    if (result.status === 201) return result.body;
+    const error = new Error('Publish failed (HTTP ' + result.status + ')');
+    if (result.status < 500) error.noRetry = true;
+    throw error;
+  };
+  return retryOnce(call);
+}
+
+async function publishOne(context, stt) {
+  const timings = {};
+  const row = context.rows ? context.rows.get(String(stt)) : null;
+  const record = row || await rowForStt(context.sheetId, context.sheetName, stt);
+  if (!record) return {stt, status: 'row_not_found'};
+  const linkMoi = String(record['Link Mới'] || '').trim();
+  if (linkMoi) return {stt, status: 'skipped_link_present', linkMoi};
+  const docId = (DOC_LINK.exec(record['Full story'] || '') || [])[1];
+  const tabId = (DOC_TAB.exec(record['Full story'] || '') || [])[1];
+  if (!docId || !tabId) return {stt, status: 'doc_link_invalid'};
+
+  const started = Date.now();
+  const html = await requestText('https://docs.google.com/document/d/' + docId + '/export?format=html&tab=' + encodeURIComponent(tabId), 120000, true);
+  timings.doc = Number(((Date.now() - started) / 1000).toFixed(1));
+  const parsed = parseDocument(html);
+  if (parsed.glued.length) {
+    return {
+      stt,
+      status: 'doc_chapter_fix_required',
+      docId,
+      tabId,
+      glued: parsed.glued,
+      detail: 'Fix the CHAPTER paragraphs in this document tab, then run publish again.',
+    };
+  }
+  if (!parsed.parts.length) return {stt, status: 'no_chapters', docId, tabId};
+  const content = buildContent(parsed.parts);
+  if (context.dryRun) {
+    return {
+      stt,
+      status: 'dry_run',
+      docId,
+      tabId,
+      parts: parsed.parts.length,
+      partTitles: parsed.parts.map(part => part.number + '. ' + part.title),
+      paragraphs: parsed.blocks.length,
+      contentBytes: Buffer.byteLength(content, 'utf8'),
+      timings,
+    };
+  }
+
+  let imageUrl;
+  const imageStarted = Date.now();
+  try { imageUrl = await generateImage(context.profile, context.key, String(record['Prompt image'] || '')); }
+  catch (error) { return {stt, status: 'image_failed', detail: error.message}; }
+  timings.image = Number(((Date.now() - imageStarted) / 1000).toFixed(1));
+  let story;
+  try { story = await publishStory(context.token, record.Title, content, imageUrl); } catch (error) { return {stt, status: 'publish_failed', detail: error.message}; }
+
+  const part2 = (story.parts || []).find(part => Number(part.number) === 2) || (story.parts || [])[0];
+  return {
+    stt,
+    status: 'published',
+    storyId: story.id,
+    parts: (story.parts || []).length,
+    partNumber: part2 ? Number(part2.number) : null,
+    partUrl: part2 ? part2.url : null,
+    partFallback: Boolean(part2 && Number(part2.number) !== 2),
+    imageUrl,
+    title: record.Title,
+    docId,
+    tabId,
+    contentBytes: Buffer.byteLength(content, 'utf8'),
+    timings,
+  };
+}
+
+function parseArgs(argv) {
+  const args = {mode: argv[0], conversation: argv[1], value: argv[2], concurrency: 3, sheetCsv: null, json: null, dryRun: false};
+  for (let i = 3; i < argv.length; i++) {
+    const token = argv[i];
+    if (token === '--concurrency') args.concurrency = Math.max(1, Math.min(3, Number(argv[++i]) || 3));
+    else if (token === '--sheet-csv') args.sheetCsv = argv[++i];
+    else if (token === '--json') args.json = argv[++i];
+    else if (token === '--dry-run') args.dryRun = true;
+  }
+  return args;
+}
+
+async function main() {
+  const args = parseArgs(process.argv.slice(2));
+  if (!args.mode || !args.conversation || !args.value) {
+    throw new Error('Usage: auto-link-publish.js <match|publish> CONVERSATION "<caption|STT,STT>" [--concurrency N] [--sheet-csv FILE] [--json FILE]');
+  }
+  const binding = readBinding(args.conversation);
+  const settings = await loadSettings(binding.profile, binding.key);
+
+  if (args.mode === 'match') {
+    const rows = args.sheetCsv
+      ? csvToObjects(fs.readFileSync(args.sheetCsv, 'utf8'))
+      : await sheetQuery(settings.sheetId, settings.sheetName, 'select A,B,C,E,K');
+    const result = matchCaption(rows, args.value);
+    console.log(JSON.stringify({profile: binding.profile, ...result}, null, 2));
+    return;
+  }
+
+  if (args.mode !== 'publish') throw new Error('Unknown mode: ' + args.mode);
+
+  const stts = String(args.value).split(',').map(value => value.trim()).filter(Boolean);
+  if (!stts.length) throw new Error('At least one STT is required');
+  let rows = null;
+  if (args.sheetCsv) {
+    rows = new Map();
+    csvToObjects(fs.readFileSync(args.sheetCsv, 'utf8')).forEach(row => rows.set(String(row.STT || '').trim(), row));
+  }
+
+  const context = {profile: binding.profile, key: binding.key, token: settings.token, sheetId: settings.sheetId, sheetName: settings.sheetName, rows, dryRun: args.dryRun};
+  const started = Date.now();
+  const results = [];
+  const queue = stts.slice();
+  const worker = async () => {
+    while (queue.length) {
+      const stt = queue.shift();
+      results.push(await publishOne(context, stt));
+    }
+  };
+  await Promise.all(Array.from({length: Math.min(args.concurrency, stts.length)}, worker));
+  results.sort((a, b) => stts.indexOf(String(a.stt)) - stts.indexOf(String(b.stt)));
+
+  const output = {profile: binding.profile, seconds: Number(((Date.now() - started) / 1000).toFixed(1)), results};
+  const text = JSON.stringify(output, null, 2);
+  if (args.json) fs.writeFileSync(args.json, text);
+  console.log(text);
+}
+
+if (require.main === module) {
+  main().catch(error => {
+    console.error(JSON.stringify({status: 'failed', detail: error.message}));
+    process.exit(1);
+  });
+}
+
+module.exports = {parseCsv, csvToObjects, normalize, stripPartPrefix, prefixScore, matchCaption, parseDocument, buildContent};

@@ -1,0 +1,891 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Thống Kê Fanpage</title>
+</head>
+<body>
+<main id="fbStatsDashboard" class="indigo-app" aria-label="Thống Kê Fanpage">
+  <style>
+    :root { font-family: "Avenir Next", "Segoe UI Variable", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color-scheme: light; }
+    * { box-sizing: border-box; }
+    html, body { min-height: 100%; margin: 0; background: #dfe4ef; color: #222746; transition: background-color .25s ease, color .25s ease; }
+    html[data-fb-theme="dark"], html[data-fb-theme="dark"] body { background: #141a29; }
+    button, input, select { font: inherit; }
+    button { cursor: pointer; }
+    [hidden] { display: none !important; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+    .indigo-app { min-height: 100vh; padding: 18px; background: #dfe4ef; color: #222746; }
+    .indigo-app.theme-dark { background: #141a29; color: #e9edf8; }
+    .indigo-app *, .indigo-app *::before, .indigo-app *::after { box-sizing: border-box; }
+    .indigo-shell { max-width: 1540px; margin: 0 auto; overflow: hidden; border: 1px solid #c5cedd; border-radius: 23px; background: #e9edf5; box-shadow: 0 25px 70px rgba(54,62,110,.14); }
+    .indigo-top { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 11px 18px; border-bottom: 1px solid #cdd5e3; background: #edf0f6; }
+    .indigo-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .indigo-brand-mark { display: grid; flex: 0 0 35px; width: 35px; height: 35px; place-items: center; border-radius: 11px; background: #1769e0; color: #fff; font: 700 23px Georgia, serif; box-shadow: 0 5px 14px rgba(23,105,224,.22); }
+    .indigo-top h1 { margin: 0; color: #222746; font-size: 21px; line-height: 1.15; letter-spacing: -.035em; }
+    .indigo-sub { margin-top: 3px; color: #747b98; font-size: 12px; font-weight: 700; }
+    .indigo-top-actions { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+    .indigo-done { display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid #c8ead8; border-radius: 999px; color: #08794b; background: #e8f8ef; font-size: 13px; font-weight: 700; white-space: nowrap; }
+    .indigo-done svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
+    .theme-control { display: flex; align-items: center; gap: 6px; }
+    .theme-emoji { font-size: 15px; line-height: 1; }
+    .theme-toggle { width: 51px; height: 28px; padding: 1px; border: 0; border-radius: 999px; background: #cfdcf2; box-shadow: inset 0 0 0 1px #b7c7e2; transition: background .22s ease, box-shadow .22s ease; }
+    .theme-toggle:focus-visible, .indigo-page-toggle:focus-visible, .indigo-side button:focus-visible, .select-trigger:focus-visible, .select-option:focus-visible, .filter-reset:focus-visible { outline: 3px solid rgba(67,137,237,.3); outline-offset: 2px; }
+    .theme-track { display: block; position: relative; width: 100%; height: 100%; border-radius: inherit; background: #cfdcf2; transition: background .24s ease; }
+    .theme-thumb { display: grid; position: absolute; top: 0; left: 0; width: 24px; height: 24px; place-items: center; border-radius: 50%; background: #eef2f7; box-shadow: 0 2px 6px rgba(31,48,85,.2); font-size: 13px; transition: left .24s cubic-bezier(.2,.75,.25,1), background .24s ease; }
+    .theme-toggle.is-dark { background: #27334d; box-shadow: inset 0 0 0 1px #506183; }
+    .theme-toggle.is-dark .theme-track { background: #27334d; }
+    .theme-toggle.is-dark .theme-thumb { left: 24px; }
+    .indigo-view-controls { display: flex; align-items: center; gap: 10px; }
+    .indigo-layout-toggle { display: grid; position: static; flex: 0 0 38px; width: 38px; height: 38px; place-items: center; padding: 0; border: 1px solid #cbd4e2; border-radius: 11px; background: linear-gradient(145deg, #eef2f8, #dce4f0); color: #5263a1; box-shadow: 0 5px 12px rgba(75,70,150,.12); transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease, background .2s ease; }
+    .indigo-layout-toggle:hover { transform: translateY(-2px) scale(1.04); border-color: #aebde2; background: #e7ebff; box-shadow: 0 8px 17px rgba(75,70,150,.2); }
+    .indigo-layout-toggle:active { transform: translateY(0) scale(.97); }
+    .indigo-layout-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+    .indigo-body { display: grid; grid-template-columns: 208px minmax(0, 1fr); }
+    .indigo-side { grid-column: 1; grid-row: 1; padding: 15px 12px; border-right: 1px solid #cbd4e2; background: #dce2ee; }
+    .rail-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 5px 0 8px; }
+    .rail-label { flex: 1 1 auto; margin: 0; color: #5367ad; font-size: 14px; font-weight: 750; letter-spacing: .1em; text-align: center; text-transform: uppercase; }
+    .rail-label.summary-label { margin-top: 20px; color: #7c55b9; font-weight: 750; }
+    .filter-reset { display: grid; flex: 0 0 30px; width: 30px; height: 30px; place-items: center; padding: 0; border: 1px solid #cbd4e2; border-radius: 9px; background: #eef1f6; color: #5961a1; box-shadow: 0 3px 8px rgba(75,70,150,.09); transition: transform .18s ease, border-color .18s ease, background .18s ease, color .18s ease; }
+    .filter-reset:hover { transform: translateY(-1px) rotate(-12deg); border-color: #aebde2; background: #e7ebff; color: #315fae; }
+    .filter-reset:active { transform: translateY(0) rotate(0) scale(.95); }
+    .filter-reset svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+    .filters { display: grid; gap: 10px; }
+    .filters > .warning-threshold { grid-column: 1 / -1; }
+    .warning-threshold { display: grid; gap: 6px; margin-top: 1px; padding: 8px 9px; border: 1px solid #cbd4e2; border-radius: 12px; background: #eef1f6; color: #53618b; }
+    .warning-threshold-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .warning-threshold-title { color: #5367ad; font-size: 13px; font-weight: 750; line-height: 1.2; }
+    .warning-threshold-value { flex: 0 0 auto; padding: 2px 6px; border: 1px solid #e6bd68; border-radius: 7px; color: #895a00; background: #f4ead7; font-size: 12px; font-weight: 700; line-height: 1; white-space: nowrap; }
+    .warning-threshold input[type="range"] { width: 100%; height: 18px; margin: 0; accent-color: #d6a51f; cursor: ew-resize; }
+    .warning-threshold-help { margin: 0; color: #6b7593; font-size: 11px; font-weight: 600; line-height: 1.3; }
+    .theme-dark .warning-threshold { border-color: #465777; background: #27334a; color: #bfc9df; }
+    .theme-dark .warning-threshold-title { color: #f0ca66; }
+    .theme-dark .warning-threshold-value { border-color: #9b7830; color: #f6d875; background: #423824; }
+    .theme-dark .warning-threshold-help { color: #aab6cf; }
+    .control { width: 100%; min-height: 42px; padding: 0 10px; border: 1px solid #c8d1e0; border-radius: 12px; outline: none; background: #eef1f6; color: #222746; font-size: 14px; font-weight: 700; }
+    .control.search { min-width: 0; font-weight: 500; text-align: center; }
+    .control.search::placeholder { color: #7b83a1; font-weight: 500; opacity: 1; text-align: center; }
+    .control:focus { border-color: #4389ed; box-shadow: 0 0 0 3px rgba(23,105,224,.14); }
+    select.control { appearance: none; -webkit-appearance: none; padding-right: 38px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6' fill='none' stroke='%235c63a5' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 12px center; background-size: 17px; }
+    .select-wrap { position: relative; z-index: 2; min-width: 0; }
+    .select-wrap:focus-within { z-index: 12; }
+    .select-wrap > .native-filter-select { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; border: 0; opacity: 0; pointer-events: none; }
+    .select-trigger { position: relative; display: flex; width: 100%; min-height: 42px; align-items: center; justify-content: space-between; gap: 8px; padding: 0 10px; border: 1px solid #c8d1e0; border-radius: 14px; background: #eef1f6; color: #222746; font-size: 14px; font-weight: 700; text-align: left; transition: border-color .18s ease, box-shadow .18s ease, background .18s ease, transform .18s ease; }
+    .select-trigger::after { content: ''; flex: 0 0 9px; width: 9px; height: 9px; margin: -4px 2px 0 0; border-right: 2px solid #5c63a5; border-bottom: 2px solid #5c63a5; transform: rotate(45deg); transition: transform .2s ease, border-color .2s ease; }
+    .select-trigger:hover { border-color: #aebde2; background: #e7ebf3; transform: translateY(-1px); }
+    .select-trigger[aria-expanded="true"] { border-color: #4389ed; background: #e8edf5; box-shadow: 0 0 0 3px rgba(23,105,224,.12), 0 9px 20px rgba(56,73,137,.1); }
+    .select-trigger[aria-expanded="true"]::after { margin-top: 4px; transform: rotate(225deg); }
+    .select-trigger-label { display: inline-flex; min-width: 0; align-items: center; gap: 7px; overflow: hidden; }
+    .select-trigger-icon, .select-option-icon { display: inline-grid; flex: 0 0 19px; width: 19px; height: 19px; place-items: center; font-size: 16px; line-height: 1; }
+    .select-trigger-text, .select-option-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .select-menu { position: absolute; z-index: 20; top: calc(100% + 7px); right: 0; left: 0; display: grid; gap: 3px; padding: 5px; border: 1px solid #c5d0e2; border-radius: 15px; background: rgba(238,241,246,.98); box-shadow: 0 14px 28px rgba(47,57,107,.17); opacity: 0; visibility: hidden; transform: translateY(-6px) scale(.98); transform-origin: top center; pointer-events: none; transition: opacity .18s ease, visibility .18s ease, transform .2s cubic-bezier(.2,.75,.25,1); }
+    .select-menu.is-open { opacity: 1; visibility: visible; transform: translateY(0) scale(1); pointer-events: auto; }
+    .select-option { display: flex; width: 100%; min-height: 34px; align-items: center; gap: 9px; padding: 6px 8px; border: 0; border-radius: 10px; background: transparent; color: #394266; font-size: 13px; font-weight: 700; line-height: 1.2; text-align: left; transition: background .15s ease, color .15s ease, transform .15s ease; }
+    .select-option:hover, .select-option:focus-visible { background: #e7efff; color: #1b5fba; transform: translateX(1px); }
+    .select-option.is-selected { background: #dce9ff; color: #185db7; box-shadow: inset 3px 0 0 #4389ed; }
+    .filters .btn { display: flex; align-items: center; justify-content: flex-start; gap: 7px; width: 100%; min-height: 40px; padding: 0 10px; border: 1px solid #cbd4e2; border-radius: 11px; background: #eef1f6; color: #222746; font-size: 14px; font-weight: 700; transition: transform .18s ease, box-shadow .18s ease, background .18s ease; }
+    .filters .btn:hover { transform: translateY(-1px); background: #eef0ff; box-shadow: 0 6px 14px rgba(75,70,150,.12); }
+    .button-icon { display: grid; width: 22px; height: 22px; place-items: center; color: #5961a1; }
+    .button-icon svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; }
+    .results { display: flex; width: 100%; min-height: 36px; align-items: center; justify-content: center; margin: 10px 0 0; padding: 6px 8px; border: 1px solid #cbd7f4; border-radius: 11px; color: #53618b; background: #edf5ff; font-size: 13px; font-weight: 700; line-height: 1.35; text-align: center; }
+    .warning-summary { display: flex; width: 100%; min-height: 36px; align-items: center; justify-content: center; margin: 8px 0 0; padding: 6px 8px; border: 1px solid #e6bd68; border-radius: 11px; color: #895a00; background: #f4ead7; font-size: 12px; font-weight: 700; line-height: 1.35; text-align: center; }
+    .indigo-content { grid-column: 2; grid-row: 1; min-width: 0; padding: 16px; background: #e9edf5; }
+    .indigo-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+    .indigo-kpi { min-width: 0; padding: 10px 11px; border: 1px solid #cfd7e4; border-radius: 14px; background: #edf0f5; }
+    .indigo-kpi-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .indigo-kpi .label { overflow: hidden; color: #707795; font-size: 13px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+    .indigo-kpi-icon { display: grid; flex: 0 0 29px; width: 29px; height: 29px; place-items: center; border: 1px solid #cbd7f4; border-radius: 9px; background: #e8edff; font-size: 17px; }
+    .indigo-kpi-icon.followers { border-color: #b8d5ff; color: #2678e8; background: #edf5ff; }
+    .followers-icon { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+    .indigo-kpi .kpi-value { margin-top: 6px; overflow: hidden; color: #222746; font-size: 24px; font-weight: 700; letter-spacing: -.035em; line-height: 1.1; text-overflow: ellipsis; white-space: nowrap; }
+    .indigo-kpi .delta { display: inline-flex; min-height: 21px; align-items: center; margin-top: 5px; padding: 4px 7px; border-radius: 8px; font-size: 12px; font-weight: 700; line-height: 1; }
+    .delta.up { color: #087d53; background: #def5e9; }
+    .delta.down { color: #c44355; background: #fdebed; }
+    .delta-placeholder { display: block; height: 22px; margin-top: 7px; }
+    .indigo-view-chart { position: relative; min-height: 190px; margin-top: 10px; padding: 10px 16px 5px; overflow: hidden; border: 1px solid #c8d1df; border-radius: 16px; background: linear-gradient(160deg, #eef1f6, #dfe5f0); box-shadow: 0 8px 18px rgba(69,75,125,.07); }
+    .indigo-view-chart.is-collapsed { min-height: 0; padding-bottom: 10px; }
+    .indigo-chart-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+    .chart-plot { margin-top: 5px; }
+    .chart-toggle { display: grid; flex: 0 0 32px; width: 32px; height: 32px; place-items: center; padding: 0; border: 1px solid #c5d0e2; border-radius: 9px; color: #5263a1; background: #f4f7fc; }
+    .chart-toggle:hover { background: #e4ecff; }
+    .chart-toggle:focus-visible { outline: 3px solid #4389ed; outline-offset: 2px; }
+    .chart-toggle svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    .chart-head-group { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+    .chart-coverage { color: inherit; font-size: 12px; }
+    .chart-head-label { display: inline-flex; align-items: center; gap: 7px; color: #687398; font-size: 13px; font-weight: 700; }
+    .icon-chip { display: inline-grid; width: 26px; height: 26px; place-items: center; border: 1px solid #cbd7f4; border-radius: 8px; background: #edf5ff; font-size: 15px; line-height: 1; }
+    .chart-total { display: flex; align-items: baseline; gap: 8px; }
+    .chart-total strong { color: #20294d; font-size: 25px; line-height: 1.1; letter-spacing: -.035em; }
+    .chart-total .chart-delta { padding: 3px 7px; border-radius: 8px; color: #10855d; background: #e0f5ea; font-size: 13px; font-weight: 700; line-height: 1; }
+    .chart-total .chart-delta.down { color: #a53043; background: #fbe3e7; }
+    .chart-plot > svg { display: block; width: 100%; height: auto; min-height: 155px; overflow: visible; }
+    .chart-grid line { stroke: #d4dae8; stroke-width: 1; }
+    .chart-axis text, .chart-labels text { fill: #8992ac; font-family: inherit; font-size: 9px; font-weight: 700; }
+    .chart-labels text { text-anchor: middle; }
+    .chart-area { fill: url(#viewsArea); }
+    .chart-line { fill: none; stroke: #4d83dd; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+    .chart-line-draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: indigo-chart-line-draw 1.6s cubic-bezier(.22,.61,.36,1) forwards; }
+    .chart-area-draw { opacity: 0; animation: indigo-chart-area-in .95s ease 1.15s forwards; }
+    .chart-reveal { opacity: 0; animation: indigo-chart-point-in .4s ease forwards; }
+    .chart-hit { cursor: pointer; fill: #e8edf4; stroke: #4d83dd; stroke-width: 2; transform-box: fill-box; transform-origin: center; transition: transform .18s cubic-bezier(.2,.75,.25,1), filter .18s ease; }
+    .chart-hit:hover, .chart-hit:focus { transform: scale(1.55); filter: drop-shadow(0 0 .3rem rgba(77,131,221,.7)); outline: none; }
+    .chart-hit.current { fill: #4d83dd; stroke: #e9eef6; stroke-width: 2.5; }
+    .chart-point-value { fill: #315fae; font-family: inherit; font-size: 11px; font-weight: 700; text-anchor: middle; paint-order: stroke; stroke: #eef1f6; stroke-width: 3px; stroke-linejoin: round; }
+    .chart-empty { display: grid; min-height: 155px; place-items: center; color: #8992ac; font-size: 14px; font-weight: 700; }
+    @keyframes indigo-chart-line-draw { to { stroke-dashoffset: 0; } }
+    @keyframes indigo-chart-area-in { to { opacity: 1; } }
+    @keyframes indigo-chart-point-in { from { opacity: 0; } to { opacity: 1; } }
+    .indigo-chart-tooltip { position: absolute; z-index: 3; left: 0; top: 0; min-width: 116px; padding: 6px 8px; pointer-events: none; border: 1px solid #c9d5ef; border-radius: 10px; background: rgba(24,39,75,.96); box-shadow: 0 8px 20px rgba(20,35,70,.24); color: #fff; opacity: 0; transform: translate(-50%, -112%); transition: opacity .14s, transform .14s; }
+    .indigo-chart-tooltip.visible { opacity: 1; transform: translate(-50%, -124%); }
+    .indigo-chart-tooltip strong, .indigo-chart-tooltip span { display: block; }
+    .indigo-chart-tooltip strong { color: #cbdcff; font-size: 11px; font-weight: 700; }
+    .indigo-chart-tooltip span { margin-top: 2px; font-size: 14px; font-weight: 700; white-space: nowrap; }
+    .indigo-access-errors { margin-top: 14px; padding: 14px; border: 1px solid #d99a45; border-radius: 12px; overflow-wrap: anywhere; }
+    .indigo-access-errors[hidden] { display: none; }
+    .indigo-access-errors h2 { font-size: 16px; margin: 0 0 8px; }
+    .indigo-access-errors p { margin: 8px 0; }
+    .indigo-board { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 14px; margin-top: 14px; transition: gap 560ms cubic-bezier(.22,.61,.36,1); }
+    .indigo-board.is-two-column { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .indigo-board:not(.is-two-column) .indigo-page-head { padding: 13px 15px; }
+    .indigo-board:not(.is-two-column) .indigo-column-head { font-size: 18px; }
+    .indigo-board:not(.is-two-column) .indigo-reel { font-size: 16px; }
+    .indigo-board:not(.is-two-column) .reel-link { font-size: 16px; }
+    .indigo-board:not(.is-two-column) .indigo-kh-cell { font-size: 14px; }
+    .indigo-board:not(.is-two-column) .indigo-status-cell { font-size: 16px; }
+    .indigo-page { container-type: inline-size; min-width: 0; overflow: hidden; border: 1px solid #cfd7e4; border-radius: 16px; background: #edf0f5; will-change: transform; }
+    .indigo-page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 9px; padding: 13px; }
+    .indigo-page-summary { min-width: 0; }
+    .indigo-page-head h3 { margin: 0; overflow: hidden; color: #252b52; font-size: 17px; font-weight: 700; line-height: 1.25; text-overflow: ellipsis; white-space: nowrap; }
+    .fanpage-link { color: inherit; text-decoration: none; text-underline-offset: 3px; }
+    .fanpage-link:hover { color: #276cc8; text-decoration: underline; }
+    .indigo-page-title-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .indigo-page-title-row h3 { flex: 1 1 auto; min-width: 0; }
+    .page-reel-count { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 3px; min-height: 24px; padding: 2px 6px; border: 1px solid #cbd7f4; border-radius: 8px; color: #536fae; background: #edf5ff; font-size: 12px; font-weight: 700; line-height: 1; white-space: nowrap; }
+    .page-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 6px; color: #707795; font-size: 14px; font-weight: 700; }
+    .follower-delta { margin-left: -5px; padding: 2px 4px; border: 1px solid transparent; border-radius: 7px; font-size: 12px; font-weight: 700; line-height: 1; }
+    .follower-delta.up { border-color: #a8dfc4; color: #129265; background: #e2f6ed; }
+    .follower-delta.down { border-color: #f1b8c0; color: #c94b58; background: #fdebed; }
+    .indigo-page-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 7px; }
+    .state-list { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
+    .state-badge, .linked-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; min-height: 30px; padding: 2px 6px; border: 1px solid transparent; border-radius: 9px; font-size: 15px; font-weight: 700; line-height: 1; }
+    .state-badge.warning, .linked-badge.warning { border-color: #efc66f; color: #986000; background: #fff1d8; }
+    .state-badge.linked, .linked-badge.linked { border-color: #a8dfc4; color: #087d53; background: #def5e9; }
+    .state-badge.unlinked, .linked-badge.unlinked { border-color: #f1b8c0; color: #c44355; background: #fdebed; }
+    .page-meta-item { display: inline-flex; align-items: center; gap: 4px; }
+    .page-meta-item .followers-icon { width: 17px; height: 17px; color: #2678e8; stroke-width: 2; }
+    .indigo-page-toggle { display: grid; width: 34px; height: 34px; place-items: center; padding: 0; border: 1px solid #cbd4e2; border-radius: 11px; background: linear-gradient(145deg, #e9edf4, #dce3ef); color: #5961a1; box-shadow: 0 4px 10px rgba(75,70,150,.1); transition: transform .18s ease, box-shadow .18s ease, background .18s ease; }
+    .indigo-page-toggle:hover { transform: translateY(-1px); background: #e7e9ff; box-shadow: 0 7px 15px rgba(75,70,150,.2); }
+    .indigo-page-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+    .indigo-page-body { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .42s cubic-bezier(.22,.61,.36,1), opacity .28s ease; }
+    .indigo-page-body.is-open { grid-template-rows: 1fr; opacity: 1; }
+    .indigo-page-body-inner { min-height: 0; overflow-x: auto; overflow-y: hidden; }
+    .indigo-column-head, .indigo-reel { display: grid; grid-template-columns: 15% 14% 30% 14% 27%; column-gap: 0; min-width: 560px; }
+    .indigo-column-head { align-items: center; padding: 6px 10px; border-top: 1px solid #d3dbe7; border-bottom: 1px solid #d3dbe7; background: #e1e7f1; color: #65708e; font-size: 17px; font-weight: 700; }
+    .indigo-column-head span { display: grid; min-width: 30px; min-height: 30px; padding: 3px; place-items: center; border: 1px solid #c4cfdf; border-radius: 8px; background: #edf1f7; text-align: center; }
+    .indigo-reel { align-items: center; min-height: 60px; padding: 8px 10px; border-top: 1px solid #e7eaf2; color: #242b4d; font-size: 15px; }
+    .indigo-reel:first-child { border-top: 0; }
+    .indigo-reel:hover { background: rgba(77,131,221,.05); }
+    .reel-link { display: block; justify-self: center; color: #276cc8; font-weight: 700; text-align: center; text-decoration: none; }
+    .reel-link:hover { text-decoration: underline; }
+    .linked-cell { display: flex; justify-content: center; }
+    .indigo-view-cell, .indigo-kh-cell, .indigo-status-cell { display: flex; align-items: center; justify-content: center; justify-self: center; width: 100%; min-width: 0; text-align: center; font-variant-numeric: tabular-nums; }
+    .indigo-view-cell { flex-direction: column; gap: 3px; }
+    .indigo-kh-cell { min-height: 27px; padding: 4px 6px; border: 1px solid #cbd7f4; border-radius: 8px; color: #516b9f; background: #e9eef6; font-size: 13px; font-weight: 700; line-height: 1.1; white-space: nowrap; }
+    .indigo-view-line { display: flex; align-items: baseline; justify-content: center; gap: 5px; min-width: 0; }
+    .indigo-view-line strong { display: inline-flex; min-height: 25px; align-items: center; padding: 2px 6px; border: 1px solid #cbd7f4; border-radius: 8px; background: #e9eef6; font-weight: 700; line-height: 1; white-space: nowrap; }
+    .indigo-view-line .metric-delta, .indigo-view-line .metric-delta-placeholder { display: inline-flex; width: 56px; min-width: 56px; min-height: 20px; align-items: center; justify-content: center; text-align: center; }
+    .indigo-status-cell { max-width: 100%; color: #6b7290; font-size: 15px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+    .indigo-board.is-two-column .indigo-column-head, .indigo-board.is-two-column .indigo-reel { grid-template-columns: 15% 14% 27% 14% 30%; }
+    .indigo-status-cell.status-trend { color: #b14ed2; }
+    .indigo-status-cell.status-fast { color: #2d70d6; }
+    .indigo-status-cell.status-good { color: #149366; }
+    .indigo-status-cell.status-light { color: #6a7895; }
+    .indigo-status-cell.status-flat { color: #737b93; }
+    .indigo-status-cell.status-down { color: #d05260; }
+    .indigo-status-cell.status-new { color: #765dc1; }
+    .indigo-status-cell.status-nodata { color: #8a90a9; }
+    .indigo-view-cell.is-trending .indigo-view-line strong, .indigo-view-cell.is-trending + .indigo-kh-cell { color: #c45a16; font-weight: 700; text-shadow: 0 1px 0 rgba(255,255,255,.45); }
+    .indigo-view-cell.is-trending .indigo-view-line strong { border-color: #e7bd83; background: #f6eadb; }
+    .indigo-view-cell.is-trending + .indigo-kh-cell.is-unchanged, .indigo-kh-cell.is-unchanged { border-color: #c9c1f3; color: #6b5aa7; background: #efedff; text-shadow: none; }
+    .metric-delta { min-height: 19px; padding: 2px 5px; border-radius: 7px; font-size: 12px; font-weight: 700; line-height: 1; }
+    .metric-delta.up { color: #129265; background: #e2f6ed; }
+    .metric-delta.down { color: #c94b58; background: #fdebed; }
+    .metric-delta-placeholder { display: block; min-height: 19px; }
+    .indigo-empty { grid-column: 1 / -1; padding: 32px 16px; color: #747b98; text-align: center; font-size: 14px; font-weight: 700; }
+    .theme-dark .indigo-shell { border-color: #35435e; background: #1c2435; box-shadow: 0 25px 70px rgba(0,0,0,.26); }
+    .theme-dark .indigo-top { border-color: #35435e; background: #202a3d; }
+    .theme-dark .indigo-top h1, .theme-dark .indigo-page-head h3, .theme-dark .indigo-kpi .kpi-value { color: #f1f4ff; }
+    .theme-dark .indigo-sub, .theme-dark .rail-label, .theme-dark .indigo-kpi .label, .theme-dark .page-meta { color: #aebbd1; }
+    .theme-dark .rail-label { color: #9fb4eb; font-weight: 750; }
+    .theme-dark .rail-label.summary-label { color: #c6a8f0; font-weight: 750; }
+    .theme-dark .filter-reset { border-color: #4b5f86; background: #27334a; color: #c5d2ec; }
+    .theme-dark .filter-reset:hover { border-color: #6b9ff0; background: #2d3d60; color: #e0e9ff; }
+    .theme-dark .results { border-color: #506a98; color: #c8d5ed; background: #263c5e; }
+    .theme-dark .warning-summary { border-color: #9b7136; color: #ffd083; background: #3a2d25; }
+    .theme-dark .indigo-side { border-color: #35435e; background: #182236; }
+    .theme-dark .control, .theme-dark .filters .btn, .theme-dark .select-trigger { border-color: #3b4965; background: #222c40; color: #e8edf8; }
+    .theme-dark .control.search::placeholder { color: #aebbd1; }
+    .theme-dark select.control { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6' fill='none' stroke='%23aebbd1' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 12px center; background-size: 17px; }
+    .theme-dark .select-trigger::after { border-color: #aebbd1; }
+    .theme-dark .select-trigger[aria-expanded="true"] { border-color: #6b9ff0; background: #263451; }
+    .theme-dark .select-menu { border-color: #465a80; background: rgba(31,43,65,.99); box-shadow: 0 16px 30px rgba(0,0,0,.3); }
+    .theme-dark .select-option { color: #dce5f7; }
+    .theme-dark .select-option:hover, .theme-dark .select-option:focus-visible { background: #31466d; color: #fff; }
+    .theme-dark .select-option.is-selected { background: #294b7d; color: #d8e8ff; box-shadow: inset 3px 0 0 #76a8ff; }
+    .theme-dark .filters .btn:hover { background: #2b3750; }
+    .theme-dark .button-icon, .theme-dark .indigo-page-toggle { color: #c5d2ec; }
+    .theme-dark .indigo-layout-toggle { border-color: #465572; background: linear-gradient(145deg, #2b3750, #202a3e); color: #c5d2ec; box-shadow: 0 5px 12px rgba(0,0,0,.2); }
+    .theme-dark .indigo-layout-toggle:hover { border-color: #6b81ad; background: #35435e; }
+    .theme-dark .indigo-content { background: #1c2435; }
+    .theme-dark .indigo-kpi, .theme-dark .indigo-page { border-color: #3b4964; background: #232d42; }
+    .theme-dark .indigo-kpi-icon { border-color: #4b5f86; background: #2b3855; }
+    .theme-dark .indigo-kpi-icon.followers { border-color: #5b85bd; color: #8fc0ff; background: #263c5e; }
+    .theme-dark .page-reel-count { border-color: #506a98; color: #c8d5ed; background: #263c5e; }
+    .theme-dark .follower-delta.up { border-color: #3b8c69; color: #6fe0b2; background: rgba(35,157,110,.2); }
+    .theme-dark .follower-delta.down { border-color: #96515d; color: #ff9ba6; background: rgba(210,72,91,.2); }
+    .theme-dark .icon-chip { border-color: #506a98; background: #263c5e; }
+    .theme-dark .state-badge.warning, .theme-dark .linked-badge.warning { border-color: #8a6a37; }
+    .theme-dark .state-badge.linked, .theme-dark .linked-badge.linked { border-color: #3b8c69; }
+    .theme-dark .state-badge.unlinked, .theme-dark .linked-badge.unlinked { border-color: #96515d; }
+    .theme-dark .indigo-view-chart { border-color: #3b4b69; background: linear-gradient(160deg, #27334a, #1d273a); box-shadow: 0 8px 18px rgba(0,0,0,.18); }
+    .theme-dark .chart-head-label, .theme-dark .chart-empty { color: #aebbd1; }
+    .theme-dark .chart-total strong { color: #f1f4ff; }
+    .theme-dark .chart-total .chart-delta { color: #6fe0b2; background: rgba(35,157,110,.2); }
+    .theme-dark .chart-total .chart-delta.down { color: #ff9ba6; background: rgba(210,72,91,.2); }
+    .theme-dark .chart-toggle { border-color: #4b5f86; color: #c5d2ec; background: #27334a; }
+    .theme-dark .chart-toggle:hover { background: #354561; }
+    .theme-dark .chart-grid line { stroke: #41516d; }
+    .theme-dark .chart-axis text, .theme-dark .chart-labels text { fill: #9aa9c3; }
+    .theme-dark .chart-point-value { fill: #c8d8ff; stroke: #27334a; }
+    .theme-dark .indigo-column-head { border-color: #3b4963; background: #2a354b; color: #d0d9eb; }
+    .theme-dark .indigo-column-head span { border-color: #4b5f86; background: #25324b; }
+    .theme-dark .indigo-reel { border-color: #37445d; color: #e8edf8; }
+    .theme-dark .indigo-reel:hover { background: rgba(141,183,255,.08); }
+    .theme-dark .reel-link { color: #8db7ff; }
+    .theme-dark .indigo-view-line strong, .theme-dark .indigo-kh-cell { border-color: #4b5f86; background: #25324b; }
+    .theme-dark .indigo-page-toggle { border-color: #465572; background: linear-gradient(145deg, #2b3750, #202a3e); }
+    .theme-dark .indigo-page-toggle:hover { background: #35435e; }
+    .theme-dark .indigo-view-cell.is-trending .indigo-view-line strong, .theme-dark .indigo-view-cell.is-trending + .indigo-kh-cell { color: #ffbd73; text-shadow: 0 1px 0 rgba(0,0,0,.35); }
+    .theme-dark .indigo-view-cell.is-trending .indigo-view-line strong, .theme-dark .indigo-view-cell.is-trending + .indigo-kh-cell { border-color: #8a6338; background: #3a2d25; }
+    .theme-dark .indigo-view-cell.is-trending + .indigo-kh-cell.is-unchanged, .theme-dark .indigo-kh-cell.is-unchanged { border-color: #746aab; color: #c7bff9; background: #393758; text-shadow: none; }
+    .theme-dark .indigo-status-cell.status-trend { color: #d5a2f1; }
+    .theme-dark .metric-delta.up { color: #6fe0b2; background: rgba(35,157,110,.2); }
+    .theme-dark .metric-delta.down { color: #ff9ba6; background: rgba(210,72,91,.2); }
+    @container (max-width: 559px) {
+      .indigo-board .indigo-column-head { display: none; }
+      .indigo-page .indigo-page-body-inner { overflow-x: hidden; }
+      .indigo-board .indigo-page .indigo-reel { min-width: 0; padding: 8px; gap: 6px 8px; grid-template: "reel linked" "views rate" "status status" / minmax(0, 1fr) minmax(0, 1fr); font-size: 13px; }
+      .indigo-board .indigo-reel .reel-link { grid-area: reel; justify-self: start; font-size: 14px; }
+      .indigo-reel .linked-cell { grid-area: linked; justify-content: flex-end; }
+      .indigo-reel .linked-badge { min-width: 24px; min-height: 24px; padding-inline: 3px; font-size: 13px; }
+      .indigo-reel .indigo-view-cell { grid-area: views; align-items: flex-start; }
+      .indigo-view-cell::before { content: 'Views'; color: inherit; font-size: 11px; font-weight: 700; }
+      .indigo-reel .indigo-view-line { width: 100%; justify-content: flex-start; flex-wrap: wrap; gap: 3px; }
+      .indigo-reel .indigo-view-line strong { min-width: 0; max-width: 100%; padding-inline: 4px; white-space: normal; overflow-wrap: anywhere; }
+      .indigo-reel .indigo-view-line .metric-delta { width: auto; min-width: 0; max-width: 100%; padding-inline: 4px; white-space: normal; overflow-wrap: anywhere; }
+      .indigo-reel .metric-delta-placeholder { display: none; }
+      .indigo-board .indigo-reel .indigo-kh-cell { grid-area: rate; flex-direction: column; align-self: start; margin-top: 1px; padding: 3px; font-size: 12px; white-space: normal; overflow-wrap: anywhere; }
+      .indigo-kh-cell::before { content: 'K/H'; font-size: 11px; }
+      .indigo-board .indigo-reel .indigo-status-cell { grid-area: status; justify-content: flex-start; text-align: left; font-size: 12px; }
+    }
+    @container (max-width: 180px) {
+      .indigo-board .indigo-page-head { display: grid; gap: 6px; padding: 8px; }
+      .indigo-page-head .indigo-page-actions { flex-wrap: wrap; justify-content: space-between; }
+      .indigo-page-summary .page-meta { font-size: 11px; overflow-wrap: anywhere; }
+      .indigo-page-summary .page-meta-item { display: inline; min-width: 0; max-width: 100%; }
+      .indigo-page-summary .page-meta-item svg { vertical-align: middle; }
+    }
+    @media (prefers-reduced-motion: reduce) { .chart-line-draw, .chart-area-draw, .chart-reveal { animation: none !important; opacity: 1 !important; stroke-dashoffset: 0 !important; } .indigo-board { transition: none !important; } .indigo-page { transform: none !important; } }
+    @media (max-width: 1120px) { .indigo-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    @media (max-width: 980px) { .indigo-body { grid-template-columns: 1fr; } .indigo-side, .indigo-content { grid-column: auto; grid-row: auto; } .indigo-side { border-right: 0; border-bottom: 1px solid #d2d7e6; } .theme-dark .indigo-side { border-bottom-color: #35435e; } .indigo-side .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } .indigo-board { grid-template-columns: 1fr; } .indigo-board.is-two-column { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } }
+    @media (max-width: 650px) { .indigo-app { padding: 10px; } .indigo-top { align-items: flex-start; flex-direction: column; padding: 10px; } .indigo-top-actions { width: 100%; justify-content: space-between; } .indigo-view-controls { gap: 8px; } .indigo-layout-toggle { flex-basis: 35px; width: 35px; height: 35px; } .indigo-content { padding: 12px; } .indigo-side .filters { gap: 8px; } .filters .btn, .select-trigger { gap: 5px; padding-inline: 7px; font-size: 13px; } .select-trigger-label { gap: 5px; } .select-option-text { white-space: normal; overflow-wrap: anywhere; } .indigo-kpis { grid-template-columns: 1fr 1fr; } .indigo-kpi { padding: 9px 8px; } .indigo-kpi .kpi-value { font-size: 22px; } .indigo-board.is-two-column { gap: 8px; } .indigo-board.is-two-column .indigo-page-head { padding: 10px 8px; } .state-list { max-width: 132px; } }
+  </style>
+
+  <div class="indigo-shell">
+    <header class="indigo-top">
+      <div class="indigo-brand">
+        <span class="indigo-brand-mark" aria-hidden="true">f</span>
+        <div>
+          <h1>Thống Kê Fanpage</h1>
+          <div class="indigo-sub" data-role="checked"></div>
+        </div>
+      </div>
+      <div class="indigo-top-actions">
+        <span class="indigo-done" data-role="done"></span>
+        <div class="indigo-view-controls">
+          <button class="indigo-layout-toggle" data-role="layout-toggle" type="button" aria-label="Lưới 1 cột · Chuyển sang lưới 2 cột" title="Lưới 1 cột · Chuyển sang lưới 2 cột">
+            <span class="button-icon" data-layout-icon="layout-one" aria-hidden="true"></span>
+          </button>
+          <div class="theme-control" aria-label="Chế độ hiển thị">
+            <span class="theme-emoji" aria-hidden="true">☀️</span>
+            <button class="theme-toggle" data-role="theme-toggle" type="button" aria-pressed="false" aria-label="Bật chế độ tối">
+              <span class="theme-track"><span class="theme-thumb" aria-hidden="true">☀️</span></span>
+            </button>
+            <span class="theme-emoji" aria-hidden="true">🌙</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div class="indigo-body">
+      <aside class="indigo-side" aria-label="Bộ lọc">
+        <div class="rail-heading">
+          <h2 class="rail-label">Bộ lọc</h2>
+          <button class="filter-reset" data-role="reset-filters" type="button" aria-label="Reset bộ lọc" title="Reset bộ lọc"><span class="button-icon" data-ui-icon="reset-filters" aria-hidden="true"></span></button>
+        </div>
+        <div class="filters">
+          <label class="sr-only" for="fbSearch">Tìm kiếm</label>
+          <input id="fbSearch" class="control search" data-role="search" type="search" placeholder="Search anything" aria-label="Search anything">
+          <label class="sr-only" for="fbLinkedFilter">Linked</label>
+          <div class="select-wrap">
+            <select id="fbLinkedFilter" class="control" data-role="linked-filter" aria-label="Lọc theo Linked">
+              <option value="all">🔗 Tất cả Linked</option>
+              <option value="linked">✅ Đã Linked</option>
+              <option value="warning">☣️ Cần Linked</option>
+              <option value="unlinked">❌ Chưa Linked</option>
+            </select>
+          </div>
+          <label class="sr-only" for="fbStatusFilter">Status</label>
+          <div class="select-wrap">
+            <select id="fbStatusFilter" class="control" data-role="status-filter" aria-label="Lọc theo Status">
+              <option value="all">📊 Tất cả Status</option>
+              <option value="trend">🔥 Đang xu hướng</option>
+              <option value="fast">🚀 Tăng nhanh</option>
+              <option value="good">↗️ Tăng tốt</option>
+              <option value="light">↗️ Tăng nhẹ</option>
+              <option value="flat">— Chững</option>
+              <option value="down">📉 Giảm</option>
+              <option value="new">🆕 Reel mới</option>
+              <option value="nodata">⚠️ No data</option>
+            </select>
+          </div>
+          <label class="sr-only" for="fbCustomFilter">Filter Custom</label>
+          <div class="select-wrap">
+            <select id="fbCustomFilter" class="control" data-role="custom-filter" aria-label="Filter Custom">
+              <option value="all" data-icon="🎛️">Filter Custom</option>
+              <option value="change" data-icon="↕️">Tăng/Giảm</option>
+              <option value="views-under-100" data-icon="👁️">Dưới 100 Views</option>
+              <option value="views-under-10" data-icon="👁️">Dưới 10 Views</option>
+            </select>
+          </div>
+          <button class="btn" data-role="expand-all" type="button"><span class="button-icon" data-ui-icon="expand-all" aria-hidden="true"></span><span>Mở rộng tất cả</span></button>
+          <button class="btn" data-role="collapse-all" type="button"><span class="button-icon" data-ui-icon="collapse-all" aria-hidden="true"></span><span>Thu gọn tất cả</span></button>
+          <div class="warning-threshold" data-role="warning-threshold">
+            <div class="warning-threshold-head">
+              <span class="warning-threshold-title">Ngưỡng☣️</span>
+              <output class="warning-threshold-value" data-role="warning-threshold-value" for="fbWarningThreshold">5K Views</output>
+            </div>
+            <input id="fbWarningThreshold" data-role="warning-threshold-input" type="range" min="1000" max="10000" step="1000" value="5000" aria-label="Ngưỡng☣️ theo Views">
+            <p class="warning-threshold-help">Views vượt ngưỡng sẽ chuyển từ ❌ sang ☣️.</p>
+          </div>
+        </div>
+        <h2 class="rail-label summary-label">TÓM TẮT</h2>
+        <p class="results" data-role="count" aria-live="polite"></p>
+        <p class="warning-summary" data-role="warning-count" aria-live="polite" hidden></p>
+      </aside>
+
+      <section class="indigo-content">
+        <div class="indigo-kpis" data-role="kpis"></div>
+        <section class="indigo-view-chart" data-role="chart" aria-label="Biểu đồ tổng Views"></section>
+        <section class="indigo-access-errors" data-role="access-errors" role="status" hidden></section>
+        <div class="indigo-board" data-role="pages"></div>
+        <div class="indigo-empty" data-role="empty" hidden>Không có dữ liệu phù hợp với bộ lọc hiện tại.</div>
+      </section>
+    </div>
+  </div>
+
+  <script>__FB_DASHBOARD_RUNTIME__</script>
+  <script>
+    (() => {
+      'use strict';
+      const root = document.getElementById('fbStatsDashboard');
+      const report = __FB_REPORT_DATA__;
+      const runtime = globalThis.FB_DASHBOARD_RUNTIME || {};
+      const countVisibleLinked = runtime.countVisibleLinked || function (rows) {
+        return Array.from(rows || []).reduce((counts, row) => {
+          if (row.hidden) return counts;
+          const kind = ['linked', 'warning', 'unlinked'].includes(row.dataset && row.dataset.linked) ? row.dataset.linked : 'unlinked';
+          counts[kind] += 1;
+          return counts;
+        }, {linked: 0, warning: 0, unlinked: 0});
+      };
+      const clampWarningThreshold = value => Math.min(10000, Math.max(1000, Number(value) || 5000));
+      const defaultFilters = Object.freeze({query: '', linked: 'all', status: 'all', custom: 'all', warningThreshold: clampWarningThreshold(report.warningThresholdViews)});
+      const state = {...defaultFilters, theme: 'light', themeOverride: false, scheduleTheme: null, twoColumns: false};
+      let chartCollapsed = typeof globalThis.matchMedia === 'function' && globalThis.matchMedia('(max-width: 650px)').matches;
+      const role = name => root.querySelector('[data-role="' + name + '"]');
+      const node = (tag, className, text) => {
+        const element = document.createElement(tag);
+        if (className) element.className = className;
+        if (text !== undefined) element.textContent = String(text);
+        return element;
+      };
+      const customSelects = [];
+      const closeCustomSelects = except => customSelects.forEach(item => { if (item !== except) item.close(); });
+      const appendOptionContent = (target, option, classPrefix) => {
+        target.replaceChildren();
+        const icon = String(option.dataset.icon || '').trim();
+        if (icon) target.append(node('span', classPrefix + '-icon', icon));
+        target.append(node('span', classPrefix + '-text', option.textContent));
+      };
+      const setupFilterSelect = select => {
+        const wrap = select.parentElement;
+        if (!wrap) return null;
+        const trigger = node('button', 'select-trigger'); trigger.type = 'button'; trigger.setAttribute('aria-haspopup', 'listbox'); trigger.setAttribute('aria-expanded', 'false'); trigger.setAttribute('aria-controls', select.id + '-menu'); trigger.setAttribute('aria-label', select.getAttribute('aria-label') || 'Bộ lọc');
+        const label = node('span', 'select-trigger-label');
+        const menu = node('div', 'select-menu'); menu.id = select.id + '-menu'; menu.setAttribute('role', 'listbox'); menu.setAttribute('aria-hidden', 'true');
+        const entries = Array.from(select.options).map(option => {
+          const item = node('button', 'select-option'); appendOptionContent(item, option, 'select-option'); item.type = 'button'; item.dataset.value = option.value; item.setAttribute('role', 'option'); item.setAttribute('aria-selected', 'false'); menu.append(item); return {option, item};
+        });
+        function close() { trigger.setAttribute('aria-expanded', 'false'); menu.setAttribute('aria-hidden', 'true'); menu.classList.remove('is-open'); }
+        function open() { closeCustomSelects(api); trigger.setAttribute('aria-expanded', 'true'); menu.setAttribute('aria-hidden', 'false'); menu.classList.add('is-open'); }
+        function update() {
+          const selected = entries.find(entry => entry.option.value === select.value) || entries[0];
+          if (!selected) return;
+          appendOptionContent(label, selected.option, 'select-trigger');
+          entries.forEach(entry => { const active = entry === selected; entry.item.classList.toggle('is-selected', active); entry.item.setAttribute('aria-selected', String(active)); });
+        }
+        const api = {close, trigger, menu};
+        select.classList.add('native-filter-select'); select.setAttribute('aria-hidden', 'true'); select.tabIndex = -1;
+        trigger.append(label); wrap.append(trigger, menu);
+        entries.forEach(entry => entry.item.addEventListener('click', () => { select.value = entry.option.value; select.dispatchEvent(new Event('change', {bubbles: true})); close(); trigger.focus(); }));
+        trigger.addEventListener('click', () => { if (trigger.getAttribute('aria-expanded') === 'true') close(); else open(); });
+        trigger.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); close(); } else if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') { event.preventDefault(); open(); const selected = entries.find(entry => entry.option.value === select.value); if (event.key === 'ArrowDown' && selected) selected.item.focus(); } });
+        select.addEventListener('change', update); update(); customSelects.push(api); return api;
+      };
+      const safeUrl = value => {
+        try {
+          const url = new URL(value);
+          return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : '';
+        } catch (_) { return ''; }
+      };
+      const appendLink = (parent, text, url, className) => {
+        const href = safeUrl(url);
+        const element = node(href ? 'a' : 'span', className, text);
+        if (href) { element.href = href; element.target = '_blank'; element.rel = 'noopener noreferrer'; }
+        parent.append(element);
+        return element;
+      };
+      const iconPaths = {
+        'expand-all': ['M8 9l4-4 4 4', 'M8 15l4 4 4-4'],
+        'collapse-all': ['M8 5l4 4 4-4', 'M8 19l4-4 4 4'],
+        'reset-filters': ['M3 12a9 9 0 1 0 3-6.7', 'M3 4v6h6'],
+        'layout-one': ['M5 6h.01', 'M9 6h10', 'M5 12h.01', 'M9 12h10', 'M5 18h.01', 'M9 18h10'],
+        'layout-two': ['M4 4h6v6H4z', 'M14 4h6v6h-6z', 'M4 14h6v6H4z', 'M14 14h6v6h-6z'],
+        'chevron-up': ['m6 15 6-6 6 6'],
+        'chevron-down': ['m6 9 6 6 6-6'],
+        'check-circle': ['M22 11.08V12a10 10 0 1 1-5.93-9.14', 'm9 11 3 3L22 4']
+      };
+      const svgIcon = (name, className) => {
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true');
+        if (className) svg.setAttribute('class', className);
+        (iconPaths[name] || []).forEach(pathData => {
+          const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+          path.setAttribute('d', pathData); svg.append(path);
+        });
+        return svg;
+      };
+      const followersIcon = (className = 'followers-icon') => {
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', className); svg.setAttribute('aria-label', 'Followers');
+        [['circle', {cx: '9', cy: '8', r: '3'}], ['path', {d: 'M3.5 19c.5-3 2.2-5 5.5-5s5 2 5.5 5'}], ['path', {d: 'M15 5.5a3 3 0 0 1 0 5.8'}], ['path', {d: 'M16 14c2.5.3 4 2 4.5 5'}]].forEach(([tag, attrs]) => {
+          const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
+          Object.entries(attrs).forEach(([key, value]) => element.setAttribute(key, value));
+          svg.append(element);
+        });
+        return svg;
+      };
+      const parseNumericValue = value => {
+        const text = String(value || '').trim().replace(/\s+/g, '');
+        const match = text.match(/^(≈)?([+−-])?(\d+(?:[.,]\d+)?)([KMBT])?$/i);
+        if (!match) return null;
+        const suffix = String(match[4] || '').toUpperCase();
+        const multiplier = ({K: 1e3, M: 1e6, B: 1e9, T: 1e12}[suffix] || 1);
+        const numericPart = match[3].replace(',', '.');
+        const fraction = numericPart.includes('.') ? numericPart.split('.')[1].length : 0;
+        const sign = match[2] === '-' || match[2] === '−' ? -1 : 1;
+        return {target: sign * Number(numericPart) * multiplier, suffix, multiplier, fraction, sign: match[2] || '', approximate: match[1] || '', targetText: String(value).trim()};
+      };
+      const formatNumericValue = (value, spec) => {
+        const scaled = value / spec.multiplier;
+        const rounded = Number(scaled.toFixed(spec.fraction));
+        let text = rounded.toLocaleString('vi-VN', {minimumFractionDigits: spec.fraction, maximumFractionDigits: spec.fraction});
+        if (spec.sign === '+' && value > 0) text = '+' + text;
+        return spec.approximate + text + spec.suffix;
+      };
+      const animateNumericElement = (element, targetText, options = {}) => {
+        const spec = parseNumericValue(targetText);
+        if (!spec) return;
+        const reduced = globalThis.matchMedia && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduced || typeof globalThis.requestAnimationFrame !== 'function') { element.textContent = spec.targetText; return; }
+        const duration = options.duration || 1200;
+        const delay = options.delay || 0;
+        element.textContent = '0';
+        const start = performance.now() + delay;
+        const tick = now => {
+          if (now < start) { globalThis.requestAnimationFrame(tick); return; }
+          const progress = Math.min(1, (now - start) / duration);
+          const eased = 1 - Math.pow(1 - progress, 3);
+          element.textContent = progress >= 1 ? spec.targetText : formatNumericValue(spec.target * eased, spec);
+          if (progress < 1) globalThis.requestAnimationFrame(tick);
+        };
+        globalThis.requestAnimationFrame(tick);
+      };
+      const linkedClass = kind => ({linked: 'linked', warning: 'warning', unlinked: 'unlinked'}[kind] || 'unlinked');
+      const linkedIcon = kind => ({linked: '✅', warning: '☣️', unlinked: '❌'}[kind] || '❌');
+      const statusClass = kind => 'status-' + (['trend', 'fast', 'good', 'light', 'flat', 'down', 'new', 'nodata'].includes(kind) ? kind : 'nodata');
+      const scheduledTheme = () => {
+        try {
+          const parts = new Intl.DateTimeFormat('en-GB', {timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', hourCycle: 'h23'}).formatToParts(new Date());
+          const hour = Number(parts.find(part => part.type === 'hour')?.value);
+          return hour >= 19 || hour < 6 ? 'dark' : 'light';
+        } catch (_) { const hour = new Date().getHours(); return hour >= 19 || hour < 6 ? 'dark' : 'light'; }
+      };
+      const deltaClass = value => {
+        const text = String(value || '').trim();
+        if (text.startsWith('+') || text.startsWith('≈+')) return 'up';
+        if (/^(?:≈\s*)?[-−]/.test(text)) return 'down';
+        return '';
+      };
+      const formatWarningThreshold = value => {
+        const numeric = Number(value); if (!Number.isFinite(numeric)) return '4K';
+        if (numeric >= 1e6) return (numeric / 1e6).toLocaleString('vi-VN', {maximumFractionDigits: 2}) + 'M';
+        if (numeric >= 1e3) return (numeric / 1e3).toLocaleString('vi-VN', {maximumFractionDigits: 2}) + 'K';
+        return Math.round(numeric).toLocaleString('vi-VN');
+      };
+      const belowViews = limit => row => {
+        const raw = row.dataset.viewsRaw;
+        const views = raw?.trim() ? Number(raw) : NaN;
+        return Number.isFinite(views) && views >= 0 && views < limit;
+      };
+      const customFilters = {
+        change: row => row.dataset.change === 'up' || row.dataset.change === 'down',
+        'views-under-100': belowViews(100),
+        'views-under-10': belowViews(10),
+      };
+      const syncWarningRows = () => {
+        root.querySelectorAll('.indigo-reel').forEach(row => {
+          const baseKind = row.dataset.baseLinked || row.dataset.linked || 'unlinked';
+          const views = row.dataset.viewsRaw === '' ? NaN : Number(row.dataset.viewsRaw);
+          const isWarning = baseKind !== 'linked' && Number.isFinite(views) && views > state.warningThreshold;
+          const kind = baseKind === 'linked' ? 'linked' : (isWarning ? 'warning' : 'unlinked');
+          row.dataset.linked = kind;
+          const badge = row.querySelector('.linked-badge');
+          if (badge) { badge.className = 'linked-badge ' + linkedClass(kind); badge.textContent = linkedIcon(kind); }
+        });
+      };
+      const meta = report.meta || {};
+      const summary = report.summary || {};
+      const pages = Array.isArray(report.pages) ? report.pages : [];
+      const chartData = report.chart || {points: []};
+      const accessErrors = Array.isArray(report.runErrors) ? report.runErrors : [];
+      const errorPanel = role('access-errors');
+      errorPanel.hidden = accessErrors.length === 0;
+      if (accessErrors.length) {
+        errorPanel.append(node('h2', '', 'Page bỏ qua / Lỗi truy cập (' + accessErrors.length + ')'));
+        accessErrors.forEach(error => {
+          const item = node('p', '', (error.pageName || error.pageId) + ' · Page ' + error.pageId + ': ');
+          appendLink(item, error.pageUrl, error.pageUrl, '');
+          if (error.reelUrl) { item.append(node('span', '', ' · Reel ' + (error.reelId || '?') + ': ')); appendLink(item, error.reelUrl, error.reelUrl, ''); }
+          item.append(node('span', '', ' — ' + error.message + ' · ' + error.checkedAt));
+          errorPanel.append(item);
+        });
+      }
+      setupFilterSelect(role('linked-filter'));
+      setupFilterSelect(role('status-filter'));
+      setupFilterSelect(role('custom-filter'));
+      root.addEventListener('click', event => { if (!event.target.closest('.select-wrap')) closeCustomSelects(); });
+
+      role('checked').textContent = String(meta.checkedAt || '') + (meta.comparisonText ? ' · ' + meta.comparisonText : '');
+      role('done').append(svgIcon('check-circle'), node('span', '', meta.completionText || 'Đã hoàn tất'));
+      root.querySelectorAll('[data-ui-icon]').forEach(slot => slot.append(svgIcon(slot.dataset.uiIcon)));
+      root.querySelectorAll('[data-layout-icon]').forEach(slot => slot.append(svgIcon(slot.dataset.layoutIcon)));
+
+      const makeDelta = (value, className) => {
+        const text = String(value || '').trim();
+        return text ? node('span', className + ' ' + (deltaClass(text) || ''), text) : node('span', 'delta-placeholder', '');
+      };
+      const renderKpis = () => {
+        const items = [
+          {icon: '📘', label: 'Fanpage', value: meta.pageCountText, delta: meta.pageCountDeltaText},
+          {icon: '🎬', label: 'Reel hiển thị', value: meta.reelCountText, delta: meta.reelCountDeltaText},
+          {followers: true, label: 'Followers', value: summary.followersText || 'No data', delta: summary.followersDeltaText},
+          {icon: meta.totalViewsIcon === '💎' || meta.totalViewsIcon === '📈' ? '🏆' : (meta.totalViewsIcon || '👁️'), label: 'Tổng lượt xem', value: meta.totalViewsText, delta: meta.totalViewsDeltaText},
+        ];
+        const container = role('kpis'); container.replaceChildren();
+        items.forEach((item, index) => {
+          const card = node('article', 'indigo-kpi'); const head = node('div', 'indigo-kpi-head');
+          const iconBox = node('span', 'indigo-kpi-icon' + (item.followers ? ' followers' : ''));
+          if (item.followers) iconBox.append(followersIcon()); else iconBox.textContent = item.icon;
+          head.append(node('span', 'label', item.label), iconBox);
+          const value = node('div', 'kpi-value', item.value || 'No data');
+          const delta = makeDelta(item.delta, 'delta');
+          card.append(head, value, delta); container.append(card);
+          animateNumericElement(value, item.value, {duration: 1600, delay: index * 120});
+          if (item.delta) animateNumericElement(delta, item.delta, {duration: 1250, delay: index * 120 + 140});
+        });
+      };
+      const chartNumber = value => {
+        if (typeof value !== 'number' || !Number.isFinite(value)) return 'No data';
+        const compact = (number, suffix) => Number(number.toFixed(2)).toString().replace('.', ',') + suffix;
+        const absolute = Math.abs(value);
+        const units = [[1e12, 'T'], [1e9, 'B'], [1e6, 'M'], [1e3, 'K']];
+        let index = units.findIndex(([threshold]) => absolute >= threshold);
+        if (index === -1) return Math.round(value).toLocaleString('vi-VN');
+        let [threshold, suffix] = units[index]; let scaled = value / threshold;
+        while (index > 0 && Math.abs(Number(scaled.toFixed(2))) >= 1000) {
+          index -= 1; [threshold, suffix] = units[index]; scaled = value / threshold;
+        }
+        return compact(scaled, suffix);
+      };
+      const svgElement = (tag, attrs) => {
+        const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
+        Object.entries(attrs || {}).forEach(([key, value]) => element.setAttribute(key, String(value)));
+        return element;
+      };
+      const showTooltip = (card, circle, point) => {
+        const tooltip = card.querySelector('.indigo-chart-tooltip'); if (!tooltip) return;
+        const chartRect = card.getBoundingClientRect(); const pointRect = circle.getBoundingClientRect();
+        const left = Math.max(68, Math.min(chartRect.width - 68, pointRect.left - chartRect.left + pointRect.width / 2));
+        tooltip.replaceChildren(node('strong', '', point.label || ''), node('span', '', point.text || chartNumber(point.value)));
+        tooltip.style.left = left + 'px'; tooltip.style.top = Math.max(34, pointRect.top - chartRect.top) + 'px'; tooltip.classList.add('visible');
+      };
+      const hideTooltip = card => { const tooltip = card.querySelector('.indigo-chart-tooltip'); if (tooltip) tooltip.classList.remove('visible'); };
+      const renderChart = () => {
+        const card = role('chart'); card.replaceChildren();
+        const head = node('div', 'indigo-chart-head'); const group = node('div', 'chart-head-group');
+        const chartLabel = node('span', 'chart-head-label'); chartLabel.append(node('span', 'icon-chip', '👁️'), document.createTextNode('Views theo lần thống kê')); group.append(chartLabel);
+        const total = node('div', 'chart-total');
+        const totalValue = node('strong', '', chartData.currentText || 'No data');
+        const deltaText = chartData.deltaText || '';
+        total.append(totalValue);
+        const chartDelta = deltaText ? node('span', 'chart-delta ' + (deltaClass(deltaText) || ''), deltaText) : null;
+        if (chartDelta) total.append(chartDelta);
+        animateNumericElement(totalValue, chartData.currentText, {duration: 1750});
+        if (chartDelta) animateNumericElement(chartDelta, deltaText, {duration: 1300, delay: 170});
+        const plot = node('div', 'chart-plot');
+        plot.id = 'fbViewsChartPlot';
+        const toggle = node('button', 'chart-toggle');
+        toggle.type = 'button';
+        toggle.setAttribute('aria-controls', plot.id);
+        const updateChartToggle = () => {
+          const label = chartCollapsed ? 'Hiện biểu đồ' : 'Ẩn biểu đồ';
+          toggle.setAttribute('aria-expanded', String(!chartCollapsed));
+          toggle.setAttribute('aria-label', label);
+          toggle.title = label;
+          toggle.replaceChildren(svgIcon(chartCollapsed ? 'chevron-down' : 'chevron-up'));
+          plot.hidden = chartCollapsed;
+          card.classList.toggle('is-collapsed', chartCollapsed);
+        };
+        toggle.addEventListener('click', () => {
+          chartCollapsed = !chartCollapsed;
+          hideTooltip(card);
+          updateChartToggle();
+        });
+        updateChartToggle();
+        group.append(total);
+        if (chartData.coverageText) group.append(node('span', 'chart-coverage', chartData.coverageText));
+        head.append(group, toggle); card.append(head, plot);
+        const points = Array.isArray(chartData.points) ? chartData.points.filter(point => typeof point.value === 'number' && Number.isFinite(point.value)) : [];
+        if (!points.length) { plot.append(node('div', 'chart-empty', 'Chưa có đủ mốc Views để so sánh')); return; }
+        const mobileChart = typeof globalThis.matchMedia === 'function' && globalThis.matchMedia('(max-width: 650px)').matches;
+        const width = 760; const height = mobileChart ? 255 : 210; const left = 42; const right = 720; const top = 24; const bottom = mobileChart ? 223 : 182;
+        const maxValue = Math.max(1, ...points.map(point => point.value));
+        const svg = svgElement('svg', {viewBox: '0 0 ' + width + ' ' + height, role: 'img', 'aria-label': 'Views tăng giảm qua các mốc thống kê'});
+        const hasHistory = points.length > 1;
+        const defs = svgElement('defs'); const gradient = svgElement('linearGradient', {id: 'viewsArea', x1: '0', y1: '0', x2: '0', y2: '1'});
+        gradient.append(svgElement('stop', {offset: '0%', 'stop-color': '#5b8ee8', 'stop-opacity': '.34'}), svgElement('stop', {offset: '100%', 'stop-color': '#5b8ee8', 'stop-opacity': '.03'})); defs.append(gradient); svg.append(defs);
+        const grid = svgElement('g', {class: 'chart-grid'}); const axis = svgElement('g', {class: 'chart-axis'});
+        for (let index = 0; index < 5; index += 1) {
+          const y = top + (bottom - top) * index / 4; grid.append(svgElement('line', {x1: left, y1: y, x2: right, y2: y}));
+          const label = svgElement('text', {x: 3, y: y + 4}); label.textContent = chartNumber(maxValue * (1 - index / 4)); axis.append(label);
+        }
+        svg.append(grid, axis);
+        const step = points.length === 1 ? 0 : (right - left) / (points.length - 1);
+        const coords = points.map((point, index) => ({point, x: points.length === 1 ? (left + right) / 2 : left + step * index, y: bottom - (point.value / maxValue) * (bottom - top)}));
+        const linePath = coords.map((coord, index) => (index ? 'L' : 'M') + coord.x + ' ' + coord.y).join(' ');
+        const areaPath = linePath + ' L' + coords[coords.length - 1].x + ' ' + bottom + ' L' + coords[0].x + ' ' + bottom + ' Z';
+        const area = svgElement('path', {class: 'chart-area' + (hasHistory ? ' chart-area-draw' : ''), d: areaPath});
+        const line = svgElement('path', {class: 'chart-line' + (hasHistory ? ' chart-line-draw' : ''), d: linePath});
+        if (hasHistory) line.setAttribute('pathLength', '1');
+        svg.append(area, line);
+        const pointsGroup = svgElement('g', {class: 'chart-points'}); const valuesGroup = svgElement('g', {class: 'chart-point-values'}); const labelsGroup = svgElement('g', {class: 'chart-labels'});
+        coords.forEach((coord, index) => {
+          const point = coord.point; const revealClass = hasHistory ? ' chart-reveal' : ''; const revealDelay = (0.55 + index * 0.18).toFixed(2) + 's';
+          const circle = svgElement('circle', {class: 'chart-hit' + (index === coords.length - 1 ? ' current' : '') + revealClass, cx: coord.x, cy: coord.y, r: index === coords.length - 1 ? 5 : 4, tabindex: '0', 'aria-label': String(point.label || '') + ' · ' + String(point.text || chartNumber(point.value))});
+          if (hasHistory) circle.style.animationDelay = revealDelay;
+          pointsGroup.append(circle);
+          const valueLabel = svgElement('text', {class: 'chart-point-value' + revealClass, x: coord.x, y: Math.max(16, coord.y - 12)}); valueLabel.textContent = String(point.text || chartNumber(point.value)).replace(/\s*Views$/i, ''); if (hasHistory) valueLabel.style.animationDelay = revealDelay; valuesGroup.append(valueLabel);
+          const bottomLabel = svgElement('text', {class: 'chart-label' + revealClass, x: coord.x, y: height - 11}); bottomLabel.textContent = String(point.label || ''); if (hasHistory) bottomLabel.style.animationDelay = revealDelay; labelsGroup.append(bottomLabel);
+          circle.addEventListener('pointerenter', () => showTooltip(card, circle, point)); circle.addEventListener('focus', () => showTooltip(card, circle, point));
+          circle.addEventListener('pointerleave', () => hideTooltip(card)); circle.addEventListener('blur', () => hideTooltip(card));
+        });
+        svg.append(pointsGroup, valuesGroup, labelsGroup); plot.append(svg, node('div', 'indigo-chart-tooltip', ''));
+      };
+      const renderPageStates = (container, rows) => {
+        const counts = countVisibleLinked(rows); container.replaceChildren();
+        [['warning', counts.warning], ['linked', counts.linked], ['unlinked', counts.unlinked]].forEach(item => {
+          if (item[1] > 0) container.append(node('span', 'state-badge ' + item[0], item[1] + ' ' + linkedIcon(item[0])));
+        });
+      };
+      const prefersReducedMotion = () => Boolean(globalThis.matchMedia && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      const animateBoardReflow = (board, mutate) => {
+        const cards = Array.from(board.querySelectorAll('.indigo-page')).filter(card => !card.hidden);
+        if (prefersReducedMotion() || typeof globalThis.requestAnimationFrame !== 'function' || !cards.length) { mutate(); return; }
+        const firstRects = new Map(cards.map(card => [card, card.getBoundingClientRect()]));
+        mutate();
+        globalThis.requestAnimationFrame(() => {
+          cards.forEach(card => {
+            const first = firstRects.get(card); const last = card.getBoundingClientRect();
+            if (!first || !last.width || !last.height) return;
+            const dx = first.left - last.left; const dy = first.top - last.top;
+            const scaleX = Math.max(0.01, first.width / last.width); const scaleY = Math.max(0.01, first.height / last.height);
+            if (Math.abs(dx) < 1 && Math.abs(dy) < 1 && Math.abs(scaleX - 1) < 0.01 && Math.abs(scaleY - 1) < 0.01) return;
+            card.style.transformOrigin = 'top left';
+            if (typeof card.animate === 'function') {
+              const animation = card.animate([{transform: `translate3d(${Math.round(dx)}px, ${Math.round(dy)}px, 0) scale(${scaleX}, ${scaleY})`}, {transform: 'translate3d(0, 0, 0) scale(1, 1)'}], {duration: 720, easing: 'cubic-bezier(.22,.61,.36,1)', fill: 'both'});
+              if (animation && typeof animation.addEventListener === 'function') animation.addEventListener('finish', () => { card.style.removeProperty('transform'); card.style.removeProperty('transform-origin'); }, {once: true});
+            } else {
+              card.style.transform = `translate3d(${Math.round(dx)}px, ${Math.round(dy)}px, 0) scale(${scaleX}, ${scaleY})`;
+              card.style.transition = 'transform 720ms cubic-bezier(.22,.61,.36,1)';
+              globalThis.requestAnimationFrame(() => { card.style.transform = 'translate3d(0, 0, 0) scale(1, 1)'; });
+              globalThis.setTimeout(() => { card.style.removeProperty('transform'); card.style.removeProperty('transform-origin'); card.style.removeProperty('transition'); }, 740);
+            }
+          });
+        });
+      };
+      const setBoardLayout = (twoColumns, options = {}) => {
+        const desired = Boolean(twoColumns); const board = role('pages'); const toggle = role('layout-toggle');
+        const update = () => {
+          state.twoColumns = desired;
+          if (board) { board.classList.toggle('is-two-column', state.twoColumns); board.dataset.layout = state.twoColumns ? 'two-column' : 'one-column'; }
+          if (toggle) {
+            const currentLabel = state.twoColumns ? 'Lưới 2 cột · Chuyển sang lưới 1 cột' : 'Lưới 1 cột · Chuyển sang lưới 2 cột';
+            toggle.replaceChildren(svgIcon(state.twoColumns ? 'layout-two' : 'layout-one'));
+            toggle.setAttribute('aria-label', currentLabel); toggle.title = currentLabel;
+          }
+        };
+        const changed = !board || board.classList.contains('is-two-column') !== desired;
+        if (options.animate !== false && changed && board) animateBoardReflow(board, update); else update();
+      };
+      const setPageExpanded = (page, expanded) => {
+        const button = page.querySelector('.indigo-page-toggle'); const body = page.querySelector('.indigo-page-body');
+        if (!button || !body) return;
+        button.setAttribute('aria-expanded', String(expanded)); button.setAttribute('aria-label', expanded ? 'Thu nhỏ fanpage' : 'Mở rộng fanpage');
+        button.replaceChildren(svgIcon(expanded ? 'chevron-up' : 'chevron-down')); body.classList.toggle('is-open', expanded); body.setAttribute('aria-hidden', String(!expanded));
+      };
+      const renderPages = () => {
+        const board = role('pages'); board.replaceChildren();
+        pages.forEach((page, pageIndex) => {
+          const reels = Array.isArray(page.reels) ? page.reels : [];
+          const article = node('article', 'indigo-page');
+          article.dataset.search = (String(page.name || '') + ' ' + String(page.pageId || '') + ' ' + reels.map(reel => reel.label || '').join(' ')).toLocaleLowerCase('vi');
+          const head = node('header', 'indigo-page-head'); const summaryBox = node('div', 'indigo-page-summary');
+          const titleRow = node('div', 'indigo-page-title-row');
+          const title = node('h3'); appendLink(title, page.order + '. ' + (page.name || 'Không rõ Fanpage'), page.url, 'fanpage-link');
+          titleRow.append(title, node('span', 'page-reel-count', '🎬 ' + (page.reelCountText || (reels.length + '/5'))));
+          const pageMeta = node('div', 'page-meta');
+          const followerMeta = node('span', 'page-meta-item'); followerMeta.append(followersIcon('followers-icon'), node('span', '', page.followersText || 'No data'));
+          pageMeta.append(node('span', 'page-meta-item', '🆔 ' + (page.pageId || 'No data')), followerMeta);
+          if (page.followersDeltaText) pageMeta.append(node('span', 'follower-delta ' + (deltaClass(page.followersDeltaText) || ''), page.followersDeltaText));
+          summaryBox.append(titleRow, pageMeta);
+          const actions = node('div', 'indigo-page-actions'); const states = node('div', 'state-list'); const pageButton = node('button', 'indigo-page-toggle');
+          pageButton.type = 'button'; pageButton.dataset.page = page.pageId || String(pageIndex + 1); pageButton.setAttribute('aria-controls', 'fb-page-panel-' + (pageIndex + 1));
+          actions.append(states, pageButton); head.append(summaryBox, actions);
+          const body = node('div', 'indigo-page-body'); body.id = 'fb-page-panel-' + (pageIndex + 1);
+          const inner = node('div', 'indigo-page-body-inner'); const columns = node('div', 'indigo-column-head');
+          [['🎬', 'Reel'], ['🔗', 'Linked'], ['👁️', 'Views'], ['⏱️', 'K/H'], ['📊', 'Status']].forEach(item => { const span = node('span', '', item[0]); span.title = item[1]; columns.append(span); });
+          inner.append(columns); const rowNodes = [];
+          reels.forEach(reel => {
+            const row = node('div', 'indigo-reel'); row.dataset.baseLinked = reel.linkedKind || 'unlinked'; row.dataset.linked = reel.linkedKind || 'unlinked'; row.dataset.viewsRaw = reel.viewsRaw == null ? '' : String(reel.viewsRaw); row.dataset.status = reel.statusKind || 'nodata';
+            row.dataset.change = deltaClass(reel.viewsDeltaText) || 'none';
+            row.dataset.search = (String(page.name || '') + ' ' + String(page.pageId || '') + ' ' + String(reel.label || '')).toLocaleLowerCase('vi');
+            const reelLink = node('a', 'reel-link', reel.label || 'Reel ' + reel.order); const href = safeUrl(reel.url);
+            if (href) { reelLink.href = href; reelLink.target = '_blank'; reelLink.rel = 'noopener noreferrer'; } else { reelLink.removeAttribute('href'); reelLink.setAttribute('aria-disabled', 'true'); }
+            const linked = node('span', 'linked-cell'); linked.append(node('span', 'linked-badge ' + linkedClass(reel.linkedKind), linkedIcon(reel.linkedKind)));
+            const viewCell = node('span', 'indigo-view-cell' + (reel.statusKind === 'trend' ? ' is-trending' : ''));
+            const viewLine = node('span', 'indigo-view-line'); viewLine.append(node('strong', '', reel.viewsValueText || reel.viewsText || ''));
+            const viewsDelta = reel.viewsDeltaText;
+            const showViewsDelta = viewsDelta && parseNumericValue(viewsDelta)?.target !== 0;
+            viewLine.append(showViewsDelta
+              ? node('span', 'metric-delta ' + (deltaClass(viewsDelta) || ''), viewsDelta)
+              : node('span', 'metric-delta-placeholder', ''));
+            viewCell.append(viewLine);
+            const khCell = node('span', 'indigo-kh-cell' + (reel.statusKind === 'trend' ? ' is-trending' : '') + (reel.velocityUnchanged ? ' is-unchanged' : ''), reel.velocityText || '?');
+            if (reel.velocityUnchanged) khCell.title = 'K/H không đổi';
+            const statusCell = node('span', 'indigo-status-cell ' + statusClass(reel.statusKind), reel.statusText || '⚠️ No data');
+            row.append(reelLink, linked, viewCell, khCell, statusCell);
+            inner.append(row); rowNodes.push(row);
+          });
+          body.append(inner); article.append(head, body); board.append(article); renderPageStates(states, rowNodes); setPageExpanded(article, pageIndex === 0);
+          pageButton.addEventListener('click', () => setPageExpanded(article, body.classList.contains('is-open') ? false : true));
+        });
+      };
+      const applyFilters = () => {
+        syncWarningRows();
+        const query = state.query.trim().toLocaleLowerCase('vi'); let pageMatches = 0; let reelMatches = 0; let warningMatches = 0;
+        const customMatch = customFilters[state.custom];
+        root.querySelectorAll('.indigo-page').forEach(page => {
+          const rows = Array.from(page.querySelectorAll('.indigo-reel')); let visible = 0;
+          rows.forEach(row => {
+            const matches = (!query || row.dataset.search.includes(query)) && (state.linked === 'all' || row.dataset.linked === state.linked) && (state.status === 'all' || row.dataset.status === state.status) && (!customMatch || customMatch(row));
+            row.hidden = !matches; if (matches) { visible += 1; if (row.dataset.linked === 'warning') warningMatches += 1; }
+          });
+          renderPageStates(page.querySelector('.state-list'), rows); page.hidden = visible === 0;
+          if (!page.hidden) { pageMatches += 1; reelMatches += visible; }
+        });
+        role('count').textContent = '👁️ Đang hiển thị ' + reelMatches + ' Reel thuộc ' + pageMatches + '/' + pages.length + ' Fanpage';
+        const warningSummary = role('warning-count'); warningSummary.hidden = warningMatches === 0; warningSummary.textContent = warningMatches ? '☣️ Có ' + warningMatches + ' Reel vượt ' + formatWarningThreshold(state.warningThreshold) + ' Views chưa gắn link' : '';
+        role('empty').hidden = pageMatches !== 0;
+      };
+      const applyTheme = () => {
+        const dark = state.theme === 'dark'; root.classList.toggle('theme-dark', dark); document.documentElement.dataset.fbTheme = dark ? 'dark' : 'light';
+        const toggle = role('theme-toggle'); toggle.classList.toggle('is-dark', dark); toggle.dataset.themeMode = state.themeOverride ? 'manual' : 'auto'; toggle.setAttribute('aria-pressed', String(dark)); toggle.setAttribute('aria-label', dark ? 'Bật chế độ sáng' : 'Bật chế độ tối'); toggle.querySelector('.theme-thumb').textContent = dark ? '🌙' : '☀️';
+      };
+      const syncThemeSchedule = () => {
+        const target = scheduledTheme();
+        if (state.scheduleTheme === null) state.scheduleTheme = target;
+        if (target !== state.scheduleTheme) { state.scheduleTheme = target; state.themeOverride = false; state.theme = target; applyTheme(); }
+        else if (!state.themeOverride && state.theme !== target) { state.theme = target; applyTheme(); }
+      };
+      const alignFilterToChart = () => {
+        const side = root.querySelector('.indigo-side'); const body = root.querySelector('.indigo-body'); const chart = role('chart');
+        if (!side || !body || !chart) return;
+        const compact = typeof globalThis.matchMedia === 'function' && globalThis.matchMedia('(max-width: 980px)').matches;
+        if (compact) { side.style.removeProperty('padding-top'); return; }
+        const bodyRect = body.getBoundingClientRect(); const chartRect = chart.getBoundingClientRect();
+        side.style.paddingTop = Math.max(18, Math.round(chartRect.top - bodyRect.top)) + 'px';
+      };
+      role('search').addEventListener('input', event => { state.query = event.target.value; applyFilters(); });
+      role('linked-filter').addEventListener('change', event => { state.linked = event.target.value; applyFilters(); });
+      role('status-filter').addEventListener('change', event => { state.status = event.target.value; applyFilters(); });
+      role('custom-filter').addEventListener('change', event => { state.custom = event.target.value; applyFilters(); });
+      role('warning-threshold-input').value = String(state.warningThreshold);
+      role('warning-threshold-value').textContent = formatWarningThreshold(state.warningThreshold) + ' Views';
+      role('warning-threshold-input').addEventListener('input', event => { state.warningThreshold = clampWarningThreshold(event.target.value); role('warning-threshold-value').textContent = formatWarningThreshold(state.warningThreshold) + ' Views'; applyFilters(); });
+      role('reset-filters').addEventListener('click', () => {
+        state.query = defaultFilters.query; role('search').value = defaultFilters.query;
+        [['linked-filter', 'linked'], ['status-filter', 'status'], ['custom-filter', 'custom']].forEach(([roleName, stateKey]) => {
+          const select = role(roleName); select.value = defaultFilters[stateKey]; select.dispatchEvent(new Event('change', {bubbles: true}));
+        });
+        state.warningThreshold = defaultFilters.warningThreshold;
+        role('warning-threshold-input').value = String(state.warningThreshold);
+        role('warning-threshold-value').textContent = formatWarningThreshold(state.warningThreshold) + ' Views';
+        applyFilters();
+        role('reset-filters').focus();
+      });
+      role('expand-all').addEventListener('click', () => root.querySelectorAll('.indigo-page').forEach(page => setPageExpanded(page, true)));
+      role('collapse-all').addEventListener('click', () => root.querySelectorAll('.indigo-page').forEach(page => setPageExpanded(page, false)));
+      role('layout-toggle').addEventListener('click', () => setBoardLayout(!state.twoColumns));
+      role('theme-toggle').addEventListener('click', () => { state.theme = state.theme === 'dark' ? 'light' : 'dark'; state.themeOverride = true; applyTheme(); });
+      renderKpis(); renderChart(); renderPages(); setBoardLayout(false, {animate: false}); syncThemeSchedule(); applyTheme(); applyFilters(); alignFilterToChart();
+      if (typeof globalThis.setInterval === 'function') globalThis.setInterval(syncThemeSchedule, 30000);
+      if (typeof globalThis.addEventListener === 'function') globalThis.addEventListener('resize', alignFilterToChart);
+    })();
+  </script>
+</main>
+</body>
+</html>

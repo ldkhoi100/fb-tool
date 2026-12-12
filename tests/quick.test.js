@@ -1,0 +1,755 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const {execFileSync} = require('node:child_process');
+const {META_KEYS, RULES, sealState, validateState, toDashboard, baselineFromCurrent, appendHistory, normalizeUnchangedVelocity, dashboardCompactNumber, canonicalCompactText, buildChatSummary} = require('../scripts/state-lib');
+const {applyLinkedMarkers, linkedMarkerForViews, totalViewsIcon, selectNewestUniqueCards, gridSnapshotAction} = require('../scripts/report-rules');
+const {collectQualifyingUrls, pageCommentLinkDecision} = require('../scripts/url-rules');
+const {countVisibleLinked} = require('../assets/dashboard-runtime');
+const {buildHtml, verifyHtmlState} = require('../scripts/render-dashboard');
+const {readLatestState} = require('../scripts/state-files');
+
+const at = '2026-10-04T02:00:00Z';
+const metric = (raw, text, deltaText = '') => ({raw, text, deltaText, observedAt: raw === null ? null : at});
+function meta(overrides = {}) { return {...Object.fromEntries(META_KEYS.map(key => [key, ''])), checkedAt: at, completionText: 'Đã hoàn tất', ...overrides}; }
+function reel(order, id, views, linked = '❌') { return {order, id, url: 'https://www.facebook.com/reel/' + id, views, linked, velocity: {rawPerHour: null, text: '?'}, status: {kind: 'flat', text: '— Chững'}}; }
+function current(reels, overrides = {}) {
+  const reelOrder = reels.map(item => item.id); const reelMap = Object.fromEntries(reels.map(item => [item.id, item]));
+  return {kind: 'full', checkedAt: at, comparisonText: '', rawTotals: {pageCount: 1, reelCount: reels.length, totalViews: reels.reduce((sum, item) => sum + (item.views.raw || 0), 0)}, meta: meta(), pageOrder: ['p1'], pages: {p1: {order: 1, name: 'Page', url: 'https://www.facebook.com/p1', checkedAt: at, followers: metric(1000, '1K'), reelCountText: reels.length + '/5', reelOrder, reels: reelMap, departedReels: []}}, ...overrides};
+}
+function state(report, extra = {}) { return validateState(sealState({schema: 'facebook_reel_stats', current: report, baselines: {full: null}, history: {full: []}, integrity: null, ...extra})); }
+
+test('sealing synchronizes default JSON HTML and chat markers and rejects altered HTML data', () => {
+  const saved = state(current([
+    reel(1, '101', metric(7400, '7,4K'), '❌'),
+    reel(2, '102', metric(5000, '5K'), '☣️'),
+    reel(3, '103', metric(20000, '20K'), '✅')
+  ]));
+  assert.deepEqual(Object.values(saved.current.pages.p1.reels).map(r => r.linked), ['☣️', '❌', '✅']);
+  assert.match(buildChatSummary(saved), /1 ✅ · 1 ❌ · 1 ☣️/);
+  const html = buildHtml(saved);
+  assert.equal(verifyHtmlState(saved, html), true);
+  // Retaining the original integrity labels must not conceal changed data.
+  assert.throws(() => verifyHtmlState(saved, html.replace('"viewsRaw":7400', '"viewsRaw":8400')), /data mismatch/);
+  assert.throws(() => verifyHtmlState(saved, html.replace('"linkedKind":"warning"', '"linkedKind":"unlinked"')), /data mismatch/);
+});
+
+test('fixed schema contains only Followers, Views, Linked, and Status metrics', () => {
+  const report = current([reel(1, '101', metric(6001, '6K'), '☣️')]);
+  const saved = state(report); const storedReel = saved.current.pages.p1.reels['101'];
+  assert.deepEqual(Object.keys(saved.current.rawTotals).sort(), ['pageCount', 'reelCount', 'totalViews']);
+  assert.deepEqual(Object.keys(storedReel).sort(), ['id', 'linked', 'order', 'status', 'url', 'velocity', 'views']);
+  assert.deepEqual(Object.keys(saved.baselines).sort(), ['full']);
+  assert.deepEqual(Object.keys(saved.history).sort(), ['full']);
+  assert.doesNotMatch(JSON.stringify(saved), /comments|shares|interactions/i);
+  assert.equal(toDashboard(saved).pages[0].reels[0].velocityText, '?');
+});
+
+test('unchanged Reel Views become zero K/H with a distinct dashboard state', () => {
+  const previous = current([reel(1, '101', metric(12000, '12K'), '☣️')], {checkedAt: '2026-10-04T01:00:00Z'});
+  const next = current([reel(1, '101', metric(12000, '12K', '0'), '☣️')], {checkedAt: '2026-10-04T02:00:00Z'});
+  next.pages.p1.reels['101'].velocity = {rawPerHour: 850, text: '850/H'};
+  const normalized = normalizeUnchangedVelocity(next, baselineFromCurrent(previous));
+  assert.deepEqual(normalized.pages.p1.reels['101'].velocity, {rawPerHour: 0, text: '0'});
+  const dashboard = toDashboard(state(next, {baselines: {full: baselineFromCurrent(previous)}}));
+  assert.equal(dashboard.pages[0].reels[0].velocityText, '0');
+  assert.equal(dashboard.pages[0].reels[0].velocityUnchanged, true);
+});
+
+test('a stale zero K/H cannot hide a real Views increase', () => {
+  const previous = current([reel(1, '101', metric(12000, '12K'), '☣️')], {checkedAt: '2026-10-04T02:00:00Z'});
+  previous.pages.p1.checkedAt = previous.checkedAt;
+  previous.pages.p1.reels['101'].views.observedAt = previous.checkedAt;
+  const next = current([reel(1, '101', metric(13000, '13K'), '☣️')], {checkedAt: '2026-10-04T03:00:00Z'});
+  next.pages.p1.checkedAt = next.checkedAt;
+  next.pages.p1.reels['101'].views.observedAt = next.checkedAt;
+  next.pages.p1.reels['101'].velocity = {rawPerHour: 0, text: '0'};
+  const normalized = normalizeUnchangedVelocity(next, baselineFromCurrent(previous));
+  assert.deepEqual(normalized.pages.p1.reels['101'].velocity, {rawPerHour: 1000, text: '1K/H'});
+  const dashboard = toDashboard(state(normalized, {baselines: {full: baselineFromCurrent(previous)}}));
+  assert.equal(dashboard.pages[0].reels[0].velocityText, '1K/H');
+  assert.equal(dashboard.pages[0].reels[0].velocityUnchanged, false);
+});
+
+test('current storage baseline does not force an increased Reel back to zero K/H', () => {
+  const next = current([reel(1, '101', metric(13000, '13K', '+1K'), '☣️')]);
+  next.pages.p1.reels['101'].velocity = {rawPerHour: 1500, text: '1,5K/H'};
+  const dashboard = toDashboard(state(next, {baselines: {full: baselineFromCurrent(next)}}));
+  assert.equal(dashboard.pages[0].reels[0].velocityText, '1,5K/H');
+  assert.equal(dashboard.pages[0].reels[0].velocityUnchanged, false);
+});
+
+test('only the current slash workflows remain active', () => {
+  assert.deepEqual(fs.readdirSync(path.join(__dirname, '..', 'slash')).sort(), ['auto-update-link.md', 'full-check.md', 'set-username.md', 'setting.md', 'stats-fanpage.md']);
+  const skill = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
+  assert.equal(fs.existsSync(path.join(__dirname, '..', 'slash', 'stats-view.md')), false);
+  assert.equal(fs.existsSync(path.join(__dirname, '..', 'slash', 'update-link.md')), false);
+  assert.ok(skill.includes('/stats-fanpage')); assert.ok(skill.includes('/full-check')); assert.ok(skill.includes('/auto-update-link')); assert.ok(skill.includes('/set-username')); assert.ok(skill.includes('/setting'));
+  assert.equal(skill.includes('/stats-view'), false); assert.equal(skill.includes('/update-link'), false);
+});
+
+test('configured-worker scan accepts the first simple Page link with task tab cleanup', () => {
+  const auto = fs.readFileSync(path.join(__dirname, '..', 'slash', 'auto-update-link.md'), 'utf8');
+  const stats = fs.readFileSync(path.join(__dirname, '..', 'slash', 'stats-fanpage.md'), 'utf8');
+  const full = fs.readFileSync(path.join(__dirname, '..', 'slash', 'full-check.md'), 'utf8');
+  const skill = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
+  const stateOutput = fs.readFileSync(path.join(__dirname, '..', 'references', 'state-and-output.md'), 'utf8');
+  assert.match(auto, /Xem thêm.*See more/); assert.match(auto, /first obvious URL is enough/i); assert.match(auto, /If no URL is visible.*expand it once/i);
+  assert.match(auto, /Do not inspect previews.*validate the link's landing page/i);
+  assert.match(auto, /working state at once/); assert.doesNotMatch(auto, /fallback pass|First pass/);
+  assert.equal(RULES.maxPageWorkers, 4);
+  assert.equal(RULES.statsZeroGridWaitMs, 2000);
+  assert.match(auto, /maxPageWorkers/);
+  for (const slash of [stats, full]) assert.match(slash, /references\/grid-readiness\.md/);
+  assert.match(skill, /references\/grid-readiness\.md/);
+  assert.match(stateOutput, /browser-tabs\.md/);
+  for (const text of [skill, auto, stats, full, stateOutput]) assert.match(text, /browser-tabs\.md/);
+});
+
+test('measurement commands route browser behavior to the shared runtime contract', () => {
+  for (const command of ['stats-fanpage', 'full-check']) {
+    const slash = fs.readFileSync(path.join(__dirname, '..', 'slash', command + '.md'), 'utf8');
+    assert.ok(slash.includes('references/grid-readiness.md'));
+    assert.ok(slash.includes(command === 'stats-fanpage' ? 'createStatsPacedGridAdapter' : 'createDirectGridAdapter'));
+    if (command === 'stats-fanpage') assert.ok(slash.includes('waitForStatsGrid'));
+    else assert.ok(slash.includes('direct-function DOM reads'));
+  }
+  const grid = fs.readFileSync(path.join(__dirname, '..', 'references', 'grid-readiness.md'), 'utf8');
+  assert.ok(grid.includes('scripts/grid-scan-runtime.js'));
+  assert.ok(grid.includes('scripts/grid-browser-adapter.js'));
+});
+
+test('auto-update-link shares direct DOM reading without adopting the measurement workflow', () => {
+  const auto = fs.readFileSync(path.join(__dirname, '..', 'slash', 'auto-update-link.md'), 'utf8');
+  const skill = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
+  const shared = fs.readFileSync(path.join(__dirname, '..', 'references', 'direct-dom-reading.md'), 'utf8');
+  assert.ok(auto.includes('references/direct-dom-reading.md'));
+  assert.ok(auto.includes('createDirectDomReader'));
+  assert.ok(skill.includes('For all commands'));
+  for (const command of ['/stats-fanpage', '/full-check', '/auto-update-link']) assert.ok(shared.includes(command));
+  assert.match(auto, /Do not instantiate the grid adapter/);
+  assert.match(auto, /missing\/unrendered control.*not a loaded no-number result/);
+  assert.match(auto, /first qualified visible body URL.*✅ immediately/);
+});
+
+test('all commands use the sealed-state conversation summary', () => {
+  const report = current([
+    reel(1, '101', metric(6000, '6K'), '✅'),
+    reel(2, '102', metric(5000, '5K'), '❌'),
+    reel(3, '103', metric(7000, '7K'), '☣️')
+  ], {rawTotals: {pageCount: 1, reelCount: 3, totalViews: 18000}, meta: meta({totalViewsText: '18K', totalViewsDeltaText: '+3,5K'})});
+  assert.equal(buildChatSummary(state(report)), 'Cập nhật: 09:00 04-10-2026 (giờ Việt Nam)\nSo với lần trước: Chưa có dữ liệu so sánh\n\nĐã quét đủ 1 Page:\n\n- 3 Reel · 18K Views (Tăng 3,5K)\n- Linked: 1 ✅ · 1 ❌ · 1 ☣️');
+  for (const file of ['stats-fanpage.md', 'full-check.md', 'auto-update-link.md']) {
+    assert.match(fs.readFileSync(path.join(__dirname, '..', 'slash', file), 'utf8'), /finalizer's exact `chatSummary`/);
+  }
+});
+
+test('Linked marker uses the shared strict 5K threshold and keeps confirmed Linked', () => {
+  assert.equal(linkedMarkerForViews(metric(5000, '5K')), '❌');
+  assert.equal(linkedMarkerForViews(metric(5001, '5K')), '☣️');
+  assert.deepEqual([totalViewsIcon(999999), totalViewsIcon(1000000), totalViewsIcon(2000000), totalViewsIcon(5000000), totalViewsIcon(10000001)], ['👁️', '🥉', '🥈', '🥇', '🏆']);
+  const previous = current([reel(1, '101', metric(4000, '4K'), '✅')]);
+  const next = current([reel(1, '101', metric(6001, '6K'), '❌'), reel(2, '102', metric(6000, '6K'), '❌')]);
+  const refreshed = applyLinkedMarkers(previous, next);
+  assert.equal(refreshed.pages.p1.reels['101'].linked, '✅');
+  assert.equal(refreshed.pages.p1.reels['102'].linked, '☣️');
+});
+
+test('compact Views promote rounded 1000K/1000M values to the next unit', () => {
+  assert.equal(dashboardCompactNumber(1000000), '1M');
+  assert.equal(dashboardCompactNumber(999999.99), '1M');
+  assert.equal(dashboardCompactNumber(1000000000), '1B');
+  assert.equal(canonicalCompactText('1000K'), '1M');
+  assert.equal(canonicalCompactText('+1000K'), '+1M');
+  assert.equal(canonicalCompactText('1000M/H'), '1B/H');
+  const report = current([reel(1, '101', metric(1000000, '1000K', '+1000K'), '☣️')], {meta: meta({totalViewsText: '1000K', totalViewsDeltaText: '+1000K'})});
+  const saved = state(report);
+  assert.equal(saved.current.pages.p1.reels['101'].views.text, '1M');
+  assert.equal(saved.current.pages.p1.reels['101'].views.deltaText, '+1M');
+  assert.equal(saved.current.meta.totalViewsText, '1M');
+  assert.equal(saved.current.meta.totalViewsDeltaText, '+1M');
+});
+
+test('pinned and duplicate cards resolve to natural unique order', () => {
+  const result = selectNewestUniqueCards([{id: '101', pinned: true, domOrder: 0}, {id: '102', pinned: false, domOrder: 1}, {id: '101', pinned: false, domOrder: 2}, {id: '102', pinned: false, domOrder: 3}, {id: '103', pinned: true, domOrder: 4}, {id: '104', pinned: false, domOrder: 5}], 3);
+  assert.deepEqual(result.cards.map(card => card.id), ['102', '101', '104']);
+  assert.deepEqual(result.duplicateIds.sort(), ['101', '102']);
+  assert.deepEqual(result.pinnedOnlyIds, ['103']);
+  assert.equal(result.orderConfirmed, true);
+});
+
+test('URL detection handles hidden characters, redirects, previews, and short links', () => {
+  const urls = collectQualifyingUrls({text: 'Xem https://exa\u200bmple.com/deal.', anchors: ['https://l.facebook.com/l.php?u=https%3A%2F%2Fshop.example%2Fp%3Fa%3D1', 'https://bit.ly/abc'], previews: ['https://preview.example/item'], currentReelUrl: 'https://www.facebook.com/reel/101'});
+  assert.deepEqual(urls, ['https://example.com/deal', 'https://shop.example/p?a=1', 'https://bit.ly/abc', 'https://preview.example/item']);
+});
+
+test('simple Page-authored Facebook links qualify without deep validation', () => {
+  const urls = collectQualifyingUrls({text: 'Link: https://www.facebook.com/groups/deals/posts/123', currentReelUrl: 'https://www.facebook.com/reel/101'});
+  assert.deepEqual(urls, ['https://www.facebook.com/groups/deals/posts/123']);
+  assert.deepEqual(collectQualifyingUrls({text: 'https://www.facebook.com/reel/101', currentReelUrl: 'https://www.facebook.com/reel/101'}), []);
+});
+
+test('HTML filtered badge helper counts only visible rows', () => {
+  assert.deepEqual(countVisibleLinked([{hidden: false, dataset: {linked: 'warning'}}, {hidden: true, dataset: {linked: 'warning'}}, {hidden: false, dataset: {linked: 'linked'}}, {hidden: false, dataset: {linked: 'unlinked'}}]), {linked: 1, warning: 1, unlinked: 1});
+});
+
+test('JSON and HTML embed the same run integrity', () => {
+  const saved = state(current([reel(1, '101', metric(6001, '6K'), '☣️')])); const html = buildHtml(saved);
+  assert.ok(html.includes(saved.integrity.runId)); assert.ok(html.includes(saved.integrity.payloadHash));
+});
+
+test('chart renders seven newest histories left-to-right, then current', () => {
+  const report = current([reel(1, '101', metric(5000, '5K'), '☣️')], {checkedAt: '2026-10-04T08:00:00Z', meta: meta({totalViewsText: '5K'})});
+  const history = {full: Array.from({length: 7}, (_, index) => ({checkedAt: '2026-10-04T' + String(index).padStart(2, '0') + ':30:00Z', totalViews: (index + 1) * 1000}))};
+  const chart = toDashboard(state(report, {history})).chart;
+  assert.equal(chart.points.length, 8); assert.equal(chart.points.at(-1).label, 'Hiện tại'); assert.equal(RULES.chartHistoryLimit, 7);
+});
+
+test('dashboard derives a human comparison duration from the compatible prior point', () => {
+  const report = current([reel(1, '101', metric(5000, '5K'), '❌')], {checkedAt: '2026-10-04T01:30:00Z', comparisonText: 'So với lần trước', meta: meta({checkedAt: '2026-10-04T01:30:00Z', comparisonText: 'So với lần trước', totalViewsText: '5K'})});
+  const previous = current([reel(1, '101', metric(4000, '4K'), '❌')], {checkedAt: '2026-10-04T00:00:00Z'});
+  const dashboard = toDashboard(state(report, {baselines: {full: baselineFromCurrent(previous)}, history: {full: [{checkedAt: previous.checkedAt, totalViews: 4000}]}}));
+  assert.equal(dashboard.meta.comparisonText, 'So với lần trước: 1 giờ 30 phút'); assert.deepEqual(dashboard.chart.points.map(point => point.text), ['4K', '5K']);
+});
+
+test('history keeps newest seven measurement snapshots and ignores same-time link-only rewrites', () => {
+  let history = {full: []}; let previous = current([reel(1, '101', metric(1000, '1K'))], {checkedAt: '2026-10-04T00:00:00Z'});
+  for (let index = 1; index <= 8; index += 1) { const next = current([reel(1, '101', metric((index + 1) * 1000, (index + 1) + 'K'))], {checkedAt: '2026-10-04T0' + index + ':00:00Z'}); history = appendHistory(history, previous, next); previous = next; }
+  assert.equal(history.full.length, RULES.chartHistoryLimit); assert.deepEqual(history.full.map(entry => entry.totalViews), [8000, 7000, 6000, 5000, 4000, 3000, 2000]);
+  const linkOnly = {...previous, pages: {...previous.pages, p1: {...previous.pages.p1, reels: {...previous.pages.p1.reels, '101': {...previous.pages.p1.reels['101'], linked: '✅'}}}}};
+  assert.deepEqual(appendHistory(history, previous, linkOnly), history);
+});
+
+test('legacy state is stripped to the fixed schema before validation', () => {
+  const report = current([reel(1, '101', metric(11000, '11K'), '❌')], {kind: 'views', rawTotals: {pageCount: 1, reelCount: 1, totalViews: 11000, totalInteractions: 9}, meta: meta({interactionsText: '9', interactionsDeltaText: '+1', totalViewsText: '11K'})});
+  report.pages.p1.reels['101'].comments = metric(1, '1'); report.pages.p1.reels['101'].shares = metric(2, '2');
+  const entries = Array.from({length: 10}, (_, index) => ({checkedAt: '2026-10-04T' + String(index).padStart(2, '0') + ':00:00Z', totalViews: (index + 1) * 1000, totalViewsText: (index + 1) + 'K'}));
+  const saved = state(report, {baselines: {full: null, views: null}, history: {full: [], views: entries}});
+  assert.equal(saved.current.kind, 'full'); assert.equal(saved.history.full.length, 7); assert.deepEqual(Object.keys(saved.current.pages.p1.reels['101']).sort(), ['id', 'linked', 'order', 'status', 'url', 'velocity', 'views']);
+});
+
+test('Indigo dashboard uses four KPIs and separate Views, K/H, Status columns', () => {
+  const report = current([reel(1, '101', metric(6001, '6K', '+1K'), '☣️')], {meta: meta({totalViewsText: '6K', totalViewsDeltaText: '+1K', totalViewsIcon: '💎'})});
+  report.pages.p1.reels['101'].status = {kind: 'trend', text: '🔥 Đang xu hướng'};
+  const html = buildHtml(state(report));
+  assert.match(html, /grid-template-columns: repeat\(4/); assert.match(html, /grid-template-columns: 208px minmax\(0, 1fr\)/); assert.match(html, /\.indigo-side \{ grid-column: 1; grid-row: 1;/); assert.match(html, /\.indigo-content \{ grid-column: 2; grid-row: 1;/); assert.match(html, /\.indigo-side, \.indigo-content \{ grid-column: auto; grid-row: auto;/); assert.match(html, /\.indigo-board \{ display: grid; grid-template-columns: minmax\(0, 1fr\)/); assert.match(html, /\.indigo-board\.is-two-column \{ grid-template-columns: repeat\(2/); assert.match(html, /data-role="layout-toggle"/); assert.match(html, /data-layout-icon="layout-one"/); assert.match(html, /layout-one/); assert.match(html, /layout-two/); assert.match(html, /state\.twoColumns \? 'Lưới 2 cột/); assert.match(html, /\.indigo-layout-toggle \{ display: grid; position: static;/); assert.doesNotMatch(html, /alignLayoutToggle/); assert.match(html, /grid-template-columns: 15% 14% 30% 14% 27%/); assert.match(html, /\['👁️', 'Views'\], \['⏱️', 'K\/H'\], \['📊', 'Status'\]/); assert.match(html, /meta\.totalViewsIcon === '💎' \|\| meta\.totalViewsIcon === '📈' \? '🏆'/); assert.match(html, /select-menu/); assert.match(html, /select-trigger/); assert.match(html, /data-role="custom-filter"/); assert.match(html, /data-icon="🎛️">Filter Custom/); assert.match(html, /data-icon="↕️">Tăng\/Giảm<\/option>/); assert.match(html, /const customFilters =/); assert.match(html, /row\.dataset\.change = deltaClass\(reel\.viewsDeltaText\)/); assert.doesNotMatch(html, /Tổng lượt xem.*💎/);
+  assert.match(html, /indigo-view-cell/); assert.match(html, /indigo-kh-cell/); assert.match(html, /indigo-kh-cell\.is-unchanged/); assert.match(html, /indigo-status-cell/); assert.match(html, /\.indigo-board\.is-two-column \.indigo-column-head, \.indigo-board\.is-two-column \.indigo-reel \{ grid-template-columns: 15% 14% 27% 14% 30%/); assert.match(html, /\.indigo-status-cell \{[^}]*font-size: 15px/); assert.match(html, /\.indigo-board:not\(.is-two-column\) \.indigo-status-cell \{ font-size: 16px; \}/); assert.match(html, /\.indigo-view-chart \{[^}]*min-height: 190px/); assert.match(html, /\.chart-plot > svg \{[^}]*min-height: 155px/);
+  assert.match(html, /animateBoardReflow/); assert.match(html, /scaleX = Math\.max/); assert.match(html, /duration: 720/); assert.match(html, /\.indigo-board:not\(.is-two-column\) \.indigo-reel \{ font-size: 16px; \}/); assert.match(html, /min-height: 190px/); assert.match(html, /\.select-option \{[^}]*gap: 9px/); assert.match(html, /\.rail-label \{[^}]*font-weight: 750/); assert.match(html, /\.rail-label\.summary-label \{[^}]*font-weight: 750/);
+  assert.doesNotMatch(html, /Comments|Shares|Tổng tương tác|interactionsText|totalInteractions/);
+});
+
+test('presentation formats time, themes, warning filter, and chart animation', () => {
+  const report = current([reel(1, '101', metric(6001, '6K'), '☣️')], {checkedAt: '2026-10-04T15:23:47.937Z', meta: meta({checkedAt: '2026-10-04T15:23:47.937Z', totalViewsText: '6K'})});
+  const saved = state(report); const dashboard = toDashboard(saved); const html = buildHtml(saved);
+  assert.equal(dashboard.meta.checkedAt, '22:23 04-10-2026'); assert.equal(dashboard.warningThresholdViews, 5000); assert.equal(RULES.warningFilterDefaultViews, 5000); assert.match(html, /Search anything/); assert.match(html, /warningSummary\.hidden = warningMatches === 0/); assert.match(html, /formatWarningThreshold\(state\.warningThreshold\)/); assert.match(html, /syncWarningRows/); assert.match(html, /data-role="reset-filters"/); assert.match(html, /data-ui-icon="reset-filters"/); assert.match(html, /defaultFilters/); assert.match(html, /role\('reset-filters'\)\.addEventListener\('click'/); assert.match(html, /data-role="warning-threshold-input"/); assert.match(html, /data-role="warning-threshold-value"/); assert.match(html, /data-role="warning-threshold-input"[^>]*min="1000"[^>]*max="10000"[^>]*step="1000"[^>]*value="5000"/); assert.match(html, /5K Views/); assert.match(html, /Ngưỡng☣️/); assert.doesNotMatch(html, /Ngưỡng cảnh báo ☣️/); assert.match(html, /Views vượt ngưỡng sẽ chuyển từ ❌ sang ☣️\./); assert.ok(html.indexOf('data-role="collapse-all"') < html.indexOf('data-role="warning-threshold"')); assert.match(html, /\.indigo-top \{[^}]*padding: 11px 18px/); assert.match(html, /\.indigo-kpi \{[^}]*padding: 10px 11px/); assert.match(html, /\.indigo-side \{[^}]*padding: 15px 12px/); assert.match(html, /\.indigo-content \{[^}]*padding: 16px/); assert.match(html, /row\.dataset\.baseLinked/); assert.match(html, /☣️ Có ' \+ warningMatches \+ ' Reel vượt ' \+ formatWarningThreshold/); assert.match(html, /const hasHistory = points\.length > 1/); assert.match(html, /theme-dark select\.control/); assert.match(html, /Asia\/Ho_Chi_Minh/); assert.match(html, /scheduledTheme/); assert.match(html, /theme-toggle\.is-dark \.theme-track/); assert.match(html, /setInterval\(syncThemeSchedule, 30000\)/); assert.match(html, /background: #dfe4ef/); assert.match(html, /duration: 1600/); assert.match(html, /duration: 1750/); assert.match(html, /let chartCollapsed = .*matchMedia\('\(max-width: 650px\)'\)\.matches/); assert.match(html, /plot.hidden = chartCollapsed/); assert.match(html, /\.chart-delta\.down \{ color: #a53043/); assert.match(html, /\.filters > \.warning-threshold \{ grid-column: 1 \/ -1/); assert.doesNotMatch(html, /font-weight:\s*(?:800|850|900|950)/);
+});
+
+test('finalizer delivers JSON and the summary by default', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-tool-json-test-'));
+  try {
+    const input = path.join(directory, 'candidate.json');
+    const base = path.join(directory, 'fb_stats_data.json');
+    const saved = state(current([reel(1, '101', metric(6000, '6K'), '☣️')]));
+    fs.writeFileSync(input, JSON.stringify(saved));
+    const finalize = path.join(__dirname, '../scripts/finalize-state.js');
+    const output = JSON.parse(execFileSync(process.execPath, [finalize, input, base, '/full-check'], {encoding: 'utf8'}));
+    assert.deepEqual(output.deliveryPaths, {statePath: output.statePath});
+    assert.equal(output.htmlPath, undefined);
+    assert.equal(output.htmlBytes, undefined);
+    assert.equal(fs.readdirSync(directory).some(name => name.endsWith('.html')), false);
+    const delivered = validateState(JSON.parse(fs.readFileSync(output.statePath, 'utf8')));
+    assert.equal(output.payloadHash, delivered.integrity.payloadHash);
+    assert.match(output.chatSummary, /1 Reel · 6K Views/);
+  } finally { fs.rmSync(directory, {recursive: true, force: true}); }
+});
+
+test('finalizer writes one matching JSON/HTML pair on request', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-tool-test-'));
+  try {
+    const previous = sealState({schema: 'facebook_reel_stats', current: current([reel(1, '101', metric(4000, '4K'), '❌')], {checkedAt: '2026-10-04T02:00:00Z'}), baselines: {full: null}, history: {full: []}, integrity: null});
+    const next = current([reel(1, '101', metric(6001, '6K'), '☣️')], {checkedAt: '2026-10-04T03:00:00Z', meta: meta({checkedAt: '2026-10-04T03:00:00Z', totalViewsText: '6K'})});
+    const candidatePath = path.join(directory, 'candidate.json'); const statePath = path.join(directory, 'fb_stats_data.json'); const htmlPath = path.join(directory, 'fb_stats_html.html');
+    const legacyText = JSON.stringify(previous); fs.writeFileSync(candidatePath, JSON.stringify({schema: 'facebook_reel_stats', current: next, baselines: {full: null}, history: {full: []}, integrity: null})); fs.writeFileSync(statePath, legacyText);
+    const finalizeOutput = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'finalize-state.js'), candidatePath, statePath, htmlPath], {encoding: 'utf8'}));
+    const saved = validateState(JSON.parse(fs.readFileSync(finalizeOutput.statePath, 'utf8'))); const html = fs.readFileSync(finalizeOutput.htmlPath, 'utf8');
+    assert.deepEqual(saved.history.full.map(entry => entry.totalViews), [4000]); assert.equal(toDashboard(saved).chart.points.length, 2); assert.ok(html.includes(saved.integrity.runId)); assert.ok(html.includes(saved.integrity.payloadHash));
+    assert.equal(finalizeOutput.chatSummary, 'Cập nhật: 10:00 04-10-2026 (giờ Việt Nam)\nSo với lần trước (09:00 04-10-2026, cách 1 giờ): Tăng 2K Views\n\nĐã quét đủ 1 Page:\n\n- 1 Reel · 6K Views (Tăng 2K)\n- Linked: 0 ✅ · 0 ❌ · 1 ☣️');
+    assert.match(path.basename(finalizeOutput.deliveryPaths.statePath), /^fb_stats_data_\d{13}\.json$/); assert.match(path.basename(finalizeOutput.deliveryPaths.htmlPath), /^fb_stats_html_\d{13}\.html$/); assert.equal(finalizeOutput.deliveryPaths.statePath.replace(/.*_(\d+)\.json$/, '$1'), finalizeOutput.deliveryPaths.htmlPath.replace(/.*_(\d+)\.html$/, '$1'));
+    assert.equal(fs.readFileSync(statePath, 'utf8'), legacyText); assert.ok(fs.readFileSync(finalizeOutput.deliveryPaths.htmlPath, 'utf8').includes(saved.integrity.runId)); assert.ok(fs.readFileSync(finalizeOutput.deliveryPaths.htmlPath, 'utf8').includes(saved.integrity.payloadHash));
+  } finally { fs.rmSync(directory, {recursive: true, force: true}); }
+});
+
+test('finalizer creates a fresh delivery pair on every rerun', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-tool-rerun-test-'));
+  try {
+    const candidatePath = path.join(directory, 'candidate.json'); const statePath = path.join(directory, 'fb_stats_data.json'); const htmlPath = path.join(directory, 'fb_stats_html.html');
+    const first = current([reel(1, '101', metric(6001, '6K'), '☣️')], {checkedAt: '2026-10-04T03:00:00Z', meta: meta({checkedAt: '2026-10-04T03:00:00Z', totalViewsText: '6K'})});
+    fs.writeFileSync(candidatePath, JSON.stringify({schema: 'facebook_reel_stats', current: first, baselines: {full: null}, history: {full: []}, integrity: null}));
+    const firstOutput = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'finalize-state.js'), candidatePath, statePath, htmlPath], {encoding: 'utf8'}));
+    const second = current([reel(1, '101', metric(7001, '7K'), '☣️')], {checkedAt: '2026-10-04T04:00:00Z', meta: meta({checkedAt: '2026-10-04T04:00:00Z', totalViewsText: '7K'})});
+    fs.writeFileSync(candidatePath, JSON.stringify({schema: 'facebook_reel_stats', current: second, baselines: {full: null}, history: {full: []}, integrity: null}));
+    const secondOutput = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'finalize-state.js'), candidatePath, statePath, htmlPath], {encoding: 'utf8'}));
+    const latest = validateState(JSON.parse(fs.readFileSync(secondOutput.statePath, 'utf8'))); const latestHtml = fs.readFileSync(secondOutput.htmlPath, 'utf8');
+    assert.notEqual(firstOutput.deliveryPaths.statePath, secondOutput.deliveryPaths.statePath); assert.notEqual(firstOutput.deliveryPaths.htmlPath, secondOutput.deliveryPaths.htmlPath);
+    assert.equal(latest.integrity.runId, secondOutput.runId); assert.deepEqual(latest.history.full.map(entry => entry.totalViews), [6001]); assert.ok(latestHtml.includes(secondOutput.runId)); assert.ok(latestHtml.includes(secondOutput.payloadHash)); assert.ok(secondOutput.timestamp > firstOutput.timestamp);
+    assert.equal(fs.existsSync(statePath), false); assert.equal(fs.existsSync(htmlPath), false);
+    assert.equal(JSON.parse(fs.readFileSync(secondOutput.deliveryPaths.statePath, 'utf8')).integrity.runId, secondOutput.runId); assert.ok(fs.readFileSync(secondOutput.deliveryPaths.htmlPath, 'utf8').includes(secondOutput.payloadHash));
+  } finally { fs.rmSync(directory, {recursive: true, force: true}); }
+});
+
+test('latest state is selected across both report extensions within the conversation', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-tool-state-format-'));
+  try {
+    const basePath = path.join(directory, 'fb_stats_data.json');
+    const olderJson = path.join(directory, 'fb_stats_data_1000000000000.json');
+    const newerLegacy = path.join(directory, 'fb_stats_data_1000000000001.txt');
+    const matchingJson = path.join(directory, 'fb_stats_data_1000000000001.json');
+    const otherScope = path.join(directory, 'fb_stats_other_1000000000003.json');
+    const saved = JSON.stringify(state(current([reel(1, '101', metric(6001, '6K'))])));
+    assert.equal(readLatestState(basePath), null);
+    for (const filename of [olderJson, newerLegacy, otherScope]) fs.writeFileSync(filename, saved);
+    assert.equal(readLatestState(basePath).path, newerLegacy);
+    fs.writeFileSync(matchingJson, 'invalid JSON');
+    assert.equal(readLatestState(basePath).path, newerLegacy);
+    fs.writeFileSync(matchingJson, saved);
+    assert.equal(readLatestState(basePath).path, matchingJson);
+  } finally { fs.rmSync(directory, {recursive: true, force: true}); }
+});
+
+test('finalizer keeps positive K/H when the candidate baseline is the new current snapshot', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-tool-kh-increase-'));
+  try {
+    const previousCurrent = current([reel(1, '101', metric(12000, '12K'), '☣️')], {checkedAt: '2026-10-04T02:00:00Z'});
+    previousCurrent.pages.p1.checkedAt = previousCurrent.checkedAt;
+    previousCurrent.pages.p1.reels['101'].views.observedAt = previousCurrent.checkedAt;
+    const previous = sealState({schema: 'facebook_reel_stats', current: previousCurrent, baselines: {full: baselineFromCurrent(previousCurrent)}, history: {full: []}, integrity: null});
+    const next = current([reel(1, '101', metric(13000, '13K', '+1K'), '☣️')], {checkedAt: '2026-10-04T03:00:00Z'});
+    next.pages.p1.checkedAt = next.checkedAt;
+    next.pages.p1.reels['101'].views.observedAt = next.checkedAt;
+    next.pages.p1.reels['101'].velocity = {rawPerHour: 0, text: '0'};
+    const directoryCandidate = path.join(directory, 'candidate.json'); const statePath = path.join(directory, 'fb_stats_data.json'); const htmlPath = path.join(directory, 'fb_stats_html.html');
+    fs.writeFileSync(directoryCandidate, JSON.stringify({schema: 'facebook_reel_stats', current: next, baselines: {full: baselineFromCurrent(next)}, history: {full: []}, integrity: null}));
+    fs.writeFileSync(statePath, JSON.stringify(previous));
+    const output = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'finalize-state.js'), directoryCandidate, statePath, htmlPath], {encoding: 'utf8'}));
+    const saved = validateState(JSON.parse(fs.readFileSync(output.statePath, 'utf8')));
+    const dashboard = toDashboard(saved);
+    assert.equal(saved.current.pages.p1.reels['101'].velocity.text, '1K/H');
+    assert.equal(dashboard.pages[0].reels[0].velocityText, '1K/H');
+    assert.equal(dashboard.pages[0].reels[0].velocityUnchanged, false);
+  } finally { fs.rmSync(directory, {recursive: true, force: true}); }
+});
+
+test('finalizer stores zero K/H when measured Views do not change', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-tool-kh-test-'));
+  try {
+    const previousCurrent = current([reel(1, '101', metric(12000, '12K'), '☣️')], {checkedAt: '2026-10-04T02:00:00Z'});
+    const previous = sealState({schema: 'facebook_reel_stats', current: previousCurrent, baselines: {full: baselineFromCurrent(previousCurrent)}, history: {full: []}, integrity: null});
+    const next = current([reel(1, '101', metric(12000, '12K'), '☣️')], {checkedAt: '2026-10-04T03:00:00Z'});
+    next.pages.p1.reels['101'].velocity = {rawPerHour: 850, text: '850/H'};
+    const candidatePath = path.join(directory, 'candidate.json'); const statePath = path.join(directory, 'fb_stats_data.json'); const htmlPath = path.join(directory, 'fb_stats_html.html');
+    fs.writeFileSync(candidatePath, JSON.stringify({schema: 'facebook_reel_stats', current: next, baselines: {full: baselineFromCurrent(next)}, history: {full: []}, integrity: null}));
+    fs.writeFileSync(statePath, JSON.stringify(previous));
+    const output = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'finalize-state.js'), candidatePath, statePath, htmlPath], {encoding: 'utf8'}));
+    const saved = validateState(JSON.parse(fs.readFileSync(output.statePath, 'utf8')));
+    assert.deepEqual(saved.current.pages.p1.reels['101'].velocity, {rawPerHour: 0, text: '0'});
+    assert.ok(fs.readFileSync(output.htmlPath, 'utf8').includes('velocityUnchanged'));
+  } finally { fs.rmSync(directory, {recursive: true, force: true}); }
+});
+
+const accessError = (command, extra = {}) => ({command, pageId: 'p2', pageName: 'Page lỗi', pageUrl: 'https://www.facebook.com/p2', reelId: '202', reelUrl: 'https://www.facebook.com/reel/202', message: 'Bạn hiện không xem được nội dung này', checkedAt: at, ...extra});
+
+test('all slash commands preserve unavailable-content errors in sealed JSON, HTML and chat', () => {
+  for (const command of ['/stats-fanpage', '/full-check', '/auto-update-link']) {
+    const saved = state(current([reel(1, '101', metric(6001, '6K'), '☣️')]), {runErrors: [accessError(command)]});
+    assert.deepEqual(saved.runErrors, [accessError(command)]);
+    const summary = buildChatSummary(saved);
+    assert.match(summary, /bỏ qua 1 Page/); assert.doesNotMatch(summary, /Đã quét đủ/);
+    assert.ok(summary.includes(saved.runErrors[0].message)); assert.ok(summary.includes(saved.runErrors[0].pageUrl)); assert.ok(summary.includes(saved.runErrors[0].reelUrl));
+    const dashboard = toDashboard(saved);
+    assert.equal(dashboard.runErrors.length, 1);
+    assert.equal(dashboard.meta.completionText, 'Hoàn tất, có Page bỏ qua');
+    if (command !== '/auto-update-link') { assert.deepEqual(dashboard.chart.points.map(point => point.value), [6001]); assert.match(summary, /Không so sánh tổng/); }
+    else assert.match(summary, /Số liệu đã lưu/);
+    assert.match(buildHtml(saved), /data-role="access-errors"/);
+    const changed = JSON.parse(JSON.stringify(saved)); changed.runErrors[0].message = 'changed';
+    assert.throws(() => validateState(changed), /payload/);
+  }
+});
+
+test('all-skipped measurement still finalizes a fresh report without a false zero measurement', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-tool-unavailable-'));
+  try {
+    const previousCurrent = current([reel(1, '101', metric(6001, '6K'), '☣️')]);
+    const previous = state(previousCurrent, {baselines: {full: baselineFromCurrent(previousCurrent)}});
+    const next = current([], {checkedAt: '2026-10-04T03:00:00Z', pageOrder: [], pages: {}, rawTotals: {pageCount: 0, reelCount: 0, totalViews: null}});
+    const candidate = {schema: 'facebook_reel_stats', current: next, baselines: {full: baselineFromCurrent(next)}, history: {full: []}, integrity: null, runErrors: [accessError('/full-check', {pageId: 'p1'})]};
+    const candidatePath = path.join(directory, 'candidate.json'); const statePath = path.join(directory, 'fb_stats_data.json'); const htmlPath = path.join(directory, 'fb_stats_html.html');
+    fs.writeFileSync(statePath, JSON.stringify(previous)); fs.writeFileSync(candidatePath, JSON.stringify(candidate));
+    const output = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'finalize-state.js'), candidatePath, statePath, htmlPath], {encoding: 'utf8'}));
+    const saved = validateState(JSON.parse(fs.readFileSync(output.statePath, 'utf8')));
+    assert.equal(saved.current.rawTotals.totalViews, null);
+    assert.deepEqual(saved.history.full, [{checkedAt: at, totalViews: 6001, pageViews: {p1: 6001}}]);
+    assert.deepEqual(toDashboard(saved).chart.points, []);
+    assert.deepEqual(saved.baselines.full.pages.p1, previous.baselines.full.pages.p1);
+    assert.match(output.chatSummary, /Đã đo 0 Page; bỏ qua 1 Page/);
+    assert.match(output.chatSummary, /Không có dữ liệu/);
+    assert.match(fs.readFileSync(output.htmlPath, 'utf8'), /Bạn hiện không xem được nội dung này/);
+    assert.equal(JSON.parse(fs.readFileSync(statePath, 'utf8')).integrity.runId, previous.integrity.runId);
+  } finally { fs.rmSync(directory, {recursive: true, force: true}); }
+});
+
+test('skipped Page keeps numeric subtotal and compares the same Pages in JSON HTML and chat', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-tool-subtotal-'));
+  try {
+    const before = current([reel(1, '101', metric(1000, '1K'))]);
+    before.pages.p2 = {...structuredClone(before.pages.p1), order: 2, name: 'Skipped', reels: {'201': reel(1, '201', metric(9000, '9K'))}, reelOrder: ['201']};
+    before.pageOrder.push('p2'); before.rawTotals = {pageCount: 2, reelCount: 2, totalViews: 10000};
+    const previous = state(before, {baselines: {full: baselineFromCurrent(before)}, statsScope: {checkedAt: at, pageOrder: [...before.pageOrder], pages: Object.fromEntries(before.pageOrder.map(id => [id, {name: before.pages[id].name, url: before.pages[id].url}]))}});
+    const next = current([reel(1, '101', metric(1500, '1,5K'))], {checkedAt: '2026-10-04T03:00:00Z'});
+    const candidate = {schema: 'facebook_reel_stats', current: next, baselines: {full: baselineFromCurrent(next)}, history: {full: []}, integrity: null, runErrors: [accessError('/full-check')]};
+    const source = path.join(directory, 'fb_stats_data.json'), htmlPath = path.join(directory, 'fb_stats_html.html'), input = path.join(directory, 'candidate.json');
+    fs.writeFileSync(source, JSON.stringify(previous)); fs.writeFileSync(input, JSON.stringify(candidate));
+    const output = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'finalize-state.js'), input, source, htmlPath, '/full-check'], {encoding: 'utf8'}));
+    const saved = validateState(JSON.parse(fs.readFileSync(output.statePath, 'utf8')));
+    assert.equal(saved.current.rawTotals.totalViews, 1500);
+    assert.equal(saved.current.meta.totalViewsDeltaText, '+500');
+    assert.match(output.chatSummary, /Cùng 1 Page.*Tăng 500 Views/);
+    assert.doesNotMatch(output.chatSummary, /Giảm/);
+    assert.equal(toDashboard(saved).meta.totalViewsDeltaText, '+500');
+    assert.deepEqual(toDashboard(saved).chart.points.map(point => point.value), [1000, 1500]);
+    assert.equal(toDashboard(saved).chart.coverageText, 'Cùng 1 Page ở các mốc');
+    assert.deepEqual(saved.history.full[0].pageViews, {p1: 1000, p2: 9000});
+    assert.match(toDashboard(saved).meta.comparisonText, /Cùng 1 Page/);
+    assert.equal(verifyHtmlState(saved, fs.readFileSync(output.htmlPath, 'utf8')), true);
+    // Clearing link-only errors must retain the measurement's comparison.
+    delete saved.runErrors;
+    assert.match(buildChatSummary(sealState(saved)), /Cùng 1 Page.*Tăng 500 Views/);
+    const finalizeNext = report => {
+      fs.writeFileSync(input, JSON.stringify({schema: 'facebook_reel_stats', current: report, baselines: {full: baselineFromCurrent(report)}, history: {full: []}, integrity: null}));
+      const out = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'finalize-state.js'), input, source, htmlPath, '/full-check'], {encoding: 'utf8'}));
+      return JSON.parse(fs.readFileSync(out.statePath, 'utf8'));
+    };
+    const restored = structuredClone(before); restored.checkedAt = '2026-10-04T04:00:00Z';
+    const restoredState = finalizeNext(restored);
+    assert.match(restoredState.current.meta.comparisonText, /Cùng 1 Page/);
+    assert.deepEqual(toDashboard(restoredState).chart.points.map(point => point.value), [1000, 1500, 1000]);
+    const stable = structuredClone(restored); stable.checkedAt = '2026-10-04T05:00:00Z';
+    assert.equal(finalizeNext(stable).current.meta.comparisonText, '');
+    // A later unrelated input change still uses the scope-change safeguard.
+    const changed = structuredClone(stable); changed.checkedAt = '2026-10-04T06:00:00Z';
+    changed.pages.p3 = changed.pages.p2; delete changed.pages.p2; changed.pageOrder[1] = 'p3';
+    assert.match(finalizeNext(changed).current.meta.comparisonText, /danh sách Page thay đổi/);
+  } finally { fs.rmSync(directory, {recursive: true, force: true}); }
+});
+
+test('chart keeps a shared Page set across mixed coverage and skips disjoint or aggregate-only history', () => {
+  const report = current([reel(1, '101', metric(1500, '1,5K'))], {checkedAt: '2026-10-04T05:00:00Z'});
+  report.pages.p2 = {...structuredClone(report.pages.p1), order: 2, reels: {'201': reel(1, '201', metric(9000, '9K'))}, reelOrder: ['201']};
+  report.pageOrder.push('p2');
+  report.rawTotals = {pageCount: 2, reelCount: 2, totalViews: 10500};
+  const history = {full: [
+    {checkedAt: '2026-10-04T04:00:00Z', totalViews: 10400, pageViews: {p1: 1400, p2: 9000}},
+    {checkedAt: '2026-10-04T03:00:00Z', totalViews: 9000, pageViews: {p3: 9000}},
+    {checkedAt: '2026-10-04T02:00:00Z', totalViews: 3300, pageViews: {p1: 1300, p3: 2000}},
+    {checkedAt: '2026-10-04T01:00:00Z', totalViews: 10200, pageViews: {p1: 1200, p2: 9000}},
+    {checkedAt: '2026-10-04T00:00:00Z', totalViews: 10100}
+  ]};
+  const saved = state(report, {history, runErrors: [accessError('/stats-fanpage', {pageId: 'p3'})]});
+  const chart = toDashboard(saved).chart;
+  assert.deepEqual(chart.points.map(point => point.value), [1200, 1300, 1400, 1500]);
+  assert.equal(chart.currentText, '1,5K');
+  assert.equal(chart.deltaText, '+100');
+  assert.equal(chart.coverageText, 'Cùng 1 Page ở các mốc');
+  assert.equal(saved.current.rawTotals.totalViews, 10500);
+});
+
+test('legacy skipped report can plot its saved comparison as an approximate prior point', () => {
+  const report = current([reel(1, '101', metric(4200000, '4,2M'))], {
+    checkedAt: '2026-11-27T00:06:00Z',
+    meta: meta({
+      totalViewsText: '4,2M', totalViewsDeltaText: '+195,9K',
+      comparisonText: 'Cùng 1 Page có dữ liệu ở hai lần: Tăng 195,9K Views (so với 06:00 27-11-2026); tổng hiện tại chỉ gồm 1 Page đã đo'
+    })
+  });
+  const history = {full: [{checkedAt: '2026-11-26T22:00:00Z', totalViews: 9000000}]};
+  const chart = toDashboard(state(report, {history, runErrors: [accessError('/full-check')]})).chart;
+  assert.deepEqual(chart.points.map(point => point.value), [4004100, 4200000]);
+  assert.match(chart.points[0].text, /^≈/);
+  assert.equal(chart.deltaText, '≈+195,9K');
+  assert.equal(chart.coverageText, 'Cùng 1 Page ở các mốc');
+});
+
+test('link-only unavailable report preserves metrics, baselines and history and clean runs clear errors', () => {
+  const original = state(current([reel(1, '101', metric(7000, '7K'), '☣️')]));
+  original.baselines.full = baselineFromCurrent(original.current);
+  const candidate = sealState({...original, runErrors: [accessError('/auto-update-link', {pageId: 'p1'})]});
+  assert.deepEqual(candidate.current, original.current);
+  assert.deepEqual(candidate.baselines, original.baselines);
+  assert.deepEqual(candidate.history, original.history);
+  const clean = {...candidate}; delete clean.runErrors;
+  const saved = validateState(sealState(clean));
+  assert.equal(saved.runErrors, undefined); assert.doesNotMatch(buildChatSummary(saved), /Lỗi truy cập/);
+});
+
+const {statsScopeFromInput, selectGridCards, sanitizePageName} = require('../scripts/page-grid-rules');
+
+test('discovery grid snapshot retains missing-ID Views without positional inheritance', () => {
+  const cards = selectGridCards([
+    {id: '101', pinned: true, views: 100},
+    {id: null, url: '', views: 8000},
+    {id: '101', pinned: false, views: 100},
+    {id: '101', pinned: false, views: 100},
+    {id: null, url: 'https://www.facebook.com/reel/202', views: 200},
+    {id: '303', pinned: true, views: 300}
+  ]);
+  assert.deepEqual(cards.map(card => [card.key, card.id, card.views]), [['_u1', null, 8000], ['101', '101', 100], ['202', '202', 200]]);
+  const previous = current([reel(1, '999', metric(7000, '7K'), '✅')]);
+  const next = current([], {pages: {p1: {...previous.pages.p1, reelOrder: ['_u1'], reels: {_u1: {...reel(1, '999', metric(8000, '8K')), id: null, url: ''}}}}});
+  assert.equal(applyLinkedMarkers(previous, next).pages.p1.reels._u1.linked, '☣️');
+});
+
+test('page-name sanitization rejects interface chrome and captured view runs', () => {
+  assert.equal(sanitizePageName('Quản lý trang'), '');
+  assert.equal(sanitizePageName('Quản lý'), '');
+  assert.equal(sanitizePageName('Page management'), '');
+  assert.equal(sanitizePageName('Reels'), '');
+  assert.equal(sanitizePageName('Thước phim'), '');
+  assert.equal(sanitizePageName('https://www.facebook.com/profile.php?id=1'), '');
+  assert.equal(sanitizePageName('61595682261840'), '');
+  assert.equal(sanitizePageName('   '), '');
+  assert.equal(sanitizePageName('Gabriel Schroeder 2,9K 45K 61K 645'), 'Gabriel Schroeder');
+  assert.equal(sanitizePageName('Mia Wood 2 1 369'), 'Mia Wood');
+  assert.equal(sanitizePageName('Adrian Bellamy 62'), 'Adrian Bellamy 62');
+  assert.equal(sanitizePageName('Ainsley Hartwood 86'), 'Ainsley Hartwood 86');
+  const grid = fs.readFileSync(path.join(__dirname, '..', 'references', 'grid-readiness.md'), 'utf8');
+  const stats = fs.readFileSync(path.join(__dirname, '..', 'slash', 'stats-fanpage.md'), 'utf8');
+  assert.match(grid, /Quản lý trang/);
+  assert.match(grid, /never scroll, to fill the quota/i);
+  assert.match(grid, /no Reels tab/);
+  assert.match(grid, /statsZeroGridWaitMs/);
+  assert.match(grid, /leading text node/i);
+  assert.match(stats, /never scroll to reach the five-card quota/i);
+  assert.match(stats, /statsZeroGridWaitMs/);
+});
+
+test('short readable grids are immediately complete without an end marker or filler Reels', () => {
+  for (let count = 1; count < RULES.reelsPerPage; count += 1) {
+    const cards = Array.from({length: count}, (_, index) => ({id: String(100 + index), views: (index + 1) * 100, pinned: false}));
+    const selected = selectNewestUniqueCards(cards, RULES.reelsPerPage, false);
+    assert.equal(selected.orderConfirmed, true);
+    assert.equal(selected.cards.length, count);
+    assert.equal(selectGridCards(cards).length, count);
+    const saved = state(current(selected.cards.map((card, index) => reel(index + 1, card.id, metric(card.views, String(card.views))))));
+    assert.equal(saved.current.rawTotals.reelCount, count);
+    assert.equal(toDashboard(saved).pages[0].reels.length, count);
+    assert.match(buildChatSummary(saved), new RegExp(`- ${count} Reel`));
+  }
+  assert.equal(selectNewestUniqueCards([], RULES.reelsPerPage, true).orderConfirmed, true);
+  assert.equal(selectNewestUniqueCards([], RULES.reelsPerPage, false).orderConfirmed, false);
+});
+
+test('visible author URLs immediately resolve Linked despite See more, including truncated URLs', () => {
+  for (const text of ['Link https://example.com/deal', 'Xem www.example.com', 'example.com/deal', 'Link: https://exam…', 'https://tracking.example/…', 'https://malware.example/file']) {
+    assert.deepEqual(pageCommentLinkDecision({authorQualified: true, text, hasSeeMore: true}), {action: 'linked'});
+  }
+  // A wrapper is itself a URL; the unreadable wrapped destination is irrelevant.
+  assert.deepEqual(pageCommentLinkDecision({authorQualified: true, text: 'https://l.facebook.com/l.php?u=broken', hasSeeMore: true}), {action: 'linked'});
+  assert.deepEqual(pageCommentLinkDecision({authorQualified: true, anchors: ['https://bit.ly/abc'], hasSeeMore: true}), {action: 'linked'});
+  assert.deepEqual(pageCommentLinkDecision({authorQualified: false, text: 'https://example.com', hasSeeMore: true}), {action: 'continue'});
+  assert.deepEqual(pageCommentLinkDecision({authorQualified: true, text: 'Phần chưa hiển thị', hasSeeMore: true}), {action: 'expand'});
+  assert.deepEqual(pageCommentLinkDecision({authorQualified: true, text: 'Không có link', hasSeeMore: false}), {action: 'continue'});
+  assert.deepEqual(pageCommentLinkDecision({authorQualified: true, anchors: ['javascript:alert(1)'], hasSeeMore: false}), {action: 'continue'});
+  // A link-preview card is evidence of a link; the active Reel itself never is.
+  assert.deepEqual(pageCommentLinkDecision({authorQualified: true, previews: ['https://l.facebook.com/l.php?u=https%3A%2F%2Fshop.example%2Fp'], hasSeeMore: false}), {action: 'linked'});
+  assert.deepEqual(pageCommentLinkDecision({authorQualified: true, text: 'https://www.facebook.com/reel/101', hasSeeMore: true, currentReelUrl: 'https://www.facebook.com/reel/101'}), {action: 'expand'});
+  assert.deepEqual(pageCommentLinkDecision({authorQualified: true, previews: ['https://www.facebook.com/reel/101'], hasSeeMore: false, currentReelUrl: 'https://www.facebook.com/reel/101'}), {action: 'continue'});
+});
+
+test('Views capture commits at the Reel limit while Page and later cards are loading', () => {
+  assert.equal(gridSnapshotAction({reelCount: RULES.reelsPerPage, pendingNextReel: true, pageLoading: true}), 'commit');
+  const cards = Array.from({length: RULES.reelsPerPage}, (_, index) => ({id: String(100 + index), views: 100, pinned: false}));
+  assert.equal(selectNewestUniqueCards(cards, RULES.reelsPerPage, false, true).orderConfirmed, true);
+});
+
+test('short grids wait only for an actual pending next Reel and retain captured Views', () => {
+  for (let count = 1; count < RULES.reelsPerPage; count += 1) {
+    const cards = Array.from({length: count}, (_, index) => ({id: String(100 + index), views: (index + 1) * 100, pinned: false}));
+    assert.equal(gridSnapshotAction({reelCount: count, pendingNextReel: false, pageLoading: true}), 'commit');
+    assert.equal(gridSnapshotAction({reelCount: count, pendingNextReel: true}), 'wait-next-reel');
+    const pending = selectNewestUniqueCards(cards, RULES.reelsPerPage, false, true);
+    assert.equal(pending.orderConfirmed, false);
+    assert.deepEqual(pending.cards.map(card => card.views), cards.map(card => card.views));
+    assert.equal(selectNewestUniqueCards(cards, RULES.reelsPerPage, false, false).orderConfirmed, true);
+  }
+  assert.equal(gridSnapshotAction({reelCount: 0, pendingNextReel: false, explicitEmpty: true}), 'commit');
+  assert.equal(gridSnapshotAction({reelCount: 0, pendingNextReel: true}), 'wait-next-reel');
+  assert.equal(gridSnapshotAction({reelCount: 0}), 'wait-grid');
+});
+
+test('receiver-first profile linking stays local until owner approval and activates on the next report', async t => {
+  const {requestChatLink, approveChatLink, completeChatLink, prepare, publish, profileStatus, setUsername} = require('../scripts/profile-sync');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-profile-link-'));
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  const owner = path.join(directory, 'owner'), linked = path.join(directory, 'linked'), other = path.join(directory, 'other');
+  const ownerKey = '4'.repeat(64), syncId = 'f'.repeat(32);
+  const recipientUrl = 'https://chatgpt.com/c/00000000-0000-4000-8000-000000000001';
+  const otherUrl = 'https://chatgpt.com/c/00000000-0000-4000-8000-000000000002';
+  const profileName = 'minh01', scope = 'read-and-publish';
+  let currentProfile = profileName;
+  let newest = state(current([reel(1, '101', metric(100, '100'))]));
+  let linkedKeyDigest;
+  let approveCalls = 0;
+  let approvalError;
+
+  fs.mkdirSync(owner);
+  fs.writeFileSync(path.join(owner, 'profile-binding.json'), JSON.stringify({profile: profileName, key: ownerKey, pending: null}), {mode: 0o600});
+  const fetchMock = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    const {createHash} = require('node:crypto');
+    assert.equal(url.origin, 'https://fbtool.site');
+    assert.doesNotMatch(url.href, /chatgpt\.com|v2~/);
+    const profile = url.searchParams.get('profile');
+    const action = url.searchParams.get('action');
+    assert.ok(action === null || action === 'approve-link' || action === 'resolve-link');
+    const key = options.headers['X-FB-Profile-Key'];
+    const digest = createHash('sha256').update(key).digest('hex');
+    const response = (status, payload) => new Response(JSON.stringify({profile, ...payload}), {status});
+    if (action === 'approve-link') {
+      approveCalls++;
+      assert.equal(key, ownerKey);
+      const approval = JSON.parse(options.body);
+      assert.equal(approval.scope, scope);
+      assert.match(approval.recipientHash, /^[a-f0-9]{32}$/);
+      assert.doesNotMatch(options.body, /chatgpt\.com|v2~/);
+      if (approvalError) return response(400, {status: approvalError});
+      linkedKeyDigest = approval.recipientKeyDigest;
+      return response(200, {status: 'profile_link_approved', scope});
+    }
+    if (action === 'resolve-link') {
+      assert.equal(digest, linkedKeyDigest);
+      return response(200, {status: 'profile_link_resolved', username: currentProfile});
+    }
+    if (profile !== currentProfile) return response(404, {status: 'profile_not_found'});
+    if (key !== ownerKey && digest !== linkedKeyDigest) return response(403, {status: 'profile_key_invalid'});
+    if (url.pathname === '/api/sync.php' && options.method === 'POST') return response(201, {syncId});
+    if (url.pathname === '/api/report.php') {
+      if (url.searchParams.get('base_run') !== newest.integrity.runId) return response(409, {status: 'profile_changed'});
+      newest = validateState(JSON.parse(options.body));
+      return response(201, {status: 'published', runId: newest.integrity.runId});
+    }
+    assert.equal(url.pathname, '/api/sync.php');
+    return response(200, {report: newest, runId: newest.integrity.runId});
+  });
+
+  const request = requestChatLink(linked, profileName, recipientUrl);
+  assert.equal(request.status, 'profile_link_requested');
+  assert.equal(request.recipientUrl, recipientUrl);
+  assert.equal(requestChatLink(linked, profileName, recipientUrl).code, request.code);
+  assert.equal(requestChatLink(linked, profileName, recipientUrl + '?ref=example').code, request.code);
+  assert.equal(requestChatLink(other, profileName, otherUrl).status, 'profile_link_requested');
+  assert.deepEqual(profileStatus(linked), {profile: null, pending: null, linkPending: true});
+  assert.equal(fetchMock.mock.callCount(), 0);
+  await assert.rejects(prepare(linked, path.join(directory, 'before-approval')), /has not approved/);
+  assert.deepEqual(await completeChatLink(linked), {status: 'profile_link_pending', profile: profileName});
+  await assert.rejects(approveChatLink(owner, request.code, otherUrl, scope), /does not match/);
+  await assert.rejects(approveChatLink(owner, request.code, recipientUrl), /Explicitly confirm/);
+  assert.equal(approveCalls, 0);
+
+  approvalError = 'invalid_profile_link_request';
+  await assert.rejects(approveChatLink(owner, request.code, recipientUrl, scope), /HTTP 400, invalid_profile_link_request/);
+  approvalError = 'link_request_expired';
+  await assert.rejects(approveChatLink(owner, request.code, recipientUrl, scope), /Create a new request.*HTTP 400, link_request_expired/);
+  assert.deepEqual(await completeChatLink(linked), {status: 'profile_link_pending', profile: profileName});
+  approvalError = undefined;
+
+  assert.deepEqual(await approveChatLink(owner, request.code, recipientUrl, scope),
+    {status: 'profile_link_approved', profile: profileName, scope});
+  assert.equal(approveCalls, 3);
+  assert.deepEqual(await completeChatLink(other), {status: 'profile_link_pending', profile: profileName});
+  const concurrent = await prepare(linked, path.join(directory, 'linked-concurrent'));
+  assert.deepEqual(profileStatus(linked), {profile: profileName, pending: null});
+  await assert.rejects(setUsername('different', linked), /owner chat/);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(linked, 'profile-binding.json')).mode & 0o777, 0o600);
+
+  const ownerRun = await prepare(owner, path.join(directory, 'owner-run'));
+  assert.equal(ownerRun.baseRun, concurrent.baseRun);
+  const reportFile = (run, checkedAt) => {
+    const file = path.join(path.dirname(run.source), 'fb_stats_data_1796387700000.json');
+    fs.writeFileSync(file, JSON.stringify(state(current([reel(1, '101', metric(120, '120'))], {checkedAt}))));
+    return file;
+  };
+  await publish(owner, reportFile(ownerRun, '2026-10-04T03:00:00Z'));
+  await assert.rejects(publish(linked, reportFile(concurrent, '2026-10-04T04:00:00Z')), /Profile changed/);
+  const linkedRun = await prepare(linked, path.join(directory, 'linked-next'));
+  assert.equal(linkedRun.baseRun, newest.integrity.runId);
+  await publish(linked, reportFile(linkedRun, '2026-10-04T05:00:00Z'));
+  assert.equal((await prepare(owner, path.join(directory, 'owner-next'))).baseRun, newest.integrity.runId);
+  currentProfile = 'renamed';
+  assert.equal((await prepare(linked, path.join(directory, 'linked-renamed'))).profile, 'renamed');
+});
+
+test('OpenCode session tokens replace the ChatGPT recipient link', () => {
+  const {recipientId, recipientFingerprint} = require('../scripts/profile-sync');
+  const token = 'opencode:ses_01JABCDEF2345678';
+  assert.equal(recipientId(token), token);
+  assert.equal(recipientId('  ' + token + '  '), token);
+  assert.equal(recipientId('https://chatgpt.com/c/00000000-0000-4000-8000-000000000003'), '00000000-0000-4000-8000-000000000003');
+  assert.match(recipientFingerprint(token), /^[a-f0-9]{32}$/);
+  assert.equal(recipientFingerprint(token), recipientFingerprint(token));
+  assert.notEqual(recipientFingerprint(token), recipientFingerprint('opencode:ses_01JABCDEF2345679'));
+  assert.notEqual(recipientFingerprint(token), recipientFingerprint('00000000-0000-4000-8000-000000000003'));
+  assert.throws(() => recipientId('opencode:bad id'), /OpenCode session|receiving chat link/i);
+});
+
+test('profile settings accept partial validated values and stay on the site', () => {
+  const {parseSettingsChanges} = require('../scripts/profile-sync');
+  assert.deepEqual(parseSettingsChanges('{"api":"  1|abcDEF123456  "}'), {api: '1|abcDEF123456'});
+  assert.deepEqual(parseSettingsChanges('{"excel":"https://docs.google.com/spreadsheets/d/x/edit","sheet":"201"}'),
+    {excel: 'https://docs.google.com/spreadsheets/d/x/edit', sheet: '201'});
+  assert.deepEqual(parseSettingsChanges('{"sheet":""}'), {sheet: ''});
+  assert.deepEqual(parseSettingsChanges('{}'), {});
+  assert.throws(() => parseSettingsChanges('{"other":"x"}'), /Unknown setting/);
+  assert.throws(() => parseSettingsChanges('{"api":123}'), /must be a string/);
+  assert.throws(() => parseSettingsChanges('{"api":"short"}'), /8-512/);
+  assert.throws(() => parseSettingsChanges('{"excel":"https://example.com/x"}'), /docs\.google\.com/);
+  assert.throws(() => parseSettingsChanges('[]'), /JSON object/);
+  const skill = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
+  assert.match(skill, /\/setting/);
+  const slash = fs.readFileSync(path.join(__dirname, '..', 'slash', 'setting.md'), 'utf8');
+  assert.match(slash, /settings CONVERSATION/);
+  assert.match(slash, /never print/i);
+});
+
+test('bundled name reader requires scoped identity evidence and rejects a stale header or title', async () => {
+  const vm = require('node:vm');
+  const {buildBrowserScanner} = require('../scripts/build-browser-scanner');
+  const {readConfirmedPageName} = await import('data:text/javascript;base64,' + Buffer.from(buildBrowserScanner()).toString('base64'));
+  const pageId = '302';
+  const profileUrl = id => 'https://www.facebook.com/profile.php?id=' + id;
+  const visible = element => ({getClientRects: () => [1], ...element});
+  const selectors = {header: '#profile', heading: 'h1', selfLink: '.identity', unavailable: '.unavailable'};
+  const evaluate = (fixture = {}) => {
+    const heading = visible({innerText: fixture.name ?? 'Bếp Việt'});
+    const header = visible({querySelectorAll: selector => selector === 'h1' ? [heading] : fixture.headerId ? [visible({href: profileUrl(fixture.headerId)})] : []});
+    const document = {
+      querySelectorAll: selector => selector === '.unavailable' ? (fixture.unavailable ? [visible({})] : []) : [header],
+      querySelector: selector => ({
+        'meta[property="og:url"]': fixture.ogId ? {content: profileUrl(fixture.ogId)} : null,
+        'meta[property="og:title"]': {content: fixture.ogTitle ?? 'Bếp Việt | Facebook'},
+      })[selector],
+    };
+    const globals = {document, location: new URL(profileUrl(fixture.liveId || pageId)), URL, getComputedStyle: () => ({visibility: 'visible'}), args: {pageId, selectors}};
+    return JSON.parse(JSON.stringify(vm.runInNewContext('(' + readConfirmedPageName.toString() + ')(args)', globals)));
+  };
+  assert.deepEqual(evaluate({ogId: pageId}), {pageId, observedPageId: pageId, kind: 'verified', name: 'Bếp Việt'});
+  assert.equal(evaluate({headerId: pageId}).kind, 'verified');
+  assert.equal(evaluate().kind, 'unverified');
+  assert.equal(evaluate({ogId: '301'}).kind, 'unverified');
+  assert.equal(evaluate({ogId: pageId, headerId: '301'}).kind, 'unverified');
+  assert.equal(evaluate({ogId: pageId, name: 'Tên Page trước'}).kind, 'unverified');
+  assert.equal(evaluate({ogId: pageId, name: 'Facebook'}).kind, 'unverified');
+  assert.equal(evaluate({ogId: pageId, unavailable: true}).kind, 'unavailable');
+});

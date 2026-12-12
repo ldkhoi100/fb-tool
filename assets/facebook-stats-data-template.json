@@ -1,0 +1,11 @@
+{
+  "schema": "facebook_reel_stats",
+  "current": null,
+  "baselines": {
+    "full": null
+  },
+  "history": {
+    "full": []
+  },
+  "integrity": null
+}

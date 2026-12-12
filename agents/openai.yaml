@@ -1,0 +1,14 @@
+interface:
+  display_name: FB Tool
+  short_description: Quản lý và phân tích Facebook Fanpage
+  default_prompt: Dùng $fb-tool để thống kê Reel hoặc kiểm tra trạng thái Linked;
+    tái sử dụng tối đa 4 tab Facebook kể cả tab lỗi và rảnh.
+  icon_small: assets/icon.svg
+  icon_large: assets/icon.svg
+policy:
+  products:
+  - chatgpt
+  - codex
+  - api
+  - atlas
+  allow_implicit_invocation: true

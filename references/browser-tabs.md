@@ -1,0 +1,9 @@
+# Facebook task tab lifecycle
+
+Apply this contract to every active command: /stats-fanpage, /full-check, and /auto-update-link.
+
+- Treat maxPageWorkers in config/rules.json as the ceiling for both concurrent workers and the total retained Chrome tabs belonging to Facebook tasks. Count active, idle, blank replacement, and error tabs, including chrome-error tabs whose observed history/title identifies them as Facebook task tabs. Leave unrelated user tabs untouched.
+- Before dispatch, inventory tabs once, retain usable task tabs preferentially, and close task tabs above maxPageWorkers by observed tab ID. Reconcile closure before assigning work. Do not leave excess error tabs outside the worker count.
+- Reuse retained tabs for all retries. Await completion before reassigning the same tab. When a tab truly requires replacement, close the old tab, confirm it is gone, then open the replacement in the freed slot. Never open a replacement first. A failed closure prevents replacement; continue safely with usable tabs and disclose the concrete limitation.
+- Reconcile uncertain operations before cleanup. Between runs, keep the retained Facebook tab pool as-is: when `maxPageWorkers` usable tabs are open, leave them open and reuse them on the next command; do not close them after a run. Close only tabs above the configured ceiling (duplicate, idle or error task tabs) and any tab opened beyond the pool. Close down to a smaller count only when the user explicitly requests fewer workers (for example 3), and report the actual retained count. Do not create tabs solely to fill the pool. Before the final reply, take a fresh tab inventory and reconcile it with this rule.
+- Use documented browser tab-list/close APIs by observed ID. An inaccessible page URL does not justify retaining an excess error tab when the browser can close it by ID. Record closure errors and actual retained tab count in scratch diagnostics.

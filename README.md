@@ -1,0 +1,47 @@
+# fb-tool
+
+OpenCode skill for measuring Facebook Fanpage Reels and publishing OnePublish stories.
+
+Version 1.34.
+
+## Install
+
+The skill must live at `.opencode/skills/fb-tool` inside the project.
+
+```powershell
+# first time
+git clone https://github.com/ldkhoi100/fb-tool.git .opencode/skills/fb-tool
+
+# update an existing copy
+git -C .opencode/skills/fb-tool pull
+```
+
+Requires Node.js 18 or newer. No npm install step; the scripts use the Node standard library only.
+
+## Commands
+
+- `/set-username: USERNAME` — register or rename the active profile.
+- `/stats-fanpage` — measure Followers and Views.
+- `/stats-fanpage: mode: check-name` — measure and verify Fanpage names.
+- `/stats-fanpage: mode: auto-link` — measure, then publish stories for `☣️` Reels and write the part-2 link into the `Link Mới` column.
+- `/full-check` — measure and check Page-authored links.
+- `/auto-update-link` — update Linked markers for stored ☣️ Reels.
+- `/setting: api: ..., excel: ..., sheet: ...` — store the story-publishing configuration on Hostinger.
+- `/link-profile` — link another chat to an existing profile.
+
+## Auto-link publishing
+
+```powershell
+node scripts/auto-link-publish.js match CONVERSATION "<reel caption>"
+node scripts/auto-link-publish.js publish CONVERSATION 204,205 [--dry-run]
+```
+
+`CONVERSATION` is the directory that holds `profile-binding.json` for the current chat. Settings are read from Hostinger, so no secret is stored in the repository.
+
+See [references/auto-link-publishing.md](references/auto-link-publishing.md) for the matching rules, the CHAPTER repair procedure and the tab cleanup rule.
+
+## Tests
+
+```powershell
+node --test tests/quick.test.js tests/grid-scan.test.js tests/grid-browser-adapter.test.js tests/stats-report-pipeline.test.js tests/auto-link.test.js
+```

@@ -1,0 +1,61 @@
+# /stats-fanpage
+
+Use the normal measurement workflow for every stats run. With `/stats-fanpage: mode: check-name`, also apply [Check-name mode](#check-name-mode).
+
+Apply `../references/unavailable-content.md` first for confirmed unavailable-content panels on any Page or Reel; skip the entire Page and still finalize an error-bearing report.
+
+Read Page names, Followers and Views from the Reels tab for each supplied Facebook Page. Do not open each Reel just to reread Views.
+
+## Preserve original input metadata
+
+Before browsing, build `statsScope` with `statsScopeFromInput(checkedAt, canonicalInputPages)` from `scripts/page-grid-rules.js`; each input has pageId, name (empty if unknown), and url. Include the entire deduplicated input in original order, even Pages that later show unavailable content. Save it only with this finalized measurement, passing `/stats-fanpage` as the finalizer command. Unresolved failed runs must not replace it.
+
+## Measurement
+
+Apply `../references/stats-pipeline.md` before the first Page. Prepare the existing runtime and report builder once; retain their state across chunks. Connect one durable snapshot writer and the local comparison queue before dispatch. Keep report processing outside the browser pacer and worker lease; use the bundled builder instead of writing a command-specific report script.
+
+Canonicalize and deduplicate the supplied Page/profile links, preserving input order. Read and apply the `/stats-fanpage` complete-Page override in references/grid-readiness.md as the sole measurement/worker contract. Use `createStatsPacedGridAdapter` with the required `waitForStatsGrid` and bundled scanner. Collect at most the configured first natural unique Reel cards; commit only when each has a full ID and valid Views. Keep the worker on its Page while loading, freeze complete cards and wait only for unresolved fields. Apply `../references/browser-tabs.md`; reuse the retained available browser pool.
+
+Apply the `/stats-fanpage`-only action pause in `references/grid-readiness.md`: give each tab its own `statsActionPauseMs` lane sharing one stop controller, so up to `maxPageWorkers` navigations can overlap. Await the tab's pause before each retry, reload and next Page/Reel navigation on that tab. Use its `createStatsPacedGridAdapter` wrapper over the shared direct adapter. Do not let a tab start two actions at once or exceed the worker ceiling. Read Views from the Page grid; this rule does not authorize opening individual Reels for measurement. Do not apply this pause policy to `/auto-update-link` or `/full-check`.
+
+Followers must never delay a ready Reel snapshot. If not obtained for free in a grid read, store it as unavailable. Commit a confirmed grid of 1–4 readable Reels immediately when no target card is pending; read only the initially visible cards and never scroll to reach the five-card quota (the single zero-card recovery scroll in `grid-readiness.md` is the only exception). If list end is unconfirmed, record one coverage status in the report metadata. Include measured Views in the total, comparison with the same measured Page scope, and chart history. Use `runErrors` only for actual access failures. Follow `grid-readiness.md`. An explicit empty-Reels state or a loaded Page with no Reels tab commits zero; a zero-card read waits `statsZeroGridWaitMs` before deferral. An uninitialized grid never means zero. Freeze each complete snapshot, advance that worker immediately within the configured 40-Page batch, then save the entire batch once; flush the final remainder once. Resume acknowledged batches without rescanning them. Keep one source baseline across all batches and preserve actual card timestamps. Do not reopen a loading Page merely because `retryLimit` was reached: only a real error or readiness timeout enters recovery.
+
+Return visible card `viewsText` for `parseFacebookReelCount` in the stats adapter. On Vietnamese Facebook Reel cards K = 1,000 and T = 1,000,000; `1,2T` = 1,200,000. The report renders millions as M. Keep this input parser separate from the canonical dashboard T = trillion formatter, and never reinterpret existing numeric history.
+
+Define the supported condition wait from unresolved fields in `lastSnapshot` and `excludeSlots`. It must also wake for a ready short grid or observed list-end/empty/error UI. A fifth-card-only selector is invalid: it makes short Pages wait until timeout. An existing card anchor is not proof that its missing Views or ID has appeared. Keep the exact ID+Views pair together and stop waiting as soon as the complete-Page contract is satisfied.
+
+## Linked markers and comparisons
+
+- Preserve a prior ✅ only when the exact Page ID + Reel ID matches. For every other Reel, use linkedMarkerForViews with the strict configured threshold.
+- Compare Followers and Views with baselines.full. A new Reel is (Mới), K/H: ?, and 🆕 Reel mới; missing Views stays unavailable.
+- Calculate K/H only from two usable exact observations and their timestamps. When the exact Views value is unchanged from the prior observation (or the verified Views delta is `0`), store `velocity.rawPerHour: 0` and `velocity.text: "0"`; never carry a previous K/H value forward. If Views increased but an incoming velocity is the placeholder `0`, recompute it from the exact observations or keep `?` when timestamps are unavailable—never display `0` for a real Views increase. New or unavailable observations remain `?`. Status uses only Views delta and K/H; never use lifetime Views to infer momentum.
+- Apply the configured trend, fast, good, light, flat, down, new, and nodata rules in order. Rank the clearest trend by underlying positive K/H, then delta Views, then input/Reel order.
+- Choose Followers tăng nhiều nhất from the largest signed Followers change in the current run; show the current count and signed change only when comparable.
+- Report the actual measured Reel count, as `{actualCount}/{reelsPerPage}` using the configured maximum; never pad absent Reels, invent Views, or retain older rows as fresh observations.
+- Aggregate only Page count, visible Reel count, Followers, and total Views. Omit zero deltas.
+
+## Output
+
+Drain the already-prepared local comparison queue and use the fixed completion procedure in `../references/stats-pipeline.md`. For browser-REPL transport, run `node scripts/stats-report-pipeline.js JOURNAL PREVIOUS_STATE_OR_DASH STATE_BASE_JSON [HTML_BASE]` once; it builds the candidate from structured snapshots and invokes the existing finalizer once. Use `-` only when profile preparation returned an empty baseline. Pass HTML_BASE only when the user requests HTML. Never print captured data to chat for manual re-entry, split-copy Reel arrays, rediscover the schema or write a new builder after the last Page.
+
+On complete success, let the pipeline's single finalizer prepend the prior measurement to history.full and cap it at chartHistoryLimit; do not append history manually or call a second finalizer. Return the finalizer's exact `chatSummary` and apply the fresh attachment rule in `../references/state-and-output.md`.
+
+Unresolved failed, cancelled, or partial runs do not replace current or baselines. Confirmed unavailable-content skips still produce the report under the output rules above.
+
+## Auto-link mode
+
+Use `/stats-fanpage: mode: auto-link` for the normal measurement followed by story publishing for `☣️` Reels. Complete the measurement and the usual report first, then apply [Auto-link publishing](../references/auto-link-publishing.md).
+
+The mode uses the stored `/setting` values of the active profile (`api`, `excel`, `sheet`); never ask for them again when they exist and never hardcode them. `sheet` is the spreadsheet tab name. A Reel without `☣️` and a Reel whose row already holds a `Link Mới` value produce no story and no sheet write. Insert only into the `Link Mới` column of the matched row.
+
+Close the document tab and the Facebook Reel tabs of a Reel once its link is written and verified, and keep the spreadsheet tab open. Attach the auto-link summary to the normal stats `chatSummary`; it must list, per linked Reel, the Reel id, Fanpage name, STT, story id, part-2 URL and the verification result.
+
+## Check-name mode
+
+Use `/stats-fanpage: mode: check-name` for normal stats with additional Fanpage name verification. Apply the same Page selection, Reels readiness, Followers, Views, history, batch checkpoint and publication rules. Accept supplied Page links below the command. Otherwise use the stats scope already saved on the active profile.
+
+Set `mode: 'check-name'` in the normal stats journal metadata. Configure each `createStatsPacedGridAdapter` with `nameCheckSelectors: {reels, profile}`. The required `reels` selectors describe the target Page header and name heading on the Reels tab. The optional `profile` selectors allow one paced verification on the canonical Page profile if the Reels header is inconclusive. Each set takes a grounded `header`, relative `heading`, and optionally the header's own `selfLink` and selectors for an official `unavailable` or `accessBlock` panel. Do not use broad body links, Reel authors, suggestions, or unscoped headings.
+
+The bundled scanner finishes the normal measurement first and runs the additional `readConfirmedPageName` check on that worker before persisting its completed snapshot. The reader verifies the name against numeric Page identity and rejects conflicting evidence. Save the returned `nameCheck` together with the same Page's measured cards. Technical issues with the name read or a name that cannot be verified preserve the prior name for that ID or the supplied name if this is a new Page. Keep the completed measurement. Apply normal unavailable and recovery rules to the measurement. Independent verification can confirm the same name on different Pages.
+
+The builder applies verified names to `current.pages`, `statsScope.pages`, and the usual report summary labels before finalizing. Publish the fresh full report once, including when all names are unchanged. After the usual `chatSummary`, show the pipeline's `nameCheckSummary` with verified, updated and unverified counts.
