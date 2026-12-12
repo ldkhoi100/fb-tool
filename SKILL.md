@@ -5,7 +5,7 @@ description: Manage Hostinger profiles with /set-username and link another chat 
 
 # FB Tool
 
-Version: **1.34**.
+Version: **1.35**.
 
 ## Choose the command
 
@@ -59,3 +59,4 @@ For `/stats-fanpage: mode: check-name`, apply the normal stats rules and add the
 - Measurement commands, including stats with `mode: check-name`, append one history snapshot. `/auto-update-link` changes only Linked and never creates a Views snapshot.
 - Print the finalizer's exact `chatSummary`, any command-specific note, and the publish result. Attach its fresh JSON only on explicit request or when publishing fails. Attach its HTML only on explicit request. The finalizer checks the report and generates timestamped paths once. Do not reread, recalculate, or run a second verification pass before replying.
 - After maintaining this skill, run `node --test tests/quick.test.js tests/grid-scan.test.js tests/grid-browser-adapter.test.js tests/stats-report-pipeline.test.js tests/auto-link.test.js`. The `profile-binding.json` permission assertion is skipped on Windows because `chmod` reports `0o666` there.
+- Every skill change bumps `Version:` here, then commits and pushes the whole skill so other conversations can pull it: `git add -A`, `git commit -m "fb-tool <version>: <summary>"`, `git push` from the skill directory. Do this without asking. Never commit secrets, `profile-binding.json`, or report output; the remote `https://github.com/ldkhoi100/fb-tool` is public.
