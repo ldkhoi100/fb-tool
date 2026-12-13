@@ -28,10 +28,10 @@ node scripts/auto-link-publish.js publish CONVERSATION <STT[,STT...]> [--json FI
 Run the bundled doctor once per conversation before the first real run:
 
 ```powershell
-node scripts/doctor.js CONVERSATION [--stt 204] [--expect-ip 185.232.14.39] [--force] [--deep]
+node scripts/doctor.js CONVERSATION [--stt <STT>] [--expect-ip <IP>] [--force] [--deep]
 ```
 
-It is read-only and costs no credits: it checks Node, the profile binding, the website (version, capabilities, outbound IP), `/setting`, the story token, the sheet tab and its columns, one sample document (parts and glued headings), the saved image key and the cache directory. Warnings are acceptable; a failure means auto-link cannot run yet. It writes `doctor-state.json` and is skipped for six hours unless `--force`. `--deep` additionally generates one real image (~$0.01) to prove the provider and the async job path.
+It is read-only and costs no credits: it checks Node, the profile binding, the website (version, capabilities, outbound IP), `/setting`, the story token, the sheet tab and its columns, one sample document (parts and glued headings), the saved image key and the cache directory. The sample is the first row whose `Link Mới` is still empty, so it always comes from the configured sheet; `--stt` only overrides it with an STT that exists in that sheet. Warnings are acceptable; a failure means auto-link cannot run yet. It writes `doctor-state.json` and is skipped for six hours unless `--force`. `--deep` additionally generates one real image (~$0.01) to prove the provider and the async job path.
 
 A fresh conversation has no memory of earlier runs, so verify these once and stop with a clear message when one is missing:
 

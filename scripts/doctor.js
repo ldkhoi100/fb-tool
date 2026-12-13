@@ -190,10 +190,14 @@ async function main() {
 
     if (count.ok) {
       const sample = await time(async () => {
-        const query = args.stt ? 'select A,C,D,E,G,K where A = ' + Number(args.stt) : 'select A,C,D,E,G,K limit 1';
+        const query = args.stt
+          ? 'select A,C,D,E,G,K where A = ' + Number(args.stt)
+          : 'select A,C,D,E,G,K limit 50';
         const csv = await requestCsv('https://docs.google.com/spreadsheets/d/' + sheetId + '/gviz/tq?tqx=out:csv&sheet=' + encodeURIComponent(sheetName) + '&tq=' + encodeURIComponent(query) + '&cb=' + Date.now());
         const rows = parseCsv(csv);
-        return {header: rows[0].map(value => value.trim()), row: rows[1] || null};
+        const data = rows.slice(1).filter(row => String(row[0] || '').trim() !== '');
+        const pending = data.find(row => String(row[5] || '').trim() === '');
+        return {header: rows[0].map(value => value.trim()), row: (args.stt ? data[0] : pending || data[0]) || null, pending: Boolean(pending)};
       });
       if (!sample.ok) add('Sheet columns', 'fail', 'Không đọc hàng mẫu: ' + sample.error.message, sample.ms);
       else {
@@ -205,7 +209,7 @@ async function main() {
   }
 
   if (sampleRow) {
-    const stt = sampleRow[0];
+    const stt = String(sampleRow[0] || '').trim();
     const link = sampleRow[2] || '';
     const docId = (DOC_LINK.exec(link) || [])[1];
     const tabId = (DOC_TAB.exec(link) || [])[1];
