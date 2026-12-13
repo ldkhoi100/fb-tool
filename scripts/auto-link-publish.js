@@ -133,28 +133,47 @@ function parseDocument(html) {
   const glued = [];
   let current = null;
   for (const text of blocks) {
-    const heading = CHAPTER.exec(text);
-    if (heading) {
-      const title = String(heading[3] || '').trim();
-      const hasSentenceBreak = /\.\s/.test(title);
-      if (title.length <= 90 && !hasSentenceBreak) {
-        current = {number: Number(heading[2]), title, body: []};
-        parts.push(current);
-        continue;
-      }
-      glued.push({number: Number(heading[2]), heading: text.slice(0, 90), reason: 'text_after_title'});
-      current = null;
+    const occurrence = /CHAPTER\s+\d+\s*[:.\-\u2013]/i.exec(text);
+    if (!occurrence) {
+      if (current) current.body.push(text);
       continue;
     }
-    const inline = /CHAPTER\s+\d+\s*[:.\-\u2013]/i.exec(text);
-    if (inline) {
-      glued.push({number: null, heading: text.slice(inline.index, inline.index + 90), reason: inline.index > 0 ? 'text_before_heading' : 'text_after_title'});
-      current = null;
+    const at = occurrence.index;
+    const tail = text.slice(at);
+    const breakAt = tail.search(/\.\s/);
+    const headingText = (breakAt >= 0 ? tail.slice(0, breakAt + 1) : tail).trim();
+    const before = text.slice(0, at).trim() !== '';
+    const after = breakAt >= 0 && tail.slice(breakAt + 1).trim() !== '';
+    if (!before && !after) {
+      const title = headingText.replace(/^CHAPTER\s+\d+\s*[:.\-\u2013]\s*/i, '').trim();
+      current = {number: Number(/\d+/.exec(headingText)[0]), title, body: []};
+      parts.push(current);
       continue;
     }
-    if (current) current.body.push(text);
+    glued.push({
+      number: Number(/\d+/.exec(headingText)[0]),
+      heading: headingText.slice(0, 120),
+      headingText,
+      before,
+      after,
+      reason: before && after ? 'text_before_and_after' : before ? 'text_before_heading' : 'text_after_title',
+    });
+    current = null;
   }
-  return {blocks, parts, glued};
+  const steps = [];
+  const seen = new Set();
+  for (const entry of glued) {
+    const queue = [];
+    if (entry.before) queue.push({find: entry.headingText, collapse: 'start'});
+    if (entry.after) queue.push({find: entry.headingText, collapse: 'end'});
+    for (const step of queue) {
+      const key = step.find + '|' + step.collapse;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      steps.push(step);
+    }
+  }
+  return {blocks, parts, glued, steps};
 }
 
 function buildContent(parts) {
@@ -344,9 +363,10 @@ async function publishOne(context, stt) {
       docId,
       tabId,
       glued: parsed.glued,
+      repair: {docId, tabId, steps: parsed.steps},
       imageSpent: Boolean(imagePromise),
       imageCached: Boolean(savedImage),
-      detail: 'Fix the CHAPTER paragraphs in this document tab, then run publish again. The cover image is kept and reused.',
+      detail: 'Repair this document tab with repair.steps, verify the export, then run publish again. The cover image is kept and reused.',
     };
   }
   if (!parsed.parts.length) {

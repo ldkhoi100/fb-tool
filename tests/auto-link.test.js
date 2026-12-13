@@ -86,18 +86,21 @@ test('clean document yields one part per chapter', () => {
   assert.equal(parsed.glued.length, 0);
 });
 
-test('heading glued after body text is reported', () => {
+test('heading glued after body text is reported with a repair step', () => {
   const html = '<p>CHAPTER 1: One</p><p>Body text ends here.CHAPTER 2: Two</p><p>Body two.</p>';
   const parsed = parseDocument(html);
   assert.equal(parsed.glued.length, 1);
   assert.equal(parsed.glued[0].reason, 'text_before_heading');
+  assert.equal(parsed.glued[0].headingText, 'CHAPTER 2: Two');
+  assert.deepEqual(parsed.steps, [{find: 'CHAPTER 2: Two', collapse: 'start'}]);
 });
 
-test('heading with body text after the title is reported', () => {
+test('heading with body text after the title is reported with an end step', () => {
   const html = '<p>CHAPTER 1: One First sentence follows on the same paragraph. Then it keeps going with more words.</p>';
   const parsed = parseDocument(html);
   assert.equal(parsed.glued.length, 1);
   assert.equal(parsed.glued[0].reason, 'text_after_title');
+  assert.deepEqual(parsed.steps, [{find: 'CHAPTER 1: One First sentence follows on the same paragraph.', collapse: 'end'}]);
 });
 
 test('a question title stays a clean heading', () => {

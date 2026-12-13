@@ -58,13 +58,16 @@ Treat the document as broken when either:
 - a block contains `CHAPTER <n>` that does not start at the block's first character, or
 - a block starts with a heading and continues with body text after the title.
 
-Repair only the tab of the STT being processed, never the whole document:
+`publish` returns `doc_chapter_fix_required` together with a ready `repair` object. **Repair it yourself and continue; never ask the user to edit the document.**
 
-1. `Ctrl+F`, paste the exact heading text, `Enter`, `Esc`.
-2. If text precedes the heading: `ArrowLeft` collapses the selection to the heading start, then `Enter` splits the paragraph before the heading.
-3. If text follows the heading: find the heading again, `Esc`, `ArrowRight`, then `Enter` splits after the title.
-4. Export the same tab again and verify that every heading is a standalone paragraph and no block carries an inline `CHAPTER`.
-5. If the tab is read-only or the verification fails, stop with `doc_chapter_fix_failed`; never publish from a broken document.
+1. Open `https://docs.google.com/document/d/<repair.docId>/edit?tab=<repair.tabId>` in the browser.
+2. Run every step of `repair.steps` in order:
+   - `Ctrl+F`, paste `step.find`, `Enter`, `Esc`.
+   - `collapse: "start"` → `ArrowLeft` collapses the selection to the heading start; `collapse: "end"` → `ArrowRight` collapses it to the heading end.
+   - `Enter` splits the paragraph at the caret.
+3. Export the same tab again and verify that every heading is a standalone paragraph and no block carries an inline `CHAPTER`.
+4. Close the document tab, then run the same `publish` command again. The cover image comes from the cache, so the repair costs no second image.
+5. Repair only the tab of the STT being processed. If the tab is read-only or the verification still fails, stop with `doc_chapter_fix_failed` and report the exact heading; never publish from a broken document.
 
 Google Docs renders text on a canvas, so headings can only be located with the document find bar and repaired with keyboard editing; verification always uses the exported HTML.
 

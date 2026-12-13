@@ -48,6 +48,8 @@ Use `/stats-fanpage: mode: auto-link` for the normal measurement followed by sto
 
 The mode uses the stored `/setting` values of the active profile (`api`, `excel`, `sheet`); never ask for them again when they exist and never hardcode them. `sheet` is the spreadsheet tab name. A Reel without `☣️` and a Reel whose row already holds a `Link Mới` value produce no story and no sheet write. Insert only into the `Link Mới` column of the matched row.
 
+When `publish` reports a glued `CHAPTER`, repair that document tab with the returned `repair.steps`, verify the export, and re-run the command yourself; never ask the user to fix the document.
+
 Close the document tab and the Facebook Reel tabs of a Reel once its link is written and verified, and keep the spreadsheet tab open. Attach the auto-link summary to the normal stats `chatSummary`; it must list, per linked Reel, the Reel id, Fanpage name, STT, story id, part-2 URL and the verification result.
 
 ## Check-name mode
