@@ -265,17 +265,28 @@ function hashPrompt(prompt) {
 async function startImageJob(profile, key, prompt) {
   const url = new URL('/api/image.php', SITE);
   url.searchParams.set('profile', profile);
-  const result = await requestJson(url, {
-    method: 'POST',
-    headers: {'X-FB-Profile-Key': key, 'Content-Type': 'application/json'},
-    body: JSON.stringify({prompt, aspect_ratio: '16:9', resolution: '1k', async: true}),
-  }, 30000);
-  if (result.status !== 202 || !result.body.job) {
-    const error = new Error('Image job not accepted (HTTP ' + result.status + ')');
-    error.noRetry = true;
-    throw error;
+  const job = require('node:crypto').randomBytes(16).toString('hex');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2500);
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {'X-FB-Profile-Key': key, 'Content-Type': 'application/json'},
+      body: JSON.stringify({prompt, aspect_ratio: '16:9', resolution: '1k', async: true, job}),
+      signal: controller.signal,
+    });
+    if (response.status >= 400 && response.status !== 202) {
+      const text = await response.text();
+      const error = new Error('Image job rejected (HTTP ' + response.status + '): ' + text.slice(0, 120));
+      error.noRetry = true;
+      throw error;
+    }
+  } catch (error) {
+    if (error.name !== 'AbortError') throw error;
+  } finally {
+    clearTimeout(timer);
   }
-  return result.body.job;
+  return job;
 }
 
 async function imageJobState(profile, key, job) {
@@ -291,6 +302,11 @@ async function awaitImageJob(profile, key, job, timeoutMs = 180000) {
   for (;;) {
     const state = await imageJobState(profile, key, job);
     if (state.state === 'ready' && state.url) return state.url;
+    if (state.state === 'unknown' && state.status === 404) {
+      const error = new Error('Image job not found; the website needs the /api/image.php async update');
+      error.noRetry = true;
+      throw error;
+    }
     if (state.state === 'failed') {
       const error = new Error('Image job failed' + (state.upstreamStatus ? ' (HTTP ' + state.upstreamStatus + ')' : ''));
       error.noRetry = true;

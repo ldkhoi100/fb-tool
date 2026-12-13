@@ -5,7 +5,7 @@ description: Manage Hostinger profiles with /set-username and link another chat 
 
 # FB Tool
 
-Version: **1.42**.
+Version: **1.43**.
 
 ## Choose the command
 
