@@ -405,7 +405,13 @@ async function publishOne(context, stt) {
     jobId = await startImageJob(context.profile, context.key, prompt);
   }
 
-  const html = await requestText('https://docs.google.com/document/d/' + docId + '/export?format=html&tab=' + encodeURIComponent(tabId), 120000, true);
+  let html;
+  if (context.docDir) {
+    const file = path.join(context.docDir, String(stt) + '.html');
+    try { html = fs.readFileSync(file, 'utf8'); } catch { throw new Error('Document HTML not found: ' + file); }
+  } else {
+    html = await requestText('https://docs.google.com/document/d/' + docId + '/export?format=html&tab=' + encodeURIComponent(tabId), 120000, true);
+  }
   timings.doc = Number(((Date.now() - started) / 1000).toFixed(1));
   const parsed = parseDocument(html);
   if (parsed.glued.length) {
@@ -481,7 +487,7 @@ async function publishOne(context, stt) {
 }
 
 function parseArgs(argv) {
-  const args = {mode: argv[0], conversation: argv[1], value: argv[2], concurrency: 3, sheetCsv: null, json: null, dryRun: false, validateFirst: false};
+  const args = {mode: argv[0], conversation: argv[1], value: argv[2], concurrency: 3, sheetCsv: null, json: null, dryRun: false, validateFirst: false, docDir: null};
   for (let i = 3; i < argv.length; i++) {
     const token = argv[i];
     if (token === '--concurrency') args.concurrency = Math.max(1, Math.min(3, Number(argv[++i]) || 3));
@@ -489,6 +495,7 @@ function parseArgs(argv) {
     else if (token === '--json') args.json = argv[++i];
     else if (token === '--dry-run') args.dryRun = true;
     else if (token === '--validate-first') args.validateFirst = true;
+    else if (token === '--doc-dir') args.docDir = argv[++i];
   }
   return args;
 }
@@ -530,6 +537,7 @@ async function main() {
     rows,
     dryRun: args.dryRun,
     validateFirst: args.validateFirst,
+    docDir: args.docDir,
     cachePath,
     imageCache: readImageCache(args.conversation),
   };

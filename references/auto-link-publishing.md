@@ -8,7 +8,7 @@ Settings come from the active profile's `/setting` values on Hostinger: `api` (s
 
 ```powershell
 node scripts/auto-link-publish.js match CONVERSATION "<reel caption>"
-node scripts/auto-link-publish.js publish CONVERSATION <STT[,STT...]> [--json FILE] [--concurrency 3] [--sheet-csv FILE] [--dry-run] [--validate-first]
+node scripts/auto-link-publish.js publish CONVERSATION <STT[,STT...]> [--json FILE] [--concurrency 3] [--sheet-csv FILE] [--doc-dir DIR] [--dry-run] [--validate-first]
 ```
 
 - `match` loads columns `A,B,C,E,K`, applies the matching rules below and prints `matched`, `best` (`stt`, `row`, `score`, `field`, `linkMoi`) and up to five `candidates`. Use it instead of re-implementing the comparison.
@@ -16,11 +16,22 @@ node scripts/auto-link-publish.js publish CONVERSATION <STT[,STT...]> [--json FI
 - The script returns `doc_chapter_fix_required` with the glued headings. Repair that tab as described below, then run `publish` again for the same STT.
 - The script never writes the spreadsheet, never repairs documents and never opens or closes browser tabs; those steps stay with the agent.
 - Pass `--sheet-csv FILE` when the spreadsheet is not link-shared: save the CSV exported from the logged-in browser tab first.
+- Pass `--doc-dir DIR` to read `<stt>.html` from that directory instead of downloading the document, for a document that is not link-shared. Export the tab in the browser first and save the HTML with the STT as the file name.
 - `--dry-run` validates the document and prints the part titles, paragraph count and content size without generating an image or publishing. Use it to confirm a repaired tab before the real run.
 - The script starts an asynchronous image job as soon as the row is read and keeps working on the document while the provider renders. The job id is stored in `auto-link-image-cache.json` in the conversation directory, keyed by STT and a hash of the `Prompt image` value.
 - When the document needs a repair, the job keeps rendering on the server while you repair the tab. The next `publish` run finds the finished job and publishes without waiting for an image, so the repair time overlaps the render instead of adding to it.
 - `imageJob` appears in the `doc_chapter_fix_required` result. Keep the cache file between runs.
 - Add `--validate-first` to check the document before spending an image. Use it when a document is likely to need repair; otherwise keep the default parallel order for speed.
+
+## Preflight before the first run
+
+A fresh conversation has no memory of earlier runs, so verify these once and stop with a clear message when one is missing:
+
+1. Active profile and `profile-binding.json` exist in the conversation directory (`scripts/profile-sync.js status CONVERSATION`).
+2. `/setting` returns `api`, `excel` and `sheet`. The Excel link and the sheet tab name must be present; `sheet` is the tab name, not a number.
+3. The image key exists: `POST /api/image.php` answering `409 image_key_missing` means the operator must save the Argolink key in the dashboard (**Cấu hình API**).
+4. The spreadsheet and the document tabs are readable. The bundled script fetches them over HTTPS, so link-shared files work directly. For private files, export them from the logged-in browser tab and pass `--sheet-csv` / `--doc-dir`.
+5. Smoke test once: `match` a known caption, then `publish <stt> --dry-run`. The dry run prints the part titles and never calls the image provider or publishes.
 
 ## Matching a Reel to a sheet row
 
@@ -46,7 +57,7 @@ Query only the columns needed, for example `tq=select A,C,D,E,G,K where A = 204`
 
 ## Model the document
 
-Take the document id and the `tab=` id from `Full story`. Export only that tab: `/document/d/<docId>/export?format=html&tab=<tabId>`. Never match tabs by title and never merge other tabs.
+Take the document id and the `tab=` id from `Full story`. Export only that tab: `/document/d/<docId>/export?format=html&tab=<tabId>`. Never match tabs by title and never merge other tabs. When the document is not link-shared, export the tab in the browser and pass `--doc-dir` with `<stt>.html` files.
 
 Paragraphs arrive as `<p>` blocks; ignore empty blocks and decode HTML entities.
 
@@ -68,8 +79,8 @@ Treat the document as broken when either:
    - `Enter` splits the paragraph at the caret. Wait about a second between the collapse and `Enter`; pressing `Enter` while the heading is still selected deletes the heading.
 3. When the heading is glued after the last sentence of a paragraph and the split would move that sentence's full stop, place the caret just after the punctuation instead: find the last words of that sentence, then `ArrowRight` twice before `Enter`.
 4. Export the same tab after each split and verify that every heading is a standalone paragraph and no block carries an inline `CHAPTER`. If a heading disappeared, press `Ctrl+Z` immediately and retry with longer waits.
-4. Close the document tab, then run the same `publish` command again. The cover image comes from the cache, so the repair costs no second image.
-5. Repair only the tab of the STT being processed. If the tab is read-only or the verification still fails, stop with `doc_chapter_fix_failed` and report the exact heading; never publish from a broken document.
+5. Close the document tab, then run the same `publish` command again. The cover image comes from the job cache, so the repair costs no second image.
+6. Repair only the tab of the STT being processed. If the tab is read-only or the verification still fails, stop with `doc_chapter_fix_failed` and report the exact heading; never publish from a broken document.
 
 Google Docs renders text on a canvas, so headings can only be located with the document find bar and repaired with keyboard editing; verification always uses the exported HTML.
 
@@ -87,13 +98,16 @@ Escape `&`, `<` and `>` in every text node. `/api/stories` splits parts on the `
 
 ## Generate the cover image
 
-`POST /api/image.php?profile=<profile>` with the profile write key:
+`publish` starts an asynchronous job with the profile write key:
 
 ```json
-{"prompt": "<Prompt image column>", "aspect_ratio": "16:9", "resolution": "1k"}
+{"prompt": "<Prompt image column>", "aspect_ratio": "16:9", "resolution": "1k", "async": true, "job": "<32 hex>"}
 ```
 
-The Argolink key stays on the server; the response returns `{"status":"image_ready","url":"..."}`. Use that URL directly as `image_url`. Start this request before exporting the document and run both concurrently.
+- The client sends its own `job` id and stops waiting after about 2.5 seconds; the server keeps rendering with `ignore_user_abort`. Read the result with `GET /api/image.php?profile=<profile>&job=<id>` → `state` is `pending`, `ready` (with `url`) or `failed`.
+- Do not call the endpoint synchronously for a batch: a synchronous render blocks for 20–35 seconds.
+- `409 image_key_missing` → the operator must save the Argolink key in the dashboard. `502 image_failed` with `upstreamStatus` 401/403 → the provider IP allowlist no longer matches the server; report it instead of retrying.
+- The Argolink key never leaves the server; the client only receives the file URL.
 
 ## Publish
 
@@ -107,12 +121,12 @@ Keep the returned story id and parts. Take the part with `number: 2` for the lin
 
 ## Write the link
 
-1. Find the STT's document tab id in the sheet (`Ctrl+F` on the unique `t.` id) so the correct row is selected.
-2. Move to column K of that row and verify the cell address and that it is empty.
-3. Enter edit mode and set the whole URL atomically; verify the editor text equals the URL before committing.
-4. Commit, then verify with `tq=select A,K where A = <stt>`.
+1. `Ctrl+F` the STT's document tab id (the unique `t.…` value) and press `Enter`, then `Esc`, so the matching row is selected in column D. Confirm the name box shows `D<row>`.
+2. Press `ArrowRight` until the name box shows `K<row>`; read the formula bar and stop when the cell is not empty (already linked).
+3. Click the formula bar, set the whole URL in one operation, read it back to confirm it matches exactly, then press `Enter`. The formula bar element alternates between `combobox` and `textbox` in the accessibility tree, so locate it by `in banner "Thanh trình đơn" value=` while excluding the name box (`value="K12"`), the title box, the zoom box, the font-size box and the table-name box.
+4. Verify with `tq=select A,K where A = <stt>` and append a cache-buster (`&cb=<ticks>`); Google caches the CSV for a while and a stale answer looks like a failed write.
 
-Never type the URL character by character: Sheets drops `:` and `.` under fast synthetic typing.
+Never type the URL character by character: Sheets drops `:` and `.` under fast synthetic typing, and dropped characters still commit a wrong link.
 
 ## Browser tabs
 
@@ -125,6 +139,28 @@ The run creates one spreadsheet tab, one document tab per repaired document and 
 - Publishing takes about 5 seconds per story.
 - Retry a 5xx or timeout once for the image and publish steps. Never retry `422` or any validation error.
 - Stop the run at the first failed step of a Reel, report the step, and do not publish that story.
+
+## Known pitfalls
+
+- Sheets drops `:` and `.` when keys are sent quickly; never type a link, always set the value in one operation.
+- The formula-bar element alternates between `combobox` and `textbox`; locate it by its `value`, never by role alone.
+- Docs Find searches every tab and can switch tabs; use the full heading, then confirm the sidebar highlights the expected tab.
+- `Enter` while a heading is still selected deletes the heading; collapse the selection first and wait about a second.
+- `gviz` answers are cached; add a cache-buster when verifying a write.
+- `publish` skips an STT whose `Link Mới` is filled; clear that cell first when a test needs a fresh link.
+- The image job returns in about 2.5 seconds because the client stops waiting; the website must run the version with the `async` job endpoint.
+
+## Status to action
+
+| Status | Action |
+|---|---|
+| `row_not_found` | The STT is missing from the configured sheet tab; check `sheet` in `/setting`. |
+| `skipped_link_present` | Already linked; continue with the next Reel. |
+| `doc_link_invalid` | `Full story` lacks the document id or `tab=` value; fix the row. |
+| `no_chapters` | The tab has no `CHAPTER`/`PART` heading; check the tab id. |
+| `doc_chapter_fix_required` | Repair with `repair.steps`, verify the export, run `publish` again. |
+| `image_failed` | Check `image_key_missing`, the provider IP allowlist, and the key quota. |
+| `publish_failed` | The one retry already ran; report the HTTP status and stop. |
 
 ## Final summary
 
