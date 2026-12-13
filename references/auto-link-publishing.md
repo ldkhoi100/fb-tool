@@ -17,8 +17,9 @@ node scripts/auto-link-publish.js publish CONVERSATION <STT[,STT...]> [--json FI
 - The script never writes the spreadsheet, never repairs documents and never opens or closes browser tabs; those steps stay with the agent.
 - Pass `--sheet-csv FILE` when the spreadsheet is not link-shared: save the CSV exported from the logged-in browser tab first.
 - `--dry-run` validates the document and prints the part titles, paragraph count and content size without generating an image or publishing. Use it to confirm a repaired tab before the real run.
-- The image request starts as soon as the row is read and runs in parallel with the document download and CHAPTER validation, so a Reel costs about `image + publish` instead of `document + image + publish`.
-- When the document needs a repair, the finished image is kept in `auto-link-image-cache.json` in the conversation directory, keyed by STT and a hash of the `Prompt image` value. The next run reuses it after confirming the URL still answers, so the repair costs no second image.
+- The script starts an asynchronous image job as soon as the row is read and keeps working on the document while the provider renders. The job id is stored in `auto-link-image-cache.json` in the conversation directory, keyed by STT and a hash of the `Prompt image` value.
+- When the document needs a repair, the job keeps rendering on the server while you repair the tab. The next `publish` run finds the finished job and publishes without waiting for an image, so the repair time overlaps the render instead of adding to it.
+- `imageJob` appears in the `doc_chapter_fix_required` result. Keep the cache file between runs.
 - Add `--validate-first` to check the document before spending an image. Use it when a document is likely to need repair; otherwise keep the default parallel order for speed.
 
 ## Matching a Reel to a sheet row

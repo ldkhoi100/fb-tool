@@ -248,25 +248,47 @@ async function rowForStt(sheetId, sheetName, stt) {
   return rows.length ? rows[0] : null;
 }
 
-async function generateImage(profile, key, prompt) {
-  const url = new URL('/api/image.php', SITE);
-  url.searchParams.set('profile', profile);
-  const call = async () => {
-    const result = await requestJson(url, {
-      method: 'POST',
-      headers: {'X-FB-Profile-Key': key, 'Content-Type': 'application/json'},
-      body: JSON.stringify({prompt, aspect_ratio: '16:9', resolution: '1k'}),
-    }, 180000);
-    if (result.status === 200 && result.body.url) return result.body.url;
-    const error = new Error('Image failed (HTTP ' + result.status + ', ' + (result.body.status || 'unknown') + ')');
-    if (result.status < 500) error.noRetry = true;
-    throw error;
-  };
-  return retryOnce(call);
-}
-
 function hashPrompt(prompt) {
   return require('node:crypto').createHash('sha256').update(String(prompt)).digest('hex').slice(0, 32);
+}
+
+async function startImageJob(profile, key, prompt) {
+  const url = new URL('/api/image.php', SITE);
+  url.searchParams.set('profile', profile);
+  const result = await requestJson(url, {
+    method: 'POST',
+    headers: {'X-FB-Profile-Key': key, 'Content-Type': 'application/json'},
+    body: JSON.stringify({prompt, aspect_ratio: '16:9', resolution: '1k', async: true}),
+  }, 30000);
+  if (result.status !== 202 || !result.body.job) {
+    const error = new Error('Image job not accepted (HTTP ' + result.status + ')');
+    error.noRetry = true;
+    throw error;
+  }
+  return result.body.job;
+}
+
+async function imageJobState(profile, key, job) {
+  const url = new URL('/api/image.php', SITE);
+  url.searchParams.set('profile', profile);
+  url.searchParams.set('job', job);
+  const result = await requestJson(url, {headers: {'X-FB-Profile-Key': key}}, 30000);
+  return result.status === 200 ? result.body : {state: 'unknown', status: result.status};
+}
+
+async function awaitImageJob(profile, key, job, timeoutMs = 180000) {
+  const started = Date.now();
+  for (;;) {
+    const state = await imageJobState(profile, key, job);
+    if (state.state === 'ready' && state.url) return state.url;
+    if (state.state === 'failed') {
+      const error = new Error('Image job failed' + (state.upstreamStatus ? ' (HTTP ' + state.upstreamStatus + ')' : ''));
+      error.noRetry = true;
+      throw error;
+    }
+    if (Date.now() - started > timeoutMs) throw new Error('Image job timed out');
+    await new Promise(resolve => setTimeout(resolve, 2000));
+  }
 }
 
 async function imageAlive(url) {
@@ -328,34 +350,42 @@ async function publishOne(context, stt) {
   const started = Date.now();
   const prompt = String(record['Prompt image'] || '');
   const promptHash = hashPrompt(prompt);
-  let imagePromise = null;
-  let imageStartedAt = 0;
   let cachedImage = null;
+
+  let jobId = null;
+  let jobStartedAt = 0;
 
   if (!context.dryRun) {
     const entry = context.imageCache ? context.imageCache[String(stt)] : null;
-    if (entry && entry.promptHash === promptHash && entry.url && await imageAlive(entry.url)) {
-      cachedImage = entry.url;
-      timings.imageCache = true;
+    if (entry && entry.promptHash === promptHash) {
+      if (entry.url && await imageAlive(entry.url)) {
+        cachedImage = entry.url;
+        timings.imageCache = true;
+      } else if (entry.job) {
+        const state = await imageJobState(context.profile, context.key, entry.job);
+        if (state.state === 'ready' && state.url) {
+          cachedImage = state.url;
+          timings.imageCache = true;
+        } else if (state.state === 'pending') {
+          jobId = entry.job;
+          jobStartedAt = Date.now();
+          timings.imageJobReused = true;
+        }
+      }
     }
   }
-  if (!cachedImage && !context.dryRun && !context.validateFirst) {
-    imageStartedAt = Date.now();
-    imagePromise = generateImage(context.profile, context.key, prompt);
-    imagePromise.catch(() => {});
+  if (!cachedImage && !jobId && !context.dryRun && !context.validateFirst) {
+    jobStartedAt = Date.now();
+    jobId = await startImageJob(context.profile, context.key, prompt);
   }
 
   const html = await requestText('https://docs.google.com/document/d/' + docId + '/export?format=html&tab=' + encodeURIComponent(tabId), 120000, true);
   timings.doc = Number(((Date.now() - started) / 1000).toFixed(1));
   const parsed = parseDocument(html);
   if (parsed.glued.length) {
-    let savedImage = cachedImage;
-    if (imagePromise) {
-      savedImage = await imagePromise.catch(() => null);
-      if (savedImage) {
-        context.imageCache[String(stt)] = {promptHash, url: savedImage, at: new Date().toISOString()};
-        writeImageCache(context);
-      }
+    if (jobId) {
+      context.imageCache[String(stt)] = {promptHash, job: jobId, at: new Date().toISOString()};
+      writeImageCache(context);
     }
     return {
       stt,
@@ -364,14 +394,13 @@ async function publishOne(context, stt) {
       tabId,
       glued: parsed.glued,
       repair: {docId, tabId, steps: parsed.steps},
-      imageSpent: Boolean(imagePromise),
-      imageCached: Boolean(savedImage),
-      detail: 'Repair this document tab with repair.steps, verify the export, then run publish again. The cover image is kept and reused.',
+      imageJob: jobId,
+      imageCached: Boolean(cachedImage),
+      detail: 'Repair this document tab with repair.steps while the cover image finishes, then run publish again. The image job is reused.',
     };
   }
   if (!parsed.parts.length) {
-    if (imagePromise) await imagePromise.catch(() => {});
-    return {stt, status: 'no_chapters', docId, tabId, imageSpent: Boolean(imagePromise)};
+    return {stt, status: 'no_chapters', docId, tabId, imageJob: jobId};
   }
   const content = buildContent(parsed.parts);
   if (context.dryRun) {
@@ -391,13 +420,13 @@ async function publishOne(context, stt) {
   let imageUrl = cachedImage;
   if (!imageUrl) {
     try {
-      if (!imagePromise) {
-        imageStartedAt = Date.now();
-        imagePromise = generateImage(context.profile, context.key, prompt);
+      if (!jobId) {
+        jobStartedAt = Date.now();
+        jobId = await startImageJob(context.profile, context.key, prompt);
       }
-      imageUrl = await imagePromise;
+      imageUrl = await awaitImageJob(context.profile, context.key, jobId);
     } catch (error) { return {stt, status: 'image_failed', detail: error.message}; }
-    timings.image = Number(((Date.now() - imageStartedAt) / 1000).toFixed(1));
+    timings.image = Number(((Date.now() - jobStartedAt) / 1000).toFixed(1));
   }
   let story;
   try { story = await publishStory(context.token, record.Title, content, imageUrl); } catch (error) { return {stt, status: 'publish_failed', detail: error.message}; }
