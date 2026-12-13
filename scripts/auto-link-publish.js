@@ -78,6 +78,16 @@ function stripPartPrefix(value) {
   return String(value || '').replace(/^\s*(?:part|phan)\s*\d+\s*[:.\-\u2013]?\s*/i, '');
 }
 
+function stripChapterPrefixes(value) {
+  let text = String(value || '').trim();
+  for (let index = 0; index < 4; index += 1) {
+    const next = text.replace(/^(?:PART|CHAPTER|PHAN)\s*\d+\s*[:.\-\u2013]?\s*/i, '').trim();
+    if (next === text) break;
+    text = next;
+  }
+  return text;
+}
+
 function words(value) {
   return normalize(value).split(' ').filter(Boolean);
 }
@@ -133,7 +143,7 @@ function parseDocument(html) {
   const glued = [];
   let current = null;
   for (const text of blocks) {
-    const occurrence = /CHAPTER\s+\d+\s*[:.\-\u2013]/i.exec(text);
+    const occurrence = /(?:CHAPTER|PART|PHAN)\s+\d+\s*[:.\-\u2013]/i.exec(text);
     if (!occurrence) {
       if (current) current.body.push(text);
       continue;
@@ -145,7 +155,7 @@ function parseDocument(html) {
     const before = text.slice(0, at).trim() !== '';
     const after = breakAt >= 0 && tail.slice(breakAt + 1).trim() !== '';
     if (!before && !after) {
-      const title = headingText.replace(/^CHAPTER\s+\d+\s*[:.\-\u2013]\s*/i, '').trim();
+      const title = stripChapterPrefixes(headingText);
       current = {number: Number(/\d+/.exec(headingText)[0]), title, body: []};
       parts.push(current);
       continue;
@@ -532,4 +542,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = {parseCsv, csvToObjects, normalize, stripPartPrefix, prefixScore, matchCaption, parseDocument, buildContent, hashPrompt, imageCachePath, readImageCache};
+module.exports = {parseCsv, csvToObjects, normalize, stripPartPrefix, stripChapterPrefixes, prefixScore, matchCaption, parseDocument, buildContent, hashPrompt, imageCachePath, readImageCache};

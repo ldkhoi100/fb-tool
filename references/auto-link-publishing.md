@@ -52,7 +52,7 @@ Paragraphs arrive as `<p>` blocks; ignore empty blocks and decode HTML entities.
 
 ## CHAPTER paragraphs
 
-A chapter heading is `CHAPTER <n>: <title>`. A document is publishable only when every heading is its own paragraph.
+A chapter heading is `CHAPTER <n>: <title>`, `PART <n>: <title>`, or a combination such as `CHAPTER 3: PART 3: <title>`. Strip every repeated `CHAPTER`/`PART`/`PHAN` prefix from the title and keep only the chapter number and the title itself; never emit a part heading that repeats the prefix. A document is publishable only when every heading is its own paragraph.
 
 Treat the document as broken when either:
 

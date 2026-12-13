@@ -110,6 +110,24 @@ test('a question title stays a clean heading', () => {
   assert.equal(parsed.parts[0].title, 'Want Help?');
 });
 
+test('duplicate CHAPTER and PART prefixes collapse to the title only', () => {
+  const parsed = parseDocument('<p>CHAPTER 3: PART 3: Three Days of Entitlement</p><p>Body.</p>');
+  assert.equal(parsed.parts.length, 1);
+  assert.equal(parsed.parts[0].number, 3);
+  assert.equal(parsed.parts[0].title, 'Three Days of Entitlement');
+  const partOnly = parseDocument('<p>PART 4: The Room I Kept</p><p>Body.</p>');
+  assert.equal(partOnly.parts[0].title, 'The Room I Kept');
+  assert.equal(partOnly.parts[0].number, 4);
+  const chapterOnly = parseDocument('<p>CHAPTER 5 - The Room I Kept</p><p>Body.</p>');
+  assert.equal(chapterOnly.parts[0].title, 'The Room I Kept');
+});
+
+test('built content never repeats the PART prefix', () => {
+  const parsed = parseDocument('<p>CHAPTER 2: PART 2: The Suitcases</p><p>Body.</p>');
+  const content = buildContent(parsed.parts);
+  assert.equal(content.split('\n')[0], '<p>PART 2 - The Suitcases</p>');
+});
+
 test('prompt hash is stable and separates different prompts', () => {
   assert.equal(hashPrompt('same prompt'), hashPrompt('same prompt'));
   assert.notEqual(hashPrompt('prompt a'), hashPrompt('prompt b'));
