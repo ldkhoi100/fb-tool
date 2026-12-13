@@ -273,20 +273,33 @@ async function publishOne(context, stt) {
   if (!docId || !tabId) return {stt, status: 'doc_link_invalid'};
 
   const started = Date.now();
+  let imagePromise = null;
+  let imageStartedAt = 0;
+  if (!context.dryRun && !context.validateFirst) {
+    imageStartedAt = Date.now();
+    imagePromise = generateImage(context.profile, context.key, String(record['Prompt image'] || ''));
+    imagePromise.catch(() => {});
+  }
+
   const html = await requestText('https://docs.google.com/document/d/' + docId + '/export?format=html&tab=' + encodeURIComponent(tabId), 120000, true);
   timings.doc = Number(((Date.now() - started) / 1000).toFixed(1));
   const parsed = parseDocument(html);
   if (parsed.glued.length) {
+    if (imagePromise) await imagePromise.catch(() => {});
     return {
       stt,
       status: 'doc_chapter_fix_required',
       docId,
       tabId,
       glued: parsed.glued,
+      imageSpent: Boolean(imagePromise),
       detail: 'Fix the CHAPTER paragraphs in this document tab, then run publish again.',
     };
   }
-  if (!parsed.parts.length) return {stt, status: 'no_chapters', docId, tabId};
+  if (!parsed.parts.length) {
+    if (imagePromise) await imagePromise.catch(() => {});
+    return {stt, status: 'no_chapters', docId, tabId, imageSpent: Boolean(imagePromise)};
+  }
   const content = buildContent(parsed.parts);
   if (context.dryRun) {
     return {
@@ -303,10 +316,14 @@ async function publishOne(context, stt) {
   }
 
   let imageUrl;
-  const imageStarted = Date.now();
-  try { imageUrl = await generateImage(context.profile, context.key, String(record['Prompt image'] || '')); }
-  catch (error) { return {stt, status: 'image_failed', detail: error.message}; }
-  timings.image = Number(((Date.now() - imageStarted) / 1000).toFixed(1));
+  try {
+    if (!imagePromise) {
+      imageStartedAt = Date.now();
+      imagePromise = generateImage(context.profile, context.key, String(record['Prompt image'] || ''));
+    }
+    imageUrl = await imagePromise;
+  } catch (error) { return {stt, status: 'image_failed', detail: error.message}; }
+  timings.image = Number(((Date.now() - imageStartedAt) / 1000).toFixed(1));
   let story;
   try { story = await publishStory(context.token, record.Title, content, imageUrl); } catch (error) { return {stt, status: 'publish_failed', detail: error.message}; }
 
@@ -329,13 +346,14 @@ async function publishOne(context, stt) {
 }
 
 function parseArgs(argv) {
-  const args = {mode: argv[0], conversation: argv[1], value: argv[2], concurrency: 3, sheetCsv: null, json: null, dryRun: false};
+  const args = {mode: argv[0], conversation: argv[1], value: argv[2], concurrency: 3, sheetCsv: null, json: null, dryRun: false, validateFirst: false};
   for (let i = 3; i < argv.length; i++) {
     const token = argv[i];
     if (token === '--concurrency') args.concurrency = Math.max(1, Math.min(3, Number(argv[++i]) || 3));
     else if (token === '--sheet-csv') args.sheetCsv = argv[++i];
     else if (token === '--json') args.json = argv[++i];
     else if (token === '--dry-run') args.dryRun = true;
+    else if (token === '--validate-first') args.validateFirst = true;
   }
   return args;
 }
@@ -367,7 +385,7 @@ async function main() {
     csvToObjects(fs.readFileSync(args.sheetCsv, 'utf8')).forEach(row => rows.set(String(row.STT || '').trim(), row));
   }
 
-  const context = {profile: binding.profile, key: binding.key, token: settings.token, sheetId: settings.sheetId, sheetName: settings.sheetName, rows, dryRun: args.dryRun};
+  const context = {profile: binding.profile, key: binding.key, token: settings.token, sheetId: settings.sheetId, sheetName: settings.sheetName, rows, dryRun: args.dryRun, validateFirst: args.validateFirst};
   const started = Date.now();
   const results = [];
   const queue = stts.slice();

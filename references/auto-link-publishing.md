@@ -8,7 +8,7 @@ Settings come from the active profile's `/setting` values on Hostinger: `api` (s
 
 ```powershell
 node scripts/auto-link-publish.js match CONVERSATION "<reel caption>"
-node scripts/auto-link-publish.js publish CONVERSATION <STT[,STT...]> [--json FILE] [--concurrency 3] [--sheet-csv FILE] [--dry-run]
+node scripts/auto-link-publish.js publish CONVERSATION <STT[,STT...]> [--json FILE] [--concurrency 3] [--sheet-csv FILE] [--dry-run] [--validate-first]
 ```
 
 - `match` loads columns `A,B,C,E,K`, applies the matching rules below and prints `matched`, `best` (`stt`, `row`, `score`, `field`, `linkMoi`) and up to five `candidates`. Use it instead of re-implementing the comparison.
@@ -17,6 +17,8 @@ node scripts/auto-link-publish.js publish CONVERSATION <STT[,STT...]> [--json FI
 - The script never writes the spreadsheet, never repairs documents and never opens or closes browser tabs; those steps stay with the agent.
 - Pass `--sheet-csv FILE` when the spreadsheet is not link-shared: save the CSV exported from the logged-in browser tab first.
 - `--dry-run` validates the document and prints the part titles, paragraph count and content size without generating an image or publishing. Use it to confirm a repaired tab before the real run.
+- The image request starts as soon as the row is read and runs in parallel with the document download and CHAPTER validation, so a Reel costs about `image + publish` instead of `document + image + publish`. If the document turns out to need a repair, that image is spent (`imageSpent: true`).
+- Add `--validate-first` to check the document before spending an image. Use it when a document is likely to need repair; otherwise keep the default parallel order for speed.
 
 ## Matching a Reel to a sheet row
 
