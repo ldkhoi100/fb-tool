@@ -62,10 +62,11 @@ Treat the document as broken when either:
 
 1. Open `https://docs.google.com/document/d/<repair.docId>/edit?tab=<repair.tabId>` in the browser.
 2. Run every step of `repair.steps` in order:
-   - `Ctrl+F`, paste `step.find`, `Enter`, `Esc`.
+   - `Ctrl+F`, type the exact `step.find` text, `Enter`, `Esc`. Docs Find searches **every tab** and jumps to the matching one, so a partial query such as `CHAPTER 5` can land in another tab. Confirm the document sidebar highlights the expected tab before continuing, and type the full heading because it is unique across tabs.
    - `collapse: "start"` → `ArrowLeft` collapses the selection to the heading start; `collapse: "end"` → `ArrowRight` collapses it to the heading end.
-   - `Enter` splits the paragraph at the caret.
-3. Export the same tab again and verify that every heading is a standalone paragraph and no block carries an inline `CHAPTER`.
+   - `Enter` splits the paragraph at the caret. Wait about a second between the collapse and `Enter`; pressing `Enter` while the heading is still selected deletes the heading.
+3. When the heading is glued after the last sentence of a paragraph and the split would move that sentence's full stop, place the caret just after the punctuation instead: find the last words of that sentence, then `ArrowRight` twice before `Enter`.
+4. Export the same tab after each split and verify that every heading is a standalone paragraph and no block carries an inline `CHAPTER`. If a heading disappeared, press `Ctrl+Z` immediately and retry with longer waits.
 4. Close the document tab, then run the same `publish` command again. The cover image comes from the cache, so the repair costs no second image.
 5. Repair only the tab of the STT being processed. If the tab is read-only or the verification still fails, stop with `doc_chapter_fix_failed` and report the exact heading; never publish from a broken document.
 
