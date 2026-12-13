@@ -5,7 +5,7 @@ description: Manage Hostinger profiles with /set-username and link another chat 
 
 # FB Tool
 
-Version: **1.44**.
+Version: **1.45**.
 
 ## Choose the command
 
@@ -29,6 +29,7 @@ For `/stats-fanpage: mode: check-name`, apply the normal stats rules and add the
 - Apply `references/browser-tabs.md` to every command: count Facebook task tabs including idle/error tabs; retain at most `maxPageWorkers`, keep the configured pool open between runs, reuse on retry, and close the old tab before any replacement. Close tabs only above that ceiling or when the user explicitly asks for fewer workers; never activate a larger pool even when more tabs exist or a request mentions more workers.
 - For `/stats-fanpage: mode: auto-link`, close the document tab and the Facebook Reel tabs opened for a Reel as soon as its link is written and verified, and keep the spreadsheet tab. This explicit user request overrides the retain-below-ceiling rule for those tabs; never close tabs the user opened for something else.
 - For `/stats-fanpage: mode: auto-link`, repair a document whose `CHAPTER` headings are glued to body text yourself, with the `repair.steps` returned by `scripts/auto-link-publish.js`, then re-run the same command. Never ask the user to edit the document and never publish from a broken document.
+- For `/stats-fanpage: mode: auto-link`, run `node scripts/doctor.js <conversation>` once per conversation before the first real run, and again after a settings change, a website upload, an image-key change or an environment failure. It is read-only, costs no credits, writes `doctor-state.json` and is skipped for six hours.
 - Apply `references/retry-policy.md` to all commands: retry completed transient failures until success or an official unavailable panel, with no total attempt cap. Check the panel before each recovery. Keep at most the configured `maxPageWorkers` workers and retain per-attempt diagnostics. Never stop merely because two attempts failed.
 - For both measurement commands, Followers is opportunistic: never request a Followers-only read or wait. Missing Followers stays null/No data. `/stats-fanpage` counts at most five target Reels with full IDs and Views. Commit a confirmed visible grid of 1–4 readable Reels immediately when no target card is pending; never scroll to fill the five-card quota. Summarize unconfirmed coverage in the report status. Compare measured Views and retain chart points for these runs when the same Page scope was measured. Reserve `runErrors` for actual access errors and skipped Pages.
 - Before dispatching a stats run, smoke-test the short-grid path with the live reader as described in `references/direct-dom-reading.md`. In the Code Mode transport, `gridConfirmed` and `pendingNextReel` are optional; commit the visible inventory under `references/grid-readiness.md`.

@@ -244,7 +244,7 @@ async function loadSettings(profile, key) {
   if (!settings.api) throw new Error('Missing api setting');
   if (!sheetId) throw new Error('Missing or invalid excel setting');
   if (!settings.sheet) throw new Error('Missing sheet setting');
-  return {token: settings.api, sheetId: sheetId[1], sheetName: settings.sheet};
+  return {token: settings.api, sheetId: sheetId[1], sheetName: settings.sheet, updatedAt: settings.updatedAt || null};
 }
 
 async function sheetQuery(sheetId, sheetName, query) {
@@ -554,6 +554,12 @@ async function main() {
   results.sort((a, b) => stts.indexOf(String(a.stt)) - stts.indexOf(String(b.stt)));
 
   const output = {profile: binding.profile, seconds: Number(((Date.now() - started) / 1000).toFixed(1)), results};
+  const doctorFile = path.join(path.resolve(args.conversation), 'doctor-state.json');
+  let doctor = null;
+  try { doctor = JSON.parse(fs.readFileSync(doctorFile, 'utf8')); } catch { doctor = null; }
+  if (!doctor || !doctor.ok || doctor.profile !== binding.profile || (settings.updatedAt && doctor.settingsUpdatedAt !== settings.updatedAt)) {
+    output.warning = 'Chưa chạy scripts/doctor.js cho cấu hình hiện tại. Chạy doctor trước khi dùng thật.';
+  }
   const text = JSON.stringify(output, null, 2);
   if (args.json) fs.writeFileSync(args.json, text);
   console.log(text);

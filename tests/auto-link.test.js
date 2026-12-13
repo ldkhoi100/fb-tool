@@ -7,6 +7,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+const {maskSecret, missingColumns} = require('../scripts/doctor');
+
 const {
   parseCsv,
   csvToObjects,
@@ -126,6 +128,13 @@ test('built content never repeats the PART prefix', () => {
   const parsed = parseDocument('<p>CHAPTER 2: PART 2: The Suitcases</p><p>Body.</p>');
   const content = buildContent(parsed.parts);
   assert.equal(content.split('\n')[0], '<p>PART 2 - The Suitcases</p>');
+});
+
+test('doctor masks secrets and reports missing sheet columns', () => {
+  assert.equal(maskSecret('1|abcdefghijklmnop'), '1|ab' + '*'.repeat(10) + 'mnop');
+  assert.equal(maskSecret('short'), '*****');
+  assert.deepEqual(missingColumns(['STT', 'Title', 'Full story', 'Title Facebook', 'Prompt image', 'Link Mới']), []);
+  assert.deepEqual(missingColumns(['STT', 'Title']), ['Full story', 'Title Facebook', 'Prompt image', 'Link Mới']);
 });
 
 test('prompt hash is stable and separates different prompts', () => {
