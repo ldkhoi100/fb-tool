@@ -246,6 +246,40 @@ async function generateImage(profile, key, prompt) {
   return retryOnce(call);
 }
 
+function hashPrompt(prompt) {
+  return require('node:crypto').createHash('sha256').update(String(prompt)).digest('hex').slice(0, 32);
+}
+
+async function imageAlive(url) {
+  try {
+    const response = await fetch(url, {method: 'HEAD', signal: AbortSignal.timeout(10000)});
+    return response.ok && String(response.headers.get('content-type') || '').startsWith('image/');
+  } catch {
+    return false;
+  }
+}
+
+function imageCachePath(conversation) {
+  return path.join(path.resolve(conversation), 'auto-link-image-cache.json');
+}
+
+function readImageCache(conversation) {
+  try {
+    const value = JSON.parse(fs.readFileSync(imageCachePath(conversation), 'utf8'));
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeImageCache(context) {
+  try {
+    fs.writeFileSync(context.cachePath, JSON.stringify(context.imageCache, null, 2));
+  } catch {
+    /* cache is best effort */
+  }
+}
+
 async function publishStory(token, story, content, imageUrl) {
   const call = async () => {
     const result = await requestJson(STORYIFY + '/stories', {
@@ -273,11 +307,22 @@ async function publishOne(context, stt) {
   if (!docId || !tabId) return {stt, status: 'doc_link_invalid'};
 
   const started = Date.now();
+  const prompt = String(record['Prompt image'] || '');
+  const promptHash = hashPrompt(prompt);
   let imagePromise = null;
   let imageStartedAt = 0;
-  if (!context.dryRun && !context.validateFirst) {
+  let cachedImage = null;
+
+  if (!context.dryRun) {
+    const entry = context.imageCache ? context.imageCache[String(stt)] : null;
+    if (entry && entry.promptHash === promptHash && entry.url && await imageAlive(entry.url)) {
+      cachedImage = entry.url;
+      timings.imageCache = true;
+    }
+  }
+  if (!cachedImage && !context.dryRun && !context.validateFirst) {
     imageStartedAt = Date.now();
-    imagePromise = generateImage(context.profile, context.key, String(record['Prompt image'] || ''));
+    imagePromise = generateImage(context.profile, context.key, prompt);
     imagePromise.catch(() => {});
   }
 
@@ -285,7 +330,14 @@ async function publishOne(context, stt) {
   timings.doc = Number(((Date.now() - started) / 1000).toFixed(1));
   const parsed = parseDocument(html);
   if (parsed.glued.length) {
-    if (imagePromise) await imagePromise.catch(() => {});
+    let savedImage = cachedImage;
+    if (imagePromise) {
+      savedImage = await imagePromise.catch(() => null);
+      if (savedImage) {
+        context.imageCache[String(stt)] = {promptHash, url: savedImage, at: new Date().toISOString()};
+        writeImageCache(context);
+      }
+    }
     return {
       stt,
       status: 'doc_chapter_fix_required',
@@ -293,7 +345,8 @@ async function publishOne(context, stt) {
       tabId,
       glued: parsed.glued,
       imageSpent: Boolean(imagePromise),
-      detail: 'Fix the CHAPTER paragraphs in this document tab, then run publish again.',
+      imageCached: Boolean(savedImage),
+      detail: 'Fix the CHAPTER paragraphs in this document tab, then run publish again. The cover image is kept and reused.',
     };
   }
   if (!parsed.parts.length) {
@@ -315,19 +368,25 @@ async function publishOne(context, stt) {
     };
   }
 
-  let imageUrl;
-  try {
-    if (!imagePromise) {
-      imageStartedAt = Date.now();
-      imagePromise = generateImage(context.profile, context.key, String(record['Prompt image'] || ''));
-    }
-    imageUrl = await imagePromise;
-  } catch (error) { return {stt, status: 'image_failed', detail: error.message}; }
-  timings.image = Number(((Date.now() - imageStartedAt) / 1000).toFixed(1));
+  let imageUrl = cachedImage;
+  if (!imageUrl) {
+    try {
+      if (!imagePromise) {
+        imageStartedAt = Date.now();
+        imagePromise = generateImage(context.profile, context.key, prompt);
+      }
+      imageUrl = await imagePromise;
+    } catch (error) { return {stt, status: 'image_failed', detail: error.message}; }
+    timings.image = Number(((Date.now() - imageStartedAt) / 1000).toFixed(1));
+  }
   let story;
   try { story = await publishStory(context.token, record.Title, content, imageUrl); } catch (error) { return {stt, status: 'publish_failed', detail: error.message}; }
 
   const part2 = (story.parts || []).find(part => Number(part.number) === 2) || (story.parts || [])[0];
+  if (context.imageCache && context.imageCache[String(stt)]) {
+    delete context.imageCache[String(stt)];
+    writeImageCache(context);
+  }
   return {
     stt,
     status: 'published',
@@ -337,6 +396,7 @@ async function publishOne(context, stt) {
     partUrl: part2 ? part2.url : null,
     partFallback: Boolean(part2 && Number(part2.number) !== 2),
     imageUrl,
+    imageCached: Boolean(cachedImage),
     title: record.Title,
     docId,
     tabId,
@@ -385,7 +445,19 @@ async function main() {
     csvToObjects(fs.readFileSync(args.sheetCsv, 'utf8')).forEach(row => rows.set(String(row.STT || '').trim(), row));
   }
 
-  const context = {profile: binding.profile, key: binding.key, token: settings.token, sheetId: settings.sheetId, sheetName: settings.sheetName, rows, dryRun: args.dryRun, validateFirst: args.validateFirst};
+  const cachePath = imageCachePath(args.conversation);
+  const context = {
+    profile: binding.profile,
+    key: binding.key,
+    token: settings.token,
+    sheetId: settings.sheetId,
+    sheetName: settings.sheetName,
+    rows,
+    dryRun: args.dryRun,
+    validateFirst: args.validateFirst,
+    cachePath,
+    imageCache: readImageCache(args.conversation),
+  };
   const started = Date.now();
   const results = [];
   const queue = stts.slice();
@@ -411,4 +483,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = {parseCsv, csvToObjects, normalize, stripPartPrefix, prefixScore, matchCaption, parseDocument, buildContent};
+module.exports = {parseCsv, csvToObjects, normalize, stripPartPrefix, prefixScore, matchCaption, parseDocument, buildContent, hashPrompt, imageCachePath, readImageCache};

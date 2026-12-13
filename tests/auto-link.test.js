@@ -3,6 +3,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
 const {
   parseCsv,
   csvToObjects,
@@ -11,6 +15,9 @@ const {
   matchCaption,
   parseDocument,
   buildContent,
+  hashPrompt,
+  imageCachePath,
+  readImageCache,
 } = require('../scripts/auto-link-publish');
 
 const rows = [
@@ -98,6 +105,25 @@ test('a question title stays a clean heading', () => {
   assert.equal(parsed.glued.length, 0);
   assert.equal(parsed.parts.length, 1);
   assert.equal(parsed.parts[0].title, 'Want Help?');
+});
+
+test('prompt hash is stable and separates different prompts', () => {
+  assert.equal(hashPrompt('same prompt'), hashPrompt('same prompt'));
+  assert.notEqual(hashPrompt('prompt a'), hashPrompt('prompt b'));
+  assert.match(hashPrompt('x'), /^[0-9a-f]{32}$/);
+});
+
+test('image cache reads saved entries and tolerates a missing file', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-image-cache-'));
+  try {
+    assert.deepEqual(readImageCache(directory), {});
+    fs.writeFileSync(imageCachePath(directory), JSON.stringify({'204': {promptHash: 'abc', url: 'https://files.example/a.png'}}));
+    assert.equal(readImageCache(directory)['204'].url, 'https://files.example/a.png');
+    fs.writeFileSync(imageCachePath(directory), 'not json');
+    assert.deepEqual(readImageCache(directory), {});
+  } finally {
+    fs.rmSync(directory, {recursive: true, force: true});
+  }
 });
 
 test('content uses PART headings and escapes markup', () => {
