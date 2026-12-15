@@ -47,3 +47,13 @@ test('reference files named in the script API exist', () => {
     assert.ok(fs.existsSync(path.join(root, 'references', name)));
   }
 });
+
+test('conversation directory is scoped to the OpenCode session', () => {
+  const {conversationDir} = require('../scripts/conversation-dir');
+  const base = path.join(__dirname, 'demo-project');
+  assert.equal(conversationDir(base, ''), path.resolve(base));
+  assert.equal(conversationDir(base, undefined), path.resolve(base));
+  assert.equal(conversationDir(base, 'short'), path.resolve(base));
+  assert.equal(conversationDir(base, 'ses_abc12345'), path.join(path.resolve(base), '.opencode', 'fb-tool', 'conversations', 'ses_abc12345'));
+  assert.ok(skill.includes('conversation-dir.js'));
+});

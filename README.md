@@ -35,7 +35,7 @@ node scripts/auto-link-publish.js match CONVERSATION "<reel caption>"
 node scripts/auto-link-publish.js publish CONVERSATION 204,205 [--dry-run]
 ```
 
-`CONVERSATION` is the directory that holds `profile-binding.json` for the current chat. Settings are read from Hostinger, so no secret is stored in the repository.
+`CONVERSATION` is the directory that holds `profile-binding.json` for the current chat. Resolve it with `node scripts/conversation-dir.js`: in OpenCode it returns `.opencode/fb-tool/conversations/<OPENCODE_SESSION_ID>`, so each chat has its own binding. Settings are read from Hostinger, so no secret is stored in the repository.
 
 See [references/auto-link-publishing.md](references/auto-link-publishing.md) for the matching rules, the CHAPTER repair procedure and the tab cleanup rule.
 

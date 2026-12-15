@@ -18,6 +18,7 @@ Run with `node scripts/<name> ARGS` from the skill directory.
 | `render-dashboard.js` | `STATE_OR_REPORT_JSON OUTPUT_HTML` | Renders the dashboard HTML. |
 | `migrate-state.js` | `INPUT_STATE OUTPUT_JSON` | Migrates an older state file. |
 | `build-browser-scanner.js` | `OUTPUT.mjs` · `--data-url` | Emits the browser scanner module. |
+| `conversation-dir.js` | `[PROJECT_DIR]` | Prints the chat's `CONVERSATION_DIRECTORY`: `<PROJECT_DIR>/.opencode/fb-tool/conversations/<OPENCODE_SESSION_ID>` when the session id is set, otherwise `<PROJECT_DIR>`. Use its output for every script that takes CONVERSATION. |
 
 ## Library exports (`require('./scripts/<name>')`)
 
@@ -38,6 +39,7 @@ Run with `node scripts/<name> ARGS` from the skill directory.
 - `profile-sync.js`: `profileStatus`, `setUsername`, `prepare`, `publish`, `requestChatLink`, `approveChatLink`, `completeChatLink`, `updateSettings`, `parseSettingsChanges`, `recipientId`, `recipientFingerprint`.
 - `auto-link-publish.js`: `parseCsv`, `csvToObjects`, `normalize`, `stripPartPrefix`, `stripChapterPrefixes`, `matchCaption`, `parseDocument`, `buildContent`, `hashPrompt`, `imageCachePath`, `readImageCache`.
 - `doctor.js`: `maskSecret`, `missingColumns`, `parseCsv`.
+- `conversation-dir.js`: `conversationDir`.
 
 ## Behaviour that callers rely on
 

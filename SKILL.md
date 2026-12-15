@@ -5,7 +5,7 @@ description: Manage Hostinger profiles with /set-username and link another chat 
 
 # FB Tool
 
-Version: **1.47**.
+Version: **1.48**.
 
 ## Choose the command
 
@@ -22,6 +22,7 @@ For `/stats-fanpage: mode: check-name`, apply the normal stats rules and add the
 - Read this file, then the invoked `slash/<command>.md`, then only the reference sections those files point to for the step you are about to run. The references are the single source of truth; when anything here or in a slash file seems to conflict with a reference, the reference wins.
 - Do not open `scripts/*.js` sources to learn an interface. `references/script-api.md` lists every CLI entry point, export name and required call shape. Run scripts by CLI and call library exports directly. Open a script's source only when `references/script-api.md` lacks a detail you need or a documented call fails.
 - Load reference files on demand: do not pre-read references for commands or modes you are not running. Re-open the referenced section when a recovery step or an unusual panel appears instead of relying on memory.
+- Resolve `CONVERSATION_DIRECTORY` with `node scripts/conversation-dir.js` and pass that path to every `profile-sync.js`, `doctor.js` and `auto-link-publish.js` call. In OpenCode it is `.opencode/fb-tool/conversations/<OPENCODE_SESSION_ID>`, so a new chat starts unbound and must never reuse another chat's `profile-binding.json`; never pass the project root there instead.
 - Read `config/rules.json` once per run; its numbers are authoritative.
 
 ## Run report commands in order
