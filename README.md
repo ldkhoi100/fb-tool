@@ -42,5 +42,5 @@ See [references/auto-link-publishing.md](references/auto-link-publishing.md) for
 ## Tests
 
 ```powershell
-node --test tests/quick.test.js tests/grid-scan.test.js tests/grid-browser-adapter.test.js tests/stats-report-pipeline.test.js tests/auto-link.test.js
+node --test tests/quick.test.js tests/grid-scan.test.js tests/grid-browser-adapter.test.js tests/stats-report-pipeline.test.js tests/auto-link.test.js tests/script-api.test.js
 ```

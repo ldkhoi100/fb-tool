@@ -5,7 +5,7 @@ description: Manage Hostinger profiles with /set-username and link another chat 
 
 # FB Tool
 
-Version: **1.46**.
+Version: **1.47**.
 
 ## Choose the command
 
@@ -16,6 +16,13 @@ Version: **1.46**.
 - `/setting: api: ..., excel: ..., sheet: ...` — store or update the story-publishing configuration for the active profile on Hostinger. Any subset may change; values are never kept only in local memory. Read [slash/setting.md](slash/setting.md).
 
 For `/stats-fanpage: mode: check-name`, apply the normal stats rules and add the [Fanpage name checks](slash/stats-fanpage.md#check-name-mode). For `/stats-fanpage: mode: auto-link`, apply the normal stats rules and then [Auto-link publishing](references/auto-link-publishing.md). For unsupported commands, list the commands above.
+
+## Reading order (keep the start fast)
+
+- Read this file, then the invoked `slash/<command>.md`, then only the reference sections those files point to for the step you are about to run. The references are the single source of truth; when anything here or in a slash file seems to conflict with a reference, the reference wins.
+- Do not open `scripts/*.js` sources to learn an interface. `references/script-api.md` lists every CLI entry point, export name and required call shape. Run scripts by CLI and call library exports directly. Open a script's source only when `references/script-api.md` lacks a detail you need or a documented call fails.
+- Load reference files on demand: do not pre-read references for commands or modes you are not running. Re-open the referenced section when a recovery step or an unusual panel appears instead of relying on memory.
+- Read `config/rules.json` once per run; its numbers are authoritative.
 
 ## Run report commands in order
 
@@ -59,5 +66,5 @@ For `/stats-fanpage: mode: check-name`, apply the normal stats rules and add the
 - Set the dashboard theme by Vietnam time: dark from 19:00–05:59 and light from 06:00–18:59; keep the manual toggle available until the next scheduled boundary.
 - Measurement commands, including stats with `mode: check-name`, append one history snapshot. `/auto-update-link` changes only Linked and never creates a Views snapshot.
 - Print the finalizer's exact `chatSummary`, any command-specific note, and the publish result. Attach its fresh JSON only on explicit request or when publishing fails. Attach its HTML only on explicit request. The finalizer checks the report and generates timestamped paths once. Do not reread, recalculate, or run a second verification pass before replying.
-- After maintaining this skill, run `node --test tests/quick.test.js tests/grid-scan.test.js tests/grid-browser-adapter.test.js tests/stats-report-pipeline.test.js tests/auto-link.test.js`. The `profile-binding.json` permission assertion is skipped on Windows because `chmod` reports `0o666` there.
+- After maintaining this skill, run `node --test tests/quick.test.js tests/grid-scan.test.js tests/grid-browser-adapter.test.js tests/stats-report-pipeline.test.js tests/auto-link.test.js tests/script-api.test.js`. The `profile-binding.json` permission assertion is skipped on Windows because `chmod` reports `0o666` there.
 - Every skill change bumps `Version:` here, then commits and pushes the whole skill so other conversations can pull it: `git add -A`, `git commit -m "fb-tool <version>: <summary>"`, `git push` from the skill directory. Do this without asking. Never commit secrets, `profile-binding.json`, or report output; the remote `https://github.com/ldkhoi100/fb-tool` is public.

@@ -1,0 +1,48 @@
+# Script API (read this instead of script sources)
+
+The files under `scripts/` are the implementation. Use this page to call them. Open a `scripts/*.js` source only when a documented call fails or a detail is missing here. The reference files stay the authority for rules.
+
+## CLI entry points
+
+Run with `node scripts/<name> ARGS` from the skill directory.
+
+| Script | Usage | Purpose |
+|---|---|---|
+| `profile-sync.js` | `status CONVERSATION` · `set USERNAME CONVERSATION` · `prepare CONVERSATION RUN_DIR` · `publish CONVERSATION JSON` · `settings CONVERSATION JSON` · `link-request CONVERSATION PROFILE CHAT_URL_OR_OPENCODE_ID` · `link-approve CONVERSATION CODE CHAT_URL_OR_OPENCODE_ID read-and-publish` · `link-complete CONVERSATION` | All Hostinger profile API calls using the conversation's `X-FB-Profile-Key`. `settings` with `{}` reads; with a JSON object saves the given fields. |
+| `auto-link-publish.js` | `match CONVERSATION "<caption>"` · `publish CONVERSATION <STT[,STT...]> [--json FILE] [--concurrency N] [--sheet-csv FILE] [--doc-dir DIR] [--dry-run] [--validate-first]` | Auto-link pipeline. Full behaviour in `auto-link-publishing.md`. |
+| `doctor.js` | `CONVERSATION [--stt <STT>] [--expect-ip <IP>] [--force] [--deep] [--json]` | Read-only preflight, writes `doctor-state.json`. |
+| `snapshot-journal.js` | `JOURNAL` (append `{metadata, results}` from stdin) · `JOURNAL --read` | Scan journal append/read. |
+| `stats-report-pipeline.js` | `JOURNAL PREVIOUS_STATE_OR_DASH STATE_BASE_JSON [HTML_BASE]` | Builds the stats candidate and runs the single finalizer. |
+| `finalize-state.js` | `CANDIDATE_JSON STATE_BASE_JSON [OUTPUT_BASE_HTML] [COMMAND]` | Validates, seals, writes, prints summary and paths. `COMMAND` is `/stats-fanpage` or `/auto-update-link`. |
+| `validate-state.js` | `PATH_TO_JSON` | Validates one state file. |
+| `render-dashboard.js` | `STATE_OR_REPORT_JSON OUTPUT_HTML` | Renders the dashboard HTML. |
+| `migrate-state.js` | `INPUT_STATE OUTPUT_JSON` | Migrates an older state file. |
+| `build-browser-scanner.js` | `OUTPUT.mjs` · `--data-url` | Emits the browser scanner module. |
+
+## Library exports (`require('./scripts/<name>')`)
+
+- `state-lib.js`: `RULES`, `SCHEMA_NAME`, `META_KEYS`, `UNCONFIRMED_GRID_COMPLETION`, `sealState`, `validateState`, `validateStatsScope`, `calculatePayloadHash`, `upgradeStateShape`, `toDashboard`, `baselineFromCurrent`, `emptyHistory`, `appendHistory`, `dashboardCheckedAt`, `dashboardCompactNumber`, `canonicalCompactText`, `normalizeCompactMetricDisplays`, `normalizeDeltaTexts`, `normalizeUnchangedVelocity`, `velocityIsUnchanged`, `buildChatSummary`, `measurementSkipped`, `hasUnconfirmedGrid`, `isLegacyGridComparison`, `reportAccessErrors`, `compareMeasuredPages`.
+- `report-rules.js`: `rules`, `parseDisplayedCount`, `linkedMarkerForViews`, `totalViewsIcon`, `applyLinkedMarkers`, `selectNewestUniqueCards`, `gridSnapshotAction`.
+- `page-grid-rules.js`: `statsScopeFromInput`, `selectGridCards`, `sanitizePageName`.
+- `grid-browser-adapter.js`: `parseFacebookReelCount`, `createDirectDomReader`, `createDirectGridAdapter`, `createStatsPacedGridAdapter`.
+- `grid-scan-runtime.js`: `createGridScanner`, `scanGridPage`, `runGridQueue`.
+- `stats-report-pipeline.js`: `createStatsReportBuilder`, `createStatsReportPipeline`.
+- `stats-pacing.js`: `createStatsActionPacer`, `createStatsTabPacer`, `createStatsPacerController`.
+- `url-rules.js`: `clean`, `canonicalize`, `extractTextCandidates`, `isQualifying`, `collectQualifyingUrls`, `pageCommentLinkDecision`.
+- `snapshot-journal.js`: `createSnapshotJournal`, `readJournal`, `summarize`.
+- `state-files.js`: `jsonStateBasePath`, `versionBasePath`, `versionedPath`, `readLatestState`, `readPreparedState`.
+- `render-dashboard.js`: `buildHtml`, `buildVerifiedHtml`, `verifyHtmlState`.
+- `read-page-name.js`: `readConfirmedPageName`.
+- `build-browser-scanner.js`: `buildBrowserScanner`.
+- `finalize-state.js`: `finalizeState`, `writeNewFile`.
+- `profile-sync.js`: `profileStatus`, `setUsername`, `prepare`, `publish`, `requestChatLink`, `approveChatLink`, `completeChatLink`, `updateSettings`, `parseSettingsChanges`, `recipientId`, `recipientFingerprint`.
+- `auto-link-publish.js`: `parseCsv`, `csvToObjects`, `normalize`, `stripPartPrefix`, `stripChapterPrefixes`, `matchCaption`, `parseDocument`, `buildContent`, `hashPrompt`, `imageCachePath`, `readImageCache`.
+- `doctor.js`: `maskSecret`, `missingColumns`, `parseCsv`.
+
+## Behaviour that callers rely on
+
+- `createStatsPacedGridAdapter({pacer, waitForStatsGrid, nameCheckSelectors, ...adapterOptions})` wraps `createDirectGridAdapter`; it rejects a missing pacer or wait function.
+- `runGridQueue(pages, workers, options)` accepts `onCommit`, `onCheckpoint`, `checkpoint`, `holdWorkerForCommit`; `onCommit` may be async and is drained before the worker is reused unless `holdWorkerForCommit` is set.
+- `createDirectGridAdapter({tab, rules, readGrid, readArgs})` requires `readGrid` to be a function (source strings are rejected) and exposes `readDom(reader, args)`.
+- `finalize-state.js` only accepts `/stats-fanpage` and `/auto-update-link` as the command argument.
+- `profile-sync.js` reads the profile key from `<CONVERSATION>/profile-binding.json`; never accept a key on the command line.

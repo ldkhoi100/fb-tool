@@ -1,0 +1,49 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.join(__dirname, '..');
+const api = fs.readFileSync(path.join(root, 'references', 'script-api.md'), 'utf8');
+const skill = fs.readFileSync(path.join(root, 'SKILL.md'), 'utf8');
+
+test('SKILL.md points to the script API and keeps the reading order', () => {
+  assert.ok(skill.includes('references/script-api.md'));
+  assert.ok(skill.includes('Reading order'));
+  assert.ok(skill.includes('Do not open `scripts/*.js` sources'));
+});
+
+test('every documented export exists in its script source', () => {
+  const lines = api.split('\n');
+  let checked = 0;
+  for (const line of lines) {
+    const match = /^- `([a-z0-9.-]+\.js)`: (.+)$/.exec(line);
+    if (!match) continue;
+    const file = match[1];
+    const source = fs.readFileSync(path.join(root, 'scripts', file), 'utf8');
+    const names = [...match[2].matchAll(/`([A-Za-z_][A-Za-z0-9_]*)`/g)].map(m => m[1]);
+    assert.ok(names.length > 0, 'no names documented for ' + file);
+    for (const name of names) {
+      assert.ok(new RegExp('\\b' + name + '\\b').test(source), file + ' is missing documented export ' + name);
+      checked += 1;
+    }
+  }
+  assert.ok(checked > 60, 'expected many documented exports');
+});
+
+test('every CLI script is listed with a usage line', () => {
+  const scripts = fs.readdirSync(path.join(root, 'scripts')).filter(name => name.endsWith('.js'));
+  for (const script of scripts) {
+    const source = fs.readFileSync(path.join(root, 'scripts', script), 'utf8');
+    if (!/require\.main|process\.argv/.test(source)) continue;
+    assert.ok(api.includes('`' + script + '`'), 'CLI script not listed: ' + script);
+  }
+});
+
+test('reference files named in the script API exist', () => {
+  for (const name of ['auto-link-publishing.md', 'script-api.md']) {
+    assert.ok(fs.existsSync(path.join(root, 'references', name)));
+  }
+});
