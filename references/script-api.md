@@ -19,6 +19,7 @@ Run with `node scripts/<name> ARGS` from the skill directory.
 | `migrate-state.js` | `INPUT_STATE OUTPUT_JSON` | Migrates an older state file. |
 | `build-browser-scanner.js` | `OUTPUT.mjs` · `--data-url` | Emits the browser scanner module. |
 | `conversation-dir.js` | `[PROJECT_DIR]` | Prints the chat's `CONVERSATION_DIRECTORY`: `<PROJECT_DIR>/.opencode/fb-tool/conversations/<OPENCODE_SESSION_ID>` when the session id is set, otherwise `<PROJECT_DIR>`. Use its output for every script that takes CONVERSATION. |
+| `elapsed.js` | `start CONVERSATION` · `finish CONVERSATION` · `status CONVERSATION` | Wall-clock timer for one slash command. `start` writes `.run-timer.json`; `finish` prints `Thời gian thực hiện: XX giờ XX phút XX giây` and removes the marker. |
 
 ## Library exports (`require('./scripts/<name>')`)
 
@@ -40,6 +41,7 @@ Run with `node scripts/<name> ARGS` from the skill directory.
 - `auto-link-publish.js`: `parseCsv`, `csvToObjects`, `normalize`, `stripPartPrefix`, `stripChapterPrefixes`, `matchCaption`, `parseDocument`, `buildContent`, `hashPrompt`, `imageCachePath`, `readImageCache`.
 - `doctor.js`: `maskSecret`, `missingColumns`, `parseCsv`.
 - `conversation-dir.js`: `conversationDir`.
+- `elapsed.js`: `formatDuration`, `startTimer`, `finishTimer`, `peekTimer`.
 
 ## Behaviour that callers rely on
 

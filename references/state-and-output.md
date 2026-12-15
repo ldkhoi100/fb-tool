@@ -18,7 +18,7 @@ node scripts/finalize-state.js CANDIDATE_JSON fb_stats_data.json COMMAND
 
 Pass the invoked slash name. For a requested dashboard, insert `fb_stats_html.html` before COMMAND. The finalizer reads the pinned prior state from the prepared run directory once, preserves scope/history and Linked rules, seals and validates the new report, and writes fresh paths. It renders and verifies the full dashboard projection once only when an HTML path is supplied.
 
-On successful finalization, use the returned `chatSummary` verbatim, publish `deliveryPaths.statePath` under `profiles.md`, and report the publish result. Apply the fresh attachment rule below. If finalization fails, report the error and preserve the checkpoint for retry.
+On successful finalization, use the returned `chatSummary` verbatim, publish `deliveryPaths.statePath` under `profiles.md`, and report the publish result. End the reply with the elapsed line printed by `node scripts/elapsed.js finish CONVERSATION_DIRECTORY` (`Thời gian thực hiện: XX giờ XX phút XX giây`), started at the beginning of the command. Apply the fresh attachment rule below. If finalization fails, report the error and preserve the checkpoint for retry.
 
 ## Conversation summary
 

@@ -48,6 +48,21 @@ test('reference files named in the script API exist', () => {
   }
 });
 
+test('elapsed timer formats the duration and removes the marker on finish', () => {
+  const {formatDuration, startTimer, finishTimer} = require('../scripts/elapsed');
+  assert.equal(formatDuration(0), 'Thời gian thực hiện: 00 giờ 00 phút 00 giây');
+  assert.equal(formatDuration(125000), 'Thời gian thực hiện: 00 giờ 02 phút 05 giây');
+  assert.equal(formatDuration(3661000), 'Thời gian thực hiện: 01 giờ 01 phút 01 giây');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fb-timer-'));
+  try {
+    startTimer(dir, 1000);
+    assert.equal(finishTimer(dir, 9000), 'Thời gian thực hiện: 00 giờ 00 phút 08 giây');
+    assert.equal(fs.existsSync(path.join(dir, '.run-timer.json')), false);
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+});
+
 test('conversation directory is scoped to the OpenCode session', () => {
   const {conversationDir} = require('../scripts/conversation-dir');
   const base = path.join(__dirname, 'demo-project');
