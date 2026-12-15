@@ -25,7 +25,7 @@ Requires Node.js 18 or newer. No npm install step; the scripts use the Node stan
 - `/stats-fanpage: mode: check-name` — measure and verify Fanpage names.
 - `/stats-fanpage: mode: auto-link` — measure, then publish stories for `☣️` Reels and write the part-2 link into the `Link Mới` column.
 - `/auto-update-link` — update Linked markers for stored ☣️ Reels.
-- `/setting: api: ..., excel: ..., sheet: ...` — store the story-publishing configuration on Hostinger.
+- `/setting: api: ..., excel: ..., sheet: ...` — store the story-publishing configuration on fbtool.site.
 - `/link-profile` — link another chat to an existing profile.
 
 ## Auto-link publishing
@@ -35,7 +35,7 @@ node scripts/auto-link-publish.js match CONVERSATION "<reel caption>"
 node scripts/auto-link-publish.js publish CONVERSATION 204,205 [--dry-run]
 ```
 
-`CONVERSATION` is the directory that holds `profile-binding.json` for the current chat. Resolve it with `node scripts/conversation-dir.js`: in OpenCode it returns `.opencode/fb-tool/conversations/<OPENCODE_SESSION_ID>`, so each chat has its own binding. Settings are read from Hostinger, so no secret is stored in the repository.
+`CONVERSATION` is the directory that holds `profile-binding.json` for the current chat. Resolve it with `node scripts/conversation-dir.js`: in OpenCode it returns `.opencode/fb-tool/conversations/<OPENCODE_SESSION_ID>`, so each chat has its own binding. Settings are read from fbtool.site, so no secret is stored in the repository.
 
 See [references/auto-link-publishing.md](references/auto-link-publishing.md) for the matching rules, the CHAPTER repair procedure and the tab cleanup rule.
 

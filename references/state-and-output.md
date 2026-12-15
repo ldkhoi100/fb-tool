@@ -5,7 +5,7 @@
 - Base source name: `fb_stats_data.json`.
 - Base dashboard name: `fb_stats_html.html`.
 - Each finalized run writes `fb_stats_data_<unixTimestamp>.json` in its working directory for verification and publishing. Write `fb_stats_html_<unixTimestamp>.html` only when requested, with the same 13-digit Unix-millisecond suffix. These are per-run working files.
-- For every new report command, prepare a fresh run directory from the selected Hostinger profile under `profiles.md`. Use the report at the exact path written by `prepare` and verify its run ID against `profile-source.json`. Use the empty template only when the API confirms an empty profile. Prior chat outputs and attachments do not supply the baseline.
+- For every new report command, prepare a fresh run directory from the selected fbtool.site profile under `profiles.md`. Use the report at the exact path written by `prepare` and verify its run ID against `profile-source.json`. Use the empty template only when the API confirms an empty profile. Prior chat outputs and attachments do not supply the baseline.
 - Keep the pinned API snapshot and checkpoint available for resuming that same run. Store chart history in the published profile report.
 
 ## One fast write transaction
@@ -38,7 +38,7 @@ When no prior measurement exists, use `So với lần trước: Chưa có dữ l
 
 When runErrors exists, state skipped Pages and list their Page/Reel URLs/messages; avoid “Đã quét đủ”. For measurement skips, show the verified Views subtotal and compare the same measured Page IDs on both sides via `compareMeasuredPages`. Store the coverage/prior timestamp in comparisonText and the signed change in totalViewsDeltaText. Exclude missing Pages from both comparison totals; never mix stale values into the fresh subtotal. Plot comparable history points using the same measured Page IDs at every point. No common Pages means no delta; all skipped means no measured Views. For link-only skips, preserve stored totals and comparison.
 
-For a `short-grid-unconfirmed` stats result, include the observed Page and its measured Reels in current totals. Summarize coverage once in `current.meta.completionText`. Keep `runErrors` limited to actual skipped Pages and access errors so Hostinger does not show a warning panel for successful reads. Compare the sum of actually observed Reel Views with the prior measured total on the same Page scope. Keep the observed totals in the chart history even when Reel list end remains unconfirmed. Apply the existing access-skip and scope-change rules when measured Page coverage differs. Keep per-Reel comparisons for matching IDs.
+For a `short-grid-unconfirmed` stats result, include the observed Page and its measured Reels in current totals. Summarize coverage once in `current.meta.completionText`. Keep `runErrors` limited to actual skipped Pages and access errors so fbtool.site does not show a warning panel for successful reads. Compare the sum of actually observed Reel Views with the prior measured total on the same Page scope. Keep the observed totals in the chart history even when Reel list end remains unconfirmed. Apply the existing access-skip and scope-change rules when measured Page coverage differs. Keep per-Reel comparisons for matching IDs.
 
 Count Linked markers across every Reel in sealed `current`. Use the canonical compact formatter for Views and the change amount. `/auto-update-link` reports the stored current Page/Reel/Views totals and the newly finalized Linked counts; it must not pretend to refresh Views.
 
@@ -48,7 +48,7 @@ Apply `browser-tabs.md` to every command, including completion and retry/replace
 
 ## Conversation boundary
 
-Attachments and local checkpoints belong to their conversation and run. Hostinger is the shared source for repeated runs of the same explicitly chosen profile. A new profile starts with current: null, empty baselines, empty history, and integrity: null.
+Attachments and local checkpoints belong to their conversation and run. fbtool.site is the shared source for repeated runs of the same explicitly chosen profile. A new profile starts with current: null, empty baselines, empty history, and integrity: null.
 
 ## Fixed schema: facebook_reel_stats
 
@@ -80,7 +80,7 @@ Rules:
 
 - schema is always facebook_reel_stats; do not add a version field. current.kind and baselines.full.kind are always full.
 - When present, runErrors is a nonempty array of one entry per skipped Page or Page with unconfirmed Reel coverage. command is the invoked slash command; reelId/reelUrl are null for a Page-level entry. Read `unavailable-content.md` for Page skips and `stats-pipeline.md` for coverage notices. Omit runErrors on a clean run. Legacy states without it remain valid.
-- statsScope records only the latest finalized `/stats-fanpage` original input list for the selected Hostinger profile, with its checkedAt, canonical Page IDs in pageOrder, and name/url map. Include skipped Pages. `/auto-update-link` carries it unchanged. Empty/failed stats runs cannot establish it. Legacy reports may omit it.
+- statsScope records only the latest finalized `/stats-fanpage` original input list for the selected fbtool.site profile, with its checkedAt, canonical Page IDs in pageOrder, and name/url map. Include skipped Pages. `/auto-update-link` carries it unchanged. Empty/failed stats runs cannot establish it. Legacy reports may omit it.
 - integrity.payloadHash is SHA-256 of schema + current + baselines + history + runErrors + statsScope (optional fields only when present); runId ends with its first 12 hex characters. Both files must contain the same pair before completion is reported.
 - checkedAt and non-null observedAt use ISO 8601 UTC. The HTML formats the header as HH:mm DD-MM-YYYY in Vietnam time.
 - pageOrder and each reelOrder preserve the verified display order. Verified Reel keys are full numeric IDs; unresolved cards use stable _uN keys and id: null.

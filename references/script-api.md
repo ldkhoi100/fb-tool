@@ -8,7 +8,7 @@ Run with `node scripts/<name> ARGS` from the skill directory.
 
 | Script | Usage | Purpose |
 |---|---|---|
-| `profile-sync.js` | `status CONVERSATION` · `set USERNAME CONVERSATION` · `prepare CONVERSATION RUN_DIR` · `publish CONVERSATION JSON` · `settings CONVERSATION JSON` · `link-request CONVERSATION PROFILE CHAT_URL_OR_OPENCODE_ID` · `link-approve CONVERSATION CODE CHAT_URL_OR_OPENCODE_ID read-and-publish` · `link-complete CONVERSATION` | All Hostinger profile API calls using the conversation's `X-FB-Profile-Key`. `settings` with `{}` reads; with a JSON object saves the given fields. |
+| `profile-sync.js` | `status CONVERSATION` · `set USERNAME CONVERSATION` · `prepare CONVERSATION RUN_DIR` · `publish CONVERSATION JSON` · `settings CONVERSATION JSON` · `link-request CONVERSATION PROFILE CHAT_URL_OR_OPENCODE_ID` · `link-approve CONVERSATION CODE CHAT_URL_OR_OPENCODE_ID read-and-publish` · `link-complete CONVERSATION` | All fbtool.site profile API calls using the conversation's `X-FB-Profile-Key`. `settings` with `{}` reads; with a JSON object saves the given fields. |
 | `auto-link-publish.js` | `match CONVERSATION "<caption>"` · `publish CONVERSATION <STT[,STT...]> [--json FILE] [--concurrency N] [--sheet-csv FILE] [--doc-dir DIR] [--dry-run] [--validate-first]` | Auto-link pipeline. Full behaviour in `auto-link-publishing.md`. |
 | `doctor.js` | `CONVERSATION [--stt <STT>] [--expect-ip <IP>] [--force] [--deep] [--json]` | Read-only preflight, writes `doctor-state.json`. |
 | `snapshot-journal.js` | `JOURNAL` (append `{metadata, results}` from stdin) · `JOURNAL --read` | Scan journal append/read. |

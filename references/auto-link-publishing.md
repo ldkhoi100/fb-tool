@@ -2,7 +2,7 @@
 
 Use for `/stats-fanpage: mode: auto-link`. Run the normal measurement first, then publish stories for Reels marked `☣️`. Reels without `☣️` are ignored; when no Reel carries `☣️`, finish with the normal stats report.
 
-Settings come from the active profile's `/setting` values on Hostinger: `api` (story token), `excel` (Google Sheets link) and `sheet` (**Excel tab name**, for example `StoryNew`). Never hardcode them and never keep them only in chat memory.
+Settings come from the active profile's `/setting` values on fbtool.site: `api` (story token), `excel` (Google Sheets link) and `sheet` (**Excel tab name**, for example `StoryNew`). Never hardcode them and never keep them only in chat memory.
 
 ## Bundled script
 

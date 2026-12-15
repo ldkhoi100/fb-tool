@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const {site: SITE} = require('../config/hostinger.json');
+const {site: SITE} = require('../config/fbtool.json');
 
 const PROFILE_KEY = /^[0-9a-f]{64}$/;
 const STORYIFY = 'https://storyify.thenineagency.com/api';

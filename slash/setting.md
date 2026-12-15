@@ -1,6 +1,6 @@
 # `/setting`
 
-Store or update the story-publishing configuration for the active profile on Hostinger. Never keep these values only in the conversation.
+Store or update the story-publishing configuration for the active profile on fbtool.site. Never keep these values only in the conversation.
 
 ## Input
 

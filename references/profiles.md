@@ -1,6 +1,6 @@
-# Username and Hostinger workflow
+# Username and fbtool.site workflow
 
-The fixed site is `https://fbtool.site/` in `config/hostinger.json`. Use it without asking for a destination.
+The fixed site is `https://fbtool.site/` in `config/fbtool.json`. Use it without asking for a destination.
 
 ## Before a report command
 
@@ -15,17 +15,17 @@ The fixed site is `https://fbtool.site/` in `config/hostinger.json`. Use it with
 node scripts/profile-sync.js prepare CONVERSATION_DIRECTORY RUN_DIRECTORY
 ```
 
-Use a fresh working directory and run `prepare` before starting each new `/stats-fanpage` or `/auto-update-link`. The helper reads the active profile from Hostinger and returns the pinned report path and `baseRun`. Treat that API response as the sole report source. A confirmed empty profile returns `-`. An API failure blocks the scan. Use the stored source and journal only when resuming the same run.
+Use a fresh working directory and run `prepare` before starting each new `/stats-fanpage` or `/auto-update-link`. The helper reads the active profile from fbtool.site and returns the pinned report path and `baseRun`. Treat that API response as the sole report source. A confirmed empty profile returns `-`. An API failure blocks the scan. Use the stored source and journal only when resuming the same run.
 
 Use explicitly supplied Page URLs when present. Otherwise use the stored `statsScope`, then the stored current Page order and canonical URLs. Ask for URLs only if a measurement has no scope in either place. For `/auto-update-link`, require a stored current report. Store report outputs in the run directory.
 
 ## Settings per profile
 
-`/setting` stores the story-publishing configuration (`api`, `excel`, `sheet`) on Hostinger in the profile's `settings.json`. Read/write requires the owner key or a linked chat key; the dashboard read key cannot access it. Keep the values on the site, never only in chat, a report, or the skill files, and never print the full API token. Omitted fields keep their stored value; an empty value clears it. The site masks the token by default and returns it in full only with `reveal=1` for an authorized key.
+`/setting` stores the story-publishing configuration (`api`, `excel`, `sheet`) on fbtool.site in the profile's `settings.json`. Read/write requires the owner key or a linked chat key; the dashboard read key cannot access it. Keep the values on the site, never only in chat, a report, or the skill files, and never print the full API token. Omitted fields keep their stored value; an empty value clears it. The site masks the token by default and returns it in full only with `reveal=1` for an authorized key.
 
 ## Publish after final verification
 
-The skill owner has granted standing authorization to publish the verified JSON from `/stats-fanpage` and `/auto-update-link` to the active profile on the fixed Hostinger site. After finalization, run the publish command directly without a separate confirmation in chat. The destination must be the profile already bound to the conversation and verified for that run. Honor a later instruction to keep a report local or pause syncing.
+The skill owner has granted standing authorization to publish the verified JSON from `/stats-fanpage` and `/auto-update-link` to the active profile on the fixed fbtool.site. After finalization, run the publish command directly without a separate confirmation in chat. The destination must be the profile already bound to the conversation and verified for that run. Honor a later instruction to keep a report local or pause syncing.
 
 ```text
 node scripts/profile-sync.js publish CONVERSATION_DIRECTORY PATH_TO_FRESH_DELIVERY_JSON
@@ -40,7 +40,7 @@ Follow any mandatory approval required by the publishing tool. If automatic revi
 - Register using `POST /api/profile.php?action=create&profile=USERNAME`.
 - Rename using `POST /api/profile.php?action=rename&profile=OLD&to=NEW`.
 - Reporting endpoints accept the owner key or a linked chat key. Approving a named chat and renaming the shared profile require the owner key.
-- Every Hostinger API request sends the active conversation’s `X-FB-Profile-Key` through the shared request helper, including future endpoints. Never bypass that helper or send the key in a URL. A missing or mismatched key blocks the operation. The server stores the key’s digest.
+- Every fbtool.site API request sends the active conversation’s `X-FB-Profile-Key` through the shared request helper, including future endpoints. Never bypass that helper or send the key in a URL. A missing or mismatched key blocks the operation. The server stores the key’s digest.
 - Use `GET /api/sync.php?profile=USERNAME&report=1` to read the report. Send `POST /api/sync.php?profile=USERNAME`, then `POST /api/report.php?profile=USERNAME&sync_id=...&base_run=...` to publish.
 
 The dashboard uses its own cookie-bound read-only credential in the same header. It cannot register, rename, start sync or publish data with that credential. A legacy profile without a registered owner can still be viewed on the dashboard, but its API writes require migration to a registered profile.
@@ -50,4 +50,4 @@ The dashboard uses its own cookie-bound read-only credential in the same header.
 1. In the receiving chat, accept `/link-profile PROFILE <chat-link | opencode:SESSION_ID>`. Also accept `/link-profile request ...` for users of the earlier explicit syntax. Use the target username and the exact private URL of this receiving ChatGPT conversation; in OpenCode, use `opencode:<OPENCODE_SESSION_ID>` instead because there is no chat URL. If omitted and unavailable in trusted current chat context, ask for the missing value. Use the private conversation URL, not a public share link. Run `node scripts/profile-sync.js link-request CONVERSATION_DIRECTORY PROFILE <chat-link | opencode:SESSION_ID>`. This is local request creation and grants no access. Give the user the 10-minute request code in a ready-to-paste confirmation sentence for the owner chat. Include the exact recipient (chat URL or OpenCode session token), profile username and permissions to read data and publish reports to that profile on `fbtool.site`.
 2. In the owner chat, a bare `/link-profile` gives the receiving-chat instructions and never requests an invitation or sends a permission change. Only when the user explicitly confirms the identified receiving chat, profile and read-and-publish scope and provides its request code, run `node scripts/profile-sync.js link-approve CONVERSATION_DIRECTORY CODE <chat-link | opencode:SESSION_ID> read-and-publish`. The confirmation may be the sentence prepared in the receiving chat. The owner must pass the same recipient value the receiving chat used, or the code will not match. Do not require the user to type the internal command or scope token. Follow any mandatory tool approval and stop if it rejects the grant. The standing authorization to publish from an already linked chat does not authorize granting access to a new chat.
 
-After approval, the receiving chat automatically activates its binding when it starts its next normal report command. A bare `/link-profile` in a pending receiving chat may also check its status explicitly. For an expired request, create a fresh one in the receiving chat. Keep private keys in their own conversations. Both chats share the live profile data from Hostinger. When approval fails, include the HTTP and API status codes in the error summary. If Hostinger returns `invalid_profile_action` or rejects the request body with `invalid_profile_link_request` after the local checks pass, check the deployed profile-link PHP version before asking the user to generate another code. Keep existing authorized chats and report data.
+After approval, the receiving chat automatically activates its binding when it starts its next normal report command. A bare `/link-profile` in a pending receiving chat may also check its status explicitly. For an expired request, create a fresh one in the receiving chat. Keep private keys in their own conversations. Both chats share the live profile data from fbtool.site. When approval fails, include the HTTP and API status codes in the error summary. If fbtool.site returns `invalid_profile_action` or rejects the request body with `invalid_profile_link_request` after the local checks pass, check the deployed profile-link PHP version before asking the user to generate another code. Keep existing authorized chats and report data.

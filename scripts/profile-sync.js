@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {validateState} = require('./state-lib');
 
-const {site: SITE} = require('../config/hostinger.json');
+const {site: SITE} = require('../config/fbtool.json');
 const CHAT_LINK_SECONDS = 600;
 const CHAT_LINK_SCOPE = 'read-and-publish';
 const CHAT_UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
@@ -28,9 +28,9 @@ async function request(endpoint, parameters, key, options = {}) {
   try {
     reply = await response.json();
   } catch {
-    throw new Error('Hostinger returned an invalid JSON response (HTTP ' + response.status + ')');
+    throw new Error('fbtool.site returned an invalid JSON response (HTTP ' + response.status + ')');
   }
-  if (reply?.profile !== parameters.profile) throw new Error('Hostinger response did not confirm the requested profile');
+  if (reply?.profile !== parameters.profile) throw new Error('fbtool.site response did not confirm the requested profile');
   return {code: response.status, reply};
 }
 
@@ -212,10 +212,10 @@ async function approveChatLink(conversation, code, recipientUrl, scope) {
   const {status} = result.reply;
   const detail = typeof status === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(status) ? ', ' + status : '';
   const failure = ' (HTTP ' + result.code + detail + ').';
-  if (status === 'invalid_profile_action') throw new Error('Hostinger needs the /link-profile API update' + failure);
-  if (status === 'link_request_expired') throw new Error('Create a new request in the receiving chat because Hostinger reports that the code expired' + failure);
+  if (status === 'invalid_profile_action') throw new Error('fbtool.site needs the /link-profile API update' + failure);
+  if (status === 'link_request_expired') throw new Error('Create a new request in the receiving chat because fbtool.site reports that the code expired' + failure);
   if (result.code !== 200 || status !== 'profile_link_approved' || result.reply.scope !== scope) {
-    throw new Error('Hostinger did not approve the profile link' + failure);
+    throw new Error('fbtool.site did not approve the profile link' + failure);
   }
   return {status, profile, scope};
 }
@@ -228,7 +228,7 @@ async function completeChatLink(conversation) {
   const {profile} = pending;
   const {code, reply} = await request('sync', {profile}, binding.key);
   if (code === 403 && reply.status === 'profile_key_invalid') return {status: 'profile_link_pending', profile};
-  if (code !== 200) throw new Error('Hostinger did not confirm the linked profile (HTTP ' + code + ').');
+  if (code !== 200) throw new Error('fbtool.site did not confirm the linked profile (HTTP ' + code + ').');
   const latest = readBinding(conversation);
   if (latest?.key === binding.key && latest.linked && latest.profile === profile) return {status: 'profile_linked', profile};
   if (latest?.key !== binding.key || JSON.stringify(latest.pendingLink) !== JSON.stringify(pending)) {
@@ -268,12 +268,12 @@ async function updateSettings(conversation, changesJson) {
       body: JSON.stringify(changes),
     });
     if (result.code !== 200 || result.reply.status !== 'settings_saved') {
-      throw new Error('Hostinger did not save settings (HTTP ' + result.code + ').');
+      throw new Error('fbtool.site did not save settings (HTTP ' + result.code + ').');
     }
   } else {
     result = await request('settings', {profile}, binding.key);
     if (result.code !== 200 || result.reply.status !== 'settings') {
-      throw new Error('Hostinger did not return settings (HTTP ' + result.code + ').');
+      throw new Error('fbtool.site did not return settings (HTTP ' + result.code + ').');
     }
   }
   return {profile, status: result.reply.status, settings: result.reply.settings};

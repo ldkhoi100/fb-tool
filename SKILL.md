@@ -1,11 +1,11 @@
 ---
 name: fb-tool
-description: Manage Hostinger profiles with /set-username and link another chat to the same profile with /link-profile. Run /stats-fanpage and /auto-update-link to measure Facebook Reel Views, verify Fanpage names during stats with the optional check-name mode, publish stories with the optional auto-link mode, and publish verified reports to the current profile.
+description: Manage fbtool.site profiles with /set-username and link another chat to the same profile with /link-profile. Run /stats-fanpage and /auto-update-link to measure Facebook Reel Views, verify Fanpage names during stats with the optional check-name mode, publish stories with the optional auto-link mode, and publish verified reports to the current profile.
 ---
 
 # FB Tool
 
-Version: **1.48**.
+Version: **1.49**.
 
 ## Choose the command
 
@@ -13,7 +13,7 @@ Version: **1.48**.
 - `/stats-fanpage` — capture Followers and Views. The optional `mode: check-name` verifies and corrects Fanpage names during the same measurement. The optional `mode: auto-link` publishes stories for `☣️` Reels after the measurement using the stored `/setting` values. Read [slash/stats-fanpage.md](slash/stats-fanpage.md) and [references/auto-link-publishing.md](references/auto-link-publishing.md).
 - `/auto-update-link` — check stored ☣️ Reels and update only Linked. Read [slash/auto-update-link.md](slash/auto-update-link.md).
 - `/link-profile USERNAME <chat-link | opencode:SESSION_ID>` — in the receiving chat, prepare a local link request for an existing profile. In the owner chat, explicitly confirm the named request that the user brings back. OpenCode has no chat URL, so it uses `opencode:<OPENCODE_SESSION_ID>` as the recipient. Follow [references/profiles.md](references/profiles.md).
-- `/setting: api: ..., excel: ..., sheet: ...` — store or update the story-publishing configuration for the active profile on Hostinger. Any subset may change; values are never kept only in local memory. Read [slash/setting.md](slash/setting.md).
+- `/setting: api: ..., excel: ..., sheet: ...` — store or update the story-publishing configuration for the active profile on fbtool.site. Any subset may change; values are never kept only in local memory. Read [slash/setting.md](slash/setting.md).
 
 For `/stats-fanpage: mode: check-name`, apply the normal stats rules and add the [Fanpage name checks](slash/stats-fanpage.md#check-name-mode). For `/stats-fanpage: mode: auto-link`, apply the normal stats rules and then [Auto-link publishing](references/auto-link-publishing.md). For unsupported commands, list the commands above.
 
@@ -28,9 +28,9 @@ For `/stats-fanpage: mode: check-name`, apply the normal stats rules and add the
 ## Run report commands in order
 
 1. **Resolve username.** Apply [references/profiles.md](references/profiles.md). Ask for a username on the first run if omitted. Check availability before opening Facebook. If it is taken, ask for a different one and wait. Reuse the confirmed username in the same conversation. Change it only on explicit request.
-2. **Pin the source.** Prepare the selected profile from the fixed Hostinger site `https://fbtool.site/` in `config/hostinger.json`. Start each new report run with the returned API baseline, run directory and stored Page scope. Use the pinned snapshot and journal only to resume that same run. If preparation fails, stop and report the API error. Send every Hostinger API request through `scripts/profile-sync.js` with the current conversation’s `X-FB-Profile-Key`.
+2. **Pin the source.** Prepare the selected profile from the fixed site `https://fbtool.site/` in `config/fbtool.json`. Start each new report run with the returned API baseline, run directory and stored Page scope. Use the pinned snapshot and journal only to resume that same run. If preparation fails, stop and report the API error. Send every fbtool.site API request through `scripts/profile-sync.js` with the current conversation’s `X-FB-Profile-Key`.
 3. **Apply the invoked slash file.** For all commands that read Facebook, use `references/direct-dom-reading.md` as the single DOM-reading method. The shared `createDirectDomReader` passes a self-contained function and structured args to `tab.playwright.evaluate`. For both measurement commands, also use `references/grid-readiness.md` and its bundled scanner. Read `config/rules.json` once. `/auto-update-link` uses the direct reader without grid measurement.
-4. **Finalize and publish.** Follow `references/state-and-output.md` once. Use the owner's standing authorization in `references/profiles.md` to publish the fresh verified JSON automatically to the active Hostinger profile, with no separate confirmation in chat. Return the summary and upload result. Follow the conditional file delivery rule in `references/state-and-output.md`.
+4. **Finalize and publish.** Follow `references/state-and-output.md` once. Use the owner's standing authorization in `references/profiles.md` to publish the fresh verified JSON automatically to the active fbtool.site profile, with no separate confirmation in chat. Return the summary and upload result. Follow the conditional file delivery rule in `references/state-and-output.md`.
 
 ## Shared rules
 
