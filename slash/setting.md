@@ -13,13 +13,22 @@ Store or update the story-publishing configuration for the active profile on fbt
 - `sheet` — tab name inside that spreadsheet.
 - Any subset may be sent; fields that are omitted keep their stored value.
 - Send an empty value (`api:`) to clear that field.
-- Send `/setting` with no fields to show the current values.
 - Split values on the next `api:` / `excel:` / `sheet:` label, not on commas, so a URL or sheet name may contain commas.
+
+## Answer form first
+
+When `/setting` is sent **without values** (a bare `/setting`), or with only some fields, do not make the user type values in the chat message. Open the question tool once as a form with one input per missing field and let the user paste them there:
+
+- `api` — password/secret style input, never echoed back.
+- `excel` — text input, Google Sheets link.
+- `sheet` — text input, tab name.
+
+An empty answer keeps the stored value; a user who wants to clear a field says so explicitly and the agent sends an empty string. If the question tool is not available, fall back to asking for the missing values in chat.
 
 ## Flow
 
 1. Apply `../references/profiles.md`; the conversation must already have a bound profile with an owner or linked key.
-2. Validate before calling: `api` 8–512 printable characters; `excel` starts `https://docs.google.com/spreadsheets/d/`; `sheet` 1–100 characters.
+2. When values are missing from the command, collect them with the answer form above; the current masked values can be shown in the message that opens the form. Validate before calling: `api` 8–512 printable characters; `excel` starts `https://docs.google.com/spreadsheets/d/`; `sheet` 1–100 characters.
 3. Save through the site, never a local file:
 
    ```sh

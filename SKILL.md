@@ -5,7 +5,7 @@ description: Manage fbtool.site profiles with /set-username and link another cha
 
 # FB Tool
 
-Version: **1.55**.
+Version: **1.56**.
 
 ## Choose the command
 
@@ -13,7 +13,7 @@ Version: **1.55**.
 - `/stats-fanpage` — capture Followers and Views. The optional `mode: check-name` verifies and corrects Fanpage names during the same measurement. The optional `mode: auto-link` publishes stories for `☣️` Reels after the measurement using the stored `/setting` values. Read [slash/stats-fanpage.md](slash/stats-fanpage.md) and [references/auto-link-publishing.md](references/auto-link-publishing.md).
 - `/auto-update-link` — check stored ☣️ Reels and update only Linked. Read [slash/auto-update-link.md](slash/auto-update-link.md).
 - `/link-profile USERNAME <chat-link | opencode:SESSION_ID>` — in the receiving chat, prepare a local link request for an existing profile. In the owner chat, explicitly confirm the named request that the user brings back. OpenCode has no chat URL, so it uses `opencode:<OPENCODE_SESSION_ID>` as the recipient. Follow [references/profiles.md](references/profiles.md).
-- `/setting: api: ..., excel: ..., sheet: ...` — store or update the story-publishing configuration for the active profile on fbtool.site. Any subset may change; values are never kept only in local memory. Read [slash/setting.md](slash/setting.md).
+- `/setting: api: ..., excel: ..., sheet: ...` - store or update the story-publishing configuration for the active profile on fbtool.site. Any subset may change; values are never kept only in local memory. A bare `/setting` opens the answer form (question tool) with one input per field so the user pastes values there instead of typing them in chat. Read [slash/setting.md](slash/setting.md).
 
 For `/stats-fanpage: mode: check-name`, apply the normal stats rules and add the [Fanpage name checks](slash/stats-fanpage.md#check-name-mode). For `/stats-fanpage: mode: auto-link`, apply the normal stats rules and then [Auto-link publishing](references/auto-link-publishing.md). For unsupported commands, list the commands above.
 
