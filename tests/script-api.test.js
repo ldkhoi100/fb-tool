@@ -63,6 +63,27 @@ test('elapsed timer formats the duration and removes the marker on finish', () =
   }
 });
 
+test('bundled OpenCode commands install into .opencode/commands', () => {
+  const {installCommands} = require('../scripts/install-commands');
+  const source = path.join(root, 'commands');
+  const names = fs.readdirSync(source).filter(name => name.endsWith('.md')).sort();
+  assert.deepEqual(names, ['auto-update-link.md', 'link-profile.md', 'set-username.md', 'setting.md', 'stats-fanpage.md']);
+  for (const name of names) {
+    const body = fs.readFileSync(path.join(source, name), 'utf8');
+    assert.match(body, /fb-tool skill/);
+    assert.match(body, /\$ARGUMENTS/);
+    assert.match(body, /^---\n[\s\S]*description:/);
+  }
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fb-commands-'));
+  try {
+    const result = installCommands(dir);
+    assert.equal(result.installed.length, names.length);
+    for (const name of names) assert.ok(fs.existsSync(path.join(dir, '.opencode', 'commands', name)));
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+});
+
 test('conversation directory is scoped to the OpenCode session', () => {
   const {conversationDir} = require('../scripts/conversation-dir');
   const base = path.join(__dirname, 'demo-project');

@@ -18,6 +18,16 @@ git -C .opencode/skills/fb-tool pull
 
 Requires Node.js 18 or newer. No npm install step; the scripts use the Node standard library only.
 
+### OpenCode slash menu
+
+OpenCode lists a slash command only when it exists under `.opencode/commands/`. Register the bundled commands once per project:
+
+```powershell
+node scripts/install-commands.js <project-dir>
+```
+
+That copies `commands/*.md` into `<project-dir>/.opencode/commands/`, so `/stats-fanpage`, `/set-username`, `/setting`, `/link-profile` and `/auto-update-link` appear in the prompt menu and expand to “Use the fb-tool skill …”. Saving the files reloads the menu without restarting OpenCode.
+
 ## Commands
 
 - `/set-username: USERNAME` — register or rename the active profile.
