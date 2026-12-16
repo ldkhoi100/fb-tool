@@ -5,7 +5,7 @@ description: Manage fbtool.site profiles with /set-username and link another cha
 
 # FB Tool
 
-Version: **1.52**.
+Version: **1.53**.
 
 ## Choose the command
 

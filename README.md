@@ -20,7 +20,7 @@ Requires Node.js 18 or newer. No npm install step; the scripts use the Node stan
 
 ### OpenCode slash menu
 
-OpenCode lists a slash command only when it exists under `~/.config/opencode/commands/` or `<project>/.opencode/commands/`; it does not read `commands/` inside a skill, and `git clone` cannot run code by itself. After cloning, the skill installs its slash commands automatically the first time it is loaded (its `SKILL.md` tells the agent to run the installer). The command files expand to “Use the fb-tool skill …”.
+OpenCode lists a slash command only when it exists under `~/.config/opencode/commands/` or `<project>/.opencode/commands/`; it does not read `commands/` inside a skill, and `git clone` cannot run code by itself. After cloning, the skill installs its slash commands automatically the first time it is loaded (its `SKILL.md` tells the agent to run the installer). Each command template is just `/<command> $ARGUMENTS`, so the composer stays minimal and the agent picks up the fb-tool skill from its description.
 
 To install or refresh them manually:
 

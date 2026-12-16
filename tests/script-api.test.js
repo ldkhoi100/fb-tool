@@ -70,9 +70,11 @@ test('bundled OpenCode commands install idempotently into a target commands dire
   assert.deepEqual(names, ['auto-update-link.md', 'link-profile.md', 'set-username.md', 'setting.md', 'stats-fanpage.md']);
   for (const name of names) {
     const body = fs.readFileSync(path.join(source, name), 'utf8');
-    assert.match(body, /fb-tool skill/);
-    assert.match(body, /\$ARGUMENTS/);
-    assert.match(body, /^---\n[\s\S]*description:/);
+    const command = name.replace(/\.md$/, '');
+    assert.match(body, /^---\n[\s\S]*description:.*\(fb-tool\)/);
+    const lines = body.split('\n').filter(line => line.trim() !== '');
+    assert.equal(lines[lines.length - 1], '/' + command + ' $ARGUMENTS');
+    assert.ok(body.length < 260, 'command template stays short');
   }
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fb-commands-'));
   try {
