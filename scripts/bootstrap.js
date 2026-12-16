@@ -9,7 +9,7 @@ async function siteReachable(site = SITE, timeoutMs = 10000) {
   try {
     const url = new URL('/api/settings.php?profile=check', site);
     const response = await fetch(url, {headers: {'X-FB-Profile-Key': '0'.repeat(64)}, signal: AbortSignal.timeout(timeoutMs)});
-    return response.status === 403 || response.status === 200;
+    return response.status >= 200 && response.status < 500;
   } catch {
     return false;
   }
