@@ -20,13 +20,16 @@ Requires Node.js 18 or newer. No npm install step; the scripts use the Node stan
 
 ### OpenCode slash menu
 
-OpenCode lists a slash command only when it exists under `.opencode/commands/`. Register the bundled commands once per project:
+OpenCode lists a slash command only when it exists under `~/.config/opencode/commands/` or `<project>/.opencode/commands/`; it does not read `commands/` inside a skill, and `git clone` cannot run code by itself. After cloning, the skill installs its slash commands automatically the first time it is loaded (its `SKILL.md` tells the agent to run the installer). The command files expand to “Use the fb-tool skill …”.
+
+To install or refresh them manually:
 
 ```powershell
-node scripts/install-commands.js <project-dir>
+node scripts/install-commands.js --global   # every project on this machine (~/.config/opencode/commands)
+node scripts/install-commands.js            # only the current project (.opencode/commands)
 ```
 
-That copies `commands/*.md` into `<project-dir>/.opencode/commands/`, so `/stats-fanpage`, `/set-username`, `/setting`, `/link-profile` and `/auto-update-link` appear in the prompt menu and expand to “Use the fb-tool skill …”. Saving the files reloads the menu without restarting OpenCode.
+The installer is idempotent: it only writes files whose content changed. `/stats-fanpage`, `/set-username`, `/setting`, `/link-profile` and `/auto-update-link` then appear in the prompt menu; OpenCode reloads them without a restart (or type `/reload`).
 
 ## Commands
 

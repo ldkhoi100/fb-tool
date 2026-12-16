@@ -63,8 +63,8 @@ test('elapsed timer formats the duration and removes the marker on finish', () =
   }
 });
 
-test('bundled OpenCode commands install into .opencode/commands', () => {
-  const {installCommands} = require('../scripts/install-commands');
+test('bundled OpenCode commands install idempotently into a target commands directory', () => {
+  const {installCommands, globalCommandsDir, projectCommandsDir} = require('../scripts/install-commands');
   const source = path.join(root, 'commands');
   const names = fs.readdirSync(source).filter(name => name.endsWith('.md')).sort();
   assert.deepEqual(names, ['auto-update-link.md', 'link-profile.md', 'set-username.md', 'setting.md', 'stats-fanpage.md']);
@@ -76,9 +76,14 @@ test('bundled OpenCode commands install into .opencode/commands', () => {
   }
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fb-commands-'));
   try {
-    const result = installCommands(dir);
-    assert.equal(result.installed.length, names.length);
-    for (const name of names) assert.ok(fs.existsSync(path.join(dir, '.opencode', 'commands', name)));
+    const first = installCommands(path.join(dir, '.opencode', 'commands'));
+    assert.equal(first.updated.length, names.length);
+    assert.equal(first.unchanged.length, 0);
+    const second = installCommands(path.join(dir, '.opencode', 'commands'));
+    assert.equal(second.updated.length, 0);
+    assert.equal(second.unchanged.length, names.length);
+    assert.equal(projectCommandsDir(dir), path.join(dir, '.opencode', 'commands'));
+    assert.equal(globalCommandsDir({XDG_CONFIG_HOME: path.join(dir, 'cfg')}), path.join(dir, 'cfg', 'opencode', 'commands'));
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }

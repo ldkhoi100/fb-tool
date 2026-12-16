@@ -20,7 +20,7 @@ Run with `node scripts/<name> ARGS` from the skill directory.
 | `build-browser-scanner.js` | `OUTPUT.mjs` · `--data-url` | Emits the browser scanner module. |
 | `conversation-dir.js` | `[PROJECT_DIR]` | Prints the chat's `CONVERSATION_DIRECTORY`: `<PROJECT_DIR>/.opencode/fb-tool/conversations/<OPENCODE_SESSION_ID>` when the session id is set, otherwise `<PROJECT_DIR>`. Use its output for every script that takes CONVERSATION. |
 | `elapsed.js` | `start CONVERSATION` · `finish CONVERSATION` · `status CONVERSATION` | Wall-clock timer for one slash command. `start` writes `.run-timer.json`; `finish` prints `Thời gian thực hiện: XX giờ XX phút XX giây` and removes the marker. |
-| `install-commands.js` | `[PROJECT_DIR]` | Copies `commands/*.md` into `<PROJECT_DIR>/.opencode/commands/` so OpenCode lists the fb-tool slash commands in the prompt menu. |
+| `install-commands.js` | `[--global] [PROJECT_DIR]` | Copies `commands/*.md` idempotently into `~/.config/opencode/commands/` with `--global`, otherwise into `<PROJECT_DIR>/.opencode/commands/`, so OpenCode lists the fb-tool slash commands in the prompt menu. |
 
 ## Library exports (`require('./scripts/<name>')`)
 
@@ -43,7 +43,7 @@ Run with `node scripts/<name> ARGS` from the skill directory.
 - `doctor.js`: `maskSecret`, `missingColumns`, `parseCsv`.
 - `conversation-dir.js`: `conversationDir`.
 - `elapsed.js`: `formatDuration`, `startTimer`, `finishTimer`, `peekTimer`.
-- `install-commands.js`: `installCommands`.
+- `install-commands.js`: `installCommands`, `globalCommandsDir`, `projectCommandsDir`.
 
 ## Behaviour that callers rely on
 
