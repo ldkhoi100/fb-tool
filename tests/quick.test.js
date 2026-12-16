@@ -84,7 +84,7 @@ test('current storage baseline does not force an increased Reel back to zero K/H
 });
 
 test('only the current slash workflows remain active', () => {
-  assert.deepEqual(fs.readdirSync(path.join(__dirname, '..', 'slash')).sort(), ['auto-update-link.md', 'set-username.md', 'setting.md', 'stats-fanpage.md']);
+  assert.deepEqual(fs.readdirSync(path.join(__dirname, '..', 'slash')).sort(), ['auto-update-link.md', 'help.md', 'set-username.md', 'setting.md', 'stats-fanpage.md']);
   const skill = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
   assert.equal(fs.existsSync(path.join(__dirname, '..', 'slash', 'stats-view.md')), false);
   assert.equal(fs.existsSync(path.join(__dirname, '..', 'slash', 'update-link.md')), false);

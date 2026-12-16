@@ -1,0 +1,35 @@
+# `/help`
+
+Show the fb-tool quick reference. Start the timer as usual, print the three tables below verbatim (in Vietnamese), then print the elapsed line. Do not call any site, Google or Facebook API.
+
+## Lệnh
+
+| Lệnh | Công dụng | Ví dụ |
+|---|---|---|
+| `/help` | Hiện bảng hướng dẫn này | `/help` |
+| `/set-username` | Đăng ký username mới hoặc đổi tên profile của chat; dữ liệu đi theo tên mới. Tên viết liền, chữ thường a–z và số | `/set-username fanpage01` |
+| `/setting` | Lưu cấu hình đăng truyện của profile: `api` (token OnePublish), `excel` (link Google Sheets), `sheet` (tên tab Excel). Gõ `/setting` rồi Enter sẽ mở form nhập | `/setting` |
+| `/link-profile` | Liên kết chat hoặc phiên OpenCode khác vào profile đang có (chủ profile duyệt) | `/link-profile fanpage01 opencode:SESSION_ID` |
+| `/stats-fanpage` | Đo Views Reel và Followers; dán link Page bên dưới hoặc để trống dùng danh sách đã lưu | `/stats-fanpage https://www.facebook.com/...` |
+| `/stats-fanpage mode: check-name` | Như trên, kèm rà đúng tên Fanpage theo Page ID | `/stats-fanpage mode: check-name` |
+| `/stats-fanpage mode: auto-link` | Thống kê xong tự tạo ảnh + đăng truyện cho Reel ☣️ và ghi link phần 2 vào cột `Link Mới` | `/stats-fanpage mode: auto-link` |
+| `/auto-update-link` | Rà các Reel ☣️ đã lưu, tìm link do Page đăng và đổi sang ✅. Không đo lại Views | `/auto-update-link` |
+
+## Mode `auto-link` cần gì
+
+| Cần | Ở đâu |
+|---|---|
+| `api`, `excel`, `sheet` | `/setting` |
+| Đăng nhập Google trên trình duyệt OpenCode | Tab Google Sheets mở được và có quyền sửa |
+| Khóa ảnh Argolink | Dashboard fbtool.site → icon `f` → **Cấu hình API** → **Image Seedream 5.5** |
+
+## Quy tắc chung
+
+| Quy tắc | Chi tiết |
+|---|---|
+| Gõ lệnh | Gõ `/` để chọn lệnh; tham số ghi cách ra sau tên lệnh |
+| Không ghi đè | Khi gắn link chỉ ghi cột `Link Mới` (K); không sửa `Title Facebook` hay cột khác |
+| Lưu trữ | Profile và `/setting` lưu trên fbtool.site; mỗi chat OpenCode có binding riêng |
+| Bỏ qua | Reel không có ☣️ hoặc hàng đã có link thì bỏ qua |
+| Lỗi | Gặp lỗi ở bước nào thì dừng, báo rõ bước đó, không đăng truyện nửa chừng |
+| Thời gian | Cuối mỗi lần chạy in `Thời gian thực hiện: XX giờ XX phút XX giây` |
