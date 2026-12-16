@@ -42,10 +42,12 @@ test('every CLI script is listed with a usage line', () => {
   }
 });
 
-test('reference files named in the script API exist', () => {
+test('reference files named in the script API exist and the skill bootstraps on load', () => {
   for (const name of ['auto-link-publishing.md', 'script-api.md']) {
     assert.ok(fs.existsSync(path.join(root, 'references', name)));
   }
+  assert.match(skill, /scripts\/bootstrap\.js/);
+  assert.match(skill, /Never ask the user to copy command files/);
 });
 
 test('elapsed timer formats the duration and removes the marker on finish', () => {
@@ -86,6 +88,25 @@ test('bundled OpenCode commands install idempotently into a target commands dire
     assert.equal(second.unchanged.length, names.length);
     assert.equal(projectCommandsDir(dir), path.join(dir, '.opencode', 'commands'));
     assert.equal(globalCommandsDir({XDG_CONFIG_HOME: path.join(dir, 'cfg')}), path.join(dir, 'cfg', 'opencode', 'commands'));
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('bootstrap checks Node, installs commands globally and probes the site', async () => {
+  const {bootstrap, MIN_NODE_MAJOR} = require('../scripts/bootstrap');
+  assert.ok(MIN_NODE_MAJOR >= 18);
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fb-boot-'));
+  try {
+    const result = await bootstrap({projectDir: dir, env: {XDG_CONFIG_HOME: path.join(dir, 'cfg')}, checkSite: async () => true});
+    assert.equal(result.nodeOk, true);
+    assert.equal(result.commandsScope, 'global');
+    assert.equal(result.commands.updated.length, 5);
+    assert.equal(result.siteOk, true);
+    assert.ok(fs.existsSync(path.join(dir, 'cfg', 'opencode', 'commands', 'stats-fanpage.md')));
+    const second = await bootstrap({projectDir: dir, env: {XDG_CONFIG_HOME: path.join(dir, 'cfg')}, checkSite: async () => true});
+    assert.equal(second.commands.updated.length, 0);
+    assert.equal(second.commands.unchanged.length, 5);
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }

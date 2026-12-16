@@ -18,6 +18,12 @@ git -C .opencode/skills/fb-tool pull
 
 Requires Node.js 18 or newer. No npm install step; the scripts use the Node standard library only.
 
+### First load on a machine or chat
+
+Just apply the skill (`@fb-tool` or ask to use fb-tool). Its `SKILL.md` runs `node scripts/bootstrap.js`, which checks Node, installs/refreshes the slash commands globally (project fallback), and probes fbtool.site. Nothing is copied by hand. After that the only inputs are the operator's own data: a username (`/set-username`) and `/setting` (story token, sheet link, tab name) — both stored on fbtool.site, not on the machine.
+
+The OpenCode browser tools (browser extension connected) are still required for the Facebook/Sheets/Docs UI work; the skill cannot install that for you. The Argolink image key lives on fbtool.site and is shared by every machine.
+
 ### OpenCode slash menu
 
 OpenCode lists a slash command only when it exists under `~/.config/opencode/commands/` or `<project>/.opencode/commands/`; it does not read `commands/` inside a skill, and `git clone` cannot run code by itself. After cloning, the skill installs its slash commands automatically the first time it is loaded (its `SKILL.md` tells the agent to run the installer). Each command template is just `/<command> $ARGUMENTS`, so the composer stays minimal and the agent picks up the fb-tool skill from its description.
