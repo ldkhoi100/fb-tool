@@ -1,6 +1,6 @@
 # Opening a MateLogin profile: proxy check and origin-IP replacement (CloudSale)
 
-Applies to every fb-tool command that opens a MateLogin profile through `matelogin-mcp` (the future auto-post, reup and attach-link-via commands). Before `launch_profile` (or before creating/launching a profile), run this check using the profile's proxy and the `keyproxy` saved by `/setting`.
+Applies to every fb-tool command that opens a MateLogin profile through `matelogin-mcp` (including `/tool-mate: mode: link-reel`, auto-post, reup and attach-link-via commands). Before `launch_profile` (or before creating/launching a profile), run this check using the profile's proxy and the `keyproxy` saved by `/setting`.
 
 `keyproxy` is the CloudSale API key (`X-Api-Key`). Read it from the profile settings with `GET /api/settings.php?profile=<profile>&reveal=1`; never print it. If it is missing while the proxy is dead, report `Thiếu keyproxy — dùng /setting` and do not open the profile.
 

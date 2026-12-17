@@ -84,12 +84,12 @@ test('current storage baseline does not force an increased Reel back to zero K/H
 });
 
 test('only the current slash workflows remain active', () => {
-  assert.deepEqual(fs.readdirSync(path.join(__dirname, '..', 'slash')).sort(), ['auto-update-link.md', 'help.md', 'set-username.md', 'setting.md', 'stats-fanpage.md']);
+  assert.deepEqual(fs.readdirSync(path.join(__dirname, '..', 'slash')).sort(), ['auto-update-link.md', 'help.md', 'set-username.md', 'setting.md', 'stats-fanpage.md', 'tool-mate.md']);
   const skill = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
   assert.equal(fs.existsSync(path.join(__dirname, '..', 'slash', 'stats-view.md')), false);
   assert.equal(fs.existsSync(path.join(__dirname, '..', 'slash', 'update-link.md')), false);
   assert.equal(fs.existsSync(path.join(__dirname, '..', 'slash', 'full-check.md')), false);
-  assert.ok(skill.includes('/stats-fanpage')); assert.ok(skill.includes('/auto-update-link')); assert.ok(skill.includes('/set-username')); assert.ok(skill.includes('/setting'));
+  assert.ok(skill.includes('/stats-fanpage')); assert.ok(skill.includes('/auto-update-link')); assert.ok(skill.includes('/tool-mate')); assert.ok(skill.includes('/set-username')); assert.ok(skill.includes('/setting'));
   assert.equal(skill.includes('/full-check'), false);
   assert.equal(skill.includes('/stats-view'), false); assert.equal(skill.includes('/update-link'), false);
 });
@@ -491,6 +491,31 @@ test('link-only unavailable report preserves metrics, baselines and history and 
   const clean = {...candidate}; delete clean.runErrors;
   const saved = validateState(sealState(clean));
   assert.equal(saved.runErrors, undefined); assert.doesNotMatch(buildChatSummary(saved), /Lỗi truy cập/);
+});
+
+test('tool-mate link-only finalization preserves measured values and updates only Linked', () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-tool-toolmate-'));
+  try {
+    const previousCurrent = current([reel(1, '101', metric(6001, '6K'), '☣️')]);
+    const previous = state(previousCurrent, {baselines: {full: baselineFromCurrent(previousCurrent)}});
+    const candidate = JSON.parse(JSON.stringify(previous));
+    candidate.current.pages.p1.reels['101'].linked = '✅';
+    candidate.integrity = null;
+    const candidatePath = path.join(directory, 'candidate.json');
+    const statePath = path.join(directory, 'fb_stats_data.json');
+    fs.writeFileSync(candidatePath, JSON.stringify(candidate));
+    fs.writeFileSync(statePath, JSON.stringify(previous));
+    const output = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'finalize-state.js'), candidatePath, statePath, '/tool-mate'], {encoding: 'utf8'}));
+    const saved = validateState(JSON.parse(fs.readFileSync(output.statePath, 'utf8')));
+    assert.equal(saved.current.pages.p1.reels['101'].linked, '✅');
+    assert.deepEqual(saved.current.pages.p1.reels['101'].views, previous.current.pages.p1.reels['101'].views);
+    assert.deepEqual(saved.baselines, previous.baselines);
+    assert.deepEqual(saved.history, previous.history);
+    assert.equal(saved.current.checkedAt, previous.current.checkedAt);
+    assert.match(output.chatSummary, /Linked: 1 ✅/);
+  } finally {
+    fs.rmSync(directory, {recursive: true, force: true});
+  }
 });
 
 const {statsScopeFromInput, selectGridCards, sanitizePageName} = require('../scripts/page-grid-rules');

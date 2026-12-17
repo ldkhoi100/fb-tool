@@ -13,7 +13,7 @@ Run with `node scripts/<name> ARGS` from the skill directory.
 | `doctor.js` | `CONVERSATION [--stt <STT>] [--expect-ip <IP>] [--force] [--deep] [--json]` | Read-only preflight, writes `doctor-state.json`. |
 | `snapshot-journal.js` | `JOURNAL` (append `{metadata, results}` from stdin) · `JOURNAL --read` | Scan journal append/read. |
 | `stats-report-pipeline.js` | `JOURNAL PREVIOUS_STATE_OR_DASH STATE_BASE_JSON [HTML_BASE]` | Builds the stats candidate and runs the single finalizer. |
-| `finalize-state.js` | `CANDIDATE_JSON STATE_BASE_JSON [OUTPUT_BASE_HTML] [COMMAND]` | Validates, seals, writes, prints summary and paths. `COMMAND` is `/stats-fanpage` or `/auto-update-link`. |
+| `finalize-state.js` | `CANDIDATE_JSON STATE_BASE_JSON [OUTPUT_BASE_HTML] [COMMAND]` | Validates, seals, writes, prints summary and paths. `COMMAND` is `/stats-fanpage`, `/auto-update-link` or `/tool-mate`. |
 | `validate-state.js` | `PATH_TO_JSON` | Validates one state file. |
 | `render-dashboard.js` | `STATE_OR_REPORT_JSON OUTPUT_HTML` | Renders the dashboard HTML. |
 | `migrate-state.js` | `INPUT_STATE OUTPUT_JSON` | Migrates an older state file. |
@@ -54,5 +54,5 @@ Run with `node scripts/<name> ARGS` from the skill directory.
 - `createStatsPacedGridAdapter({pacer, waitForStatsGrid, nameCheckSelectors, ...adapterOptions})` wraps `createDirectGridAdapter`; it rejects a missing pacer or wait function.
 - `runGridQueue(pages, workers, options)` accepts `onCommit`, `onCheckpoint`, `checkpoint`, `holdWorkerForCommit`; `onCommit` may be async and is drained before the worker is reused unless `holdWorkerForCommit` is set.
 - `createDirectGridAdapter({tab, rules, readGrid, readArgs})` requires `readGrid` to be a function (source strings are rejected) and exposes `readDom(reader, args)`.
-- `finalize-state.js` only accepts `/stats-fanpage` and `/auto-update-link` as the command argument.
+- `finalize-state.js` only accepts `/stats-fanpage`, `/auto-update-link` and `/tool-mate` as the command argument.
 - `profile-sync.js` reads the profile key from `<CONVERSATION>/profile-binding.json`; never accept a key on the command line.

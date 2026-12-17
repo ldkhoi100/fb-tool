@@ -69,7 +69,7 @@ test('bundled OpenCode commands install idempotently into a target commands dire
   const {installCommands, globalCommandsDir, projectCommandsDir} = require('../scripts/install-commands');
   const source = path.join(root, 'commands');
   const names = fs.readdirSync(source).filter(name => name.endsWith('.md')).sort();
-  assert.deepEqual(names, ['auto-update-link.md', 'help.md', 'link-profile.md', 'set-username.md', 'setting.md', 'stats-fanpage.md']);
+  assert.deepEqual(names, ['auto-update-link.md', 'help.md', 'link-profile.md', 'set-username.md', 'setting.md', 'stats-fanpage.md', 'tool-mate.md']);
   for (const name of names) {
     const body = fs.readFileSync(path.join(source, name), 'utf8');
     const command = name.replace(/\.md$/, '');
@@ -102,13 +102,14 @@ test('bootstrap checks Node, installs commands globally, probes the site and kee
     const result = await bootstrap({projectDir: dir, env: {XDG_CONFIG_HOME: path.join(dir, 'cfg')}, checkSite: async () => true, ensureMcp: stubMcp});
     assert.equal(result.nodeOk, true);
     assert.equal(result.commandsScope, 'global');
-    assert.equal(result.commands.updated.length, 6);
+    assert.equal(result.commands.updated.length, 7);
     assert.equal(result.siteOk, true);
     assert.equal(result.mcp.status, 'no-exe');
     assert.ok(fs.existsSync(path.join(dir, 'cfg', 'opencode', 'commands', 'stats-fanpage.md')));
+    assert.ok(fs.existsSync(path.join(dir, 'cfg', 'opencode', 'commands', 'tool-mate.md')));
     const second = await bootstrap({projectDir: dir, env: {XDG_CONFIG_HOME: path.join(dir, 'cfg')}, checkSite: async () => true, ensureMcp: stubMcp});
     assert.equal(second.commands.updated.length, 0);
-    assert.equal(second.commands.unchanged.length, 6);
+    assert.equal(second.commands.unchanged.length, 7);
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }

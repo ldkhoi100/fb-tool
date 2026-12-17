@@ -1,0 +1,37 @@
+# `/tool-mate`
+
+Use `/tool-mate: mode: link-reel` to post the stored link text as one comment on each eligible `☣️` Reel of the active profile, using the Via/Story Google Sheet and the MateLogin profile for each Via. No other mode is defined yet; if another or missing mode is supplied, report that only `mode: link-reel` is defined and do not open Facebook.
+
+Apply `../references/matelogin-proxy.md` and `../references/profiles.md` before opening a profile. Read the stored `/setting` values of the active profile (`excel`, `sheet`, optional `keyproxy`); never hardcode them, never keep them only in chat, and never print `keyproxy`, proxy credentials or profile notes. Read the spreadsheet over HTTPS CSV/gviz or from the logged-in browser tab; do not use the Google Drive MCP.
+
+## Source report and Sheet
+
+- Prepare the active profile with `node scripts/profile-sync.js prepare`; use the pinned report from fbtool.site. Only Reels whose stored marker is `☣️` are candidates. Do not open Reels just to refresh Views or any other metric.
+- **Via tab** (tab named `Via`) columns: `STT`, `Status`, `Id Story`, `Id page`, `Name page`, `Link page`, `Via`, `Note`; ignore trailing helper columns without headers.
+- **Story tab** (the stored `sheet` tab, for example `Story`) columns: `STT`, `Story mẫu`, `Title`, `Full story`, `Title Facebook`, `Prompt Video 30s`, `Prompt image`, `Noted`, `Video 20s`, `Video 21s`, `Link Mới` (K), `FULL TITLE`, `Column 13`.
+- Read `FULL TITLE` as its displayed text, never as a formula. Never write any spreadsheet cell or column in this command; in particular never write `Title Facebook`.
+- Match a report Page to `Via.Name page` after trimming, case-insensitively, using the exact Page name. Only Pages with one matching Via row are in the link-reel queue; if several Via rows match the same Page, record an error and leave its Reels `☣️`.
+- Match `Via.Id Story` to `Story.STT` by trimmed text equality, never by row position.
+- A Reel is eligible only when its matching Via row has a non-empty `Via` name, the Story row exists, and its `Link Mới` is non-empty. A missing Story row or empty `FULL TITLE` is an error for that Page; an empty `Link Mới` is skipped (no comment). All eligible `☣️` Reels of the same Page receive the same `FULL TITLE` content.
+- Group candidates by `Via` name in order of first appearance. Finish every Page and Reel of one Via before switching to another; open each MateLogin profile only once.
+
+## Per-Via flow
+
+1. Resolve one MateLogin profile for the `Via` name (trimmed, case-insensitive search). Zero or multiple ambiguous matches: report and skip that Via. Apply `../references/matelogin-proxy.md` with `keyproxy`: check the proxy up to 3 times; if dead, find the CloudSale order and call `check-replace-ip`, then check up to 2 more times; if still dead, report and do not open.
+2. Open the profile once. Stay on the current page for account switching; do not navigate to another Facebook link just to change account or Page, and do not switch to the personal via first.
+3. Open the account menu on the current page. If the target Page name is the first entry at the top (currently selected), skip switching Page. Otherwise choose **“Xem tất cả trang cá nhân”** → **“Chọn trang cá nhân”** (or the localized equivalent) and select the target Page. Do not click quick-switch shortcut entries. If the Page cannot be found, record the Page error, skip its Reels, and continue with the next Page; in the same Via reuse the chooser, and for another Via return to step 1.
+4. For each eligible `☣️` Reel of the Page in report order: open its stored Reel URL, open the comment panel if it is closed, verify the composer says `Bình luận dưới tên <Page>`, then paste the full display text of `FULL TITLE` and submit exactly one comment as that Page. Never comment as the personal profile, and never type the content character by character. Verify the new comment appears under the Page with the complete text (title, `NEXT PART 2`, link and closing) before continuing.
+5. On a checkpoint or security verification, stop immediately, report it, and keep the profile open for the user. For other per-Reel errors, record the error, close popups automatically, leave that Reel's marker unchanged, and continue with the next Reel. A failed or skipped Reel stays `☣️` and is listed in the final summary.
+
+## Update the report once and finish
+
+- After all Vias, Pages and Reels are processed, update the fbtool.site state exactly once using the link-only finalizer transaction with command `/tool-mate` (build the candidate from the prepared report, change only successful Reels from `☣️` to `✅`, omit prior `runErrors`, run `node scripts/finalize-state.js CANDIDATE STATE_BASE /tool-mate`, then `node scripts/profile-sync.js publish`). Preserve Views, `checkedAt`, Status, velocity, baselines, history and `statsScope`. Failed and skipped Reels remain `☣️` and are listed with reasons.
+- Print the final summary: successful Reels and Pages, failed/skipped Reels with reasons, the final Linked counts, and the publish run ID/status. Include the elapsed-time line last as for every slash command.
+- Stop the profile (`stop_profile`) for every Via that has no remaining Reels.
+
+## Efficient execution
+
+- Use the MateLogin profile's CDP session for all in-page actions in one loop per run instead of repeated full snapshots/screenshots; poll compact DOM conditions rather than using fixed sleeps.
+- Insert `FULL TITLE` directly into the focused comment box of the target profile page (for example with CDP `Input.insertText`). Avoid OS clipboard/`SendKeys`: foreground focus can switch to the OpenCode window and paste into the wrong app. If OS keys are ever used, verify the foreground window belongs to the profile before sending anything.
+- Batch independent preparation (Sheet fetch over HTTP, report preparation, profile list/proxy check) and combine report prepare + link-only finalize + publish + verification in one process. Reuse the same automation script across runs.
+- Do not take screenshots or dump full accessibility snapshots unless needed for recovery or debugging.

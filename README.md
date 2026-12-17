@@ -2,7 +2,7 @@
 
 OpenCode skill for measuring Facebook Fanpage Reels and publishing OnePublish stories.
 
-Version 1.34.
+Version 1.64.
 
 ## Install
 
@@ -35,7 +35,7 @@ node scripts/install-commands.js --global   # every project on this machine (~/.
 node scripts/install-commands.js            # only the current project (.opencode/commands)
 ```
 
-The installer is idempotent: it only writes files whose content changed. `/stats-fanpage`, `/set-username`, `/setting`, `/link-profile` and `/auto-update-link` then appear in the prompt menu; OpenCode reloads them without a restart (or type `/reload`).
+The installer is idempotent: it only writes files whose content changed. `/stats-fanpage`, `/set-username`, `/setting`, `/link-profile`, `/auto-update-link` and `/tool-mate` then appear in the prompt menu; OpenCode reloads them without a restart (or type `/reload`).
 
 ## Commands
 
@@ -44,6 +44,7 @@ The installer is idempotent: it only writes files whose content changed. `/stats
 - `/stats-fanpage: mode: check-name` — measure and verify Fanpage names.
 - `/stats-fanpage: mode: auto-link` — measure, then publish stories for `☣️` Reels and write the part-2 link into the `Link Mới` column.
 - `/auto-update-link` — update Linked markers for stored ☣️ Reels.
+- `/tool-mate: mode: link-reel` — comment the stored Sheet `FULL TITLE` link on eligible ☣️ Reels through MateLogin, then update Linked markers once.
 - `/setting: apiweb: ..., excel: ..., sheet: ..., keyproxy: ...` - store the profile configuration on fbtool.site (`keyproxy` = CloudSale API key used before opening MateLogin profiles to check a dead proxy and replace its origin IP, per `references/matelogin-proxy.md`).
 - `/link-profile` — link another chat to an existing profile.
 
