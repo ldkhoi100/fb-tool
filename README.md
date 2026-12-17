@@ -44,7 +44,7 @@ The installer is idempotent: it only writes files whose content changed. `/stats
 - `/stats-fanpage: mode: check-name` — measure and verify Fanpage names.
 - `/stats-fanpage: mode: auto-link` — measure, then publish stories for `☣️` Reels and write the part-2 link into the `Link Mới` column.
 - `/auto-update-link` — update Linked markers for stored ☣️ Reels.
-- `/setting: apiweb: ..., excel: ..., sheet: ...` — store the story-publishing configuration on fbtool.site.
+- `/setting: apiweb: ..., excel: ..., sheet: ..., keyproxy: ...` - store the profile configuration on fbtool.site (`keyproxy` = CloudSale API key used before opening MateLogin profiles to check a dead proxy and replace its origin IP, per `references/matelogin-proxy.md`).
 - `/link-profile` — link another chat to an existing profile.
 
 ## Auto-link publishing

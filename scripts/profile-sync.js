@@ -238,7 +238,7 @@ async function completeChatLink(conversation) {
   return {status: 'profile_linked', profile};
 }
 
-const SETTING_FIELDS = new Set(['apiweb', 'excel', 'sheet']);
+const SETTING_FIELDS = new Set(['apiweb', 'excel', 'sheet', 'keyproxy']);
 function parseSettingsChanges(input) {
   let value;
   try { value = JSON.parse(String(input || '{}')); } catch { throw new Error('Settings must be a JSON object.'); }
@@ -253,6 +253,7 @@ function parseSettingsChanges(input) {
     if (typeof raw !== 'string') throw new Error('Setting ' + field + ' must be a string.');
     const text = raw.trim();
     if (field === 'apiweb' && text && (text.length < 8 || text.length > 512)) throw new Error('API web token must be 8-512 characters.');
+    if (field === 'keyproxy' && text && (text.length < 8 || text.length > 512 || /[\x00-\x1F\x7F]/.test(text))) throw new Error('keyproxy must be 8-512 printable characters.');
     if (field === 'excel' && text && !/^https:\/\/docs\.google\.com\/spreadsheets\/d\//.test(text)) throw new Error('Excel must be an https://docs.google.com/spreadsheets/d/... link.');
     if (field === 'sheet' && text.length > 100) throw new Error('Sheet name must be at most 100 characters.');
     changes[field] = text;

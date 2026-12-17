@@ -162,7 +162,7 @@ async function main() {
     if (!apiweb) missing.push('apiweb');
     if (!sheetMatch) missing.push('excel');
     if (!value.sheet) missing.push('sheet');
-    add('Settings', missing.length ? 'fail' : 'ok', missing.length ? 'Thiếu: ' + missing.join(', ') : 'apiweb ' + maskSecret(apiweb) + ' · sheet "' + value.sheet + '"', settings.ms);
+    add('Settings', missing.length ? 'fail' : 'ok', missing.length ? 'Thiếu: ' + missing.join(', ') : 'apiweb ' + maskSecret(apiweb) + ' · sheet "' + value.sheet + '" · keyproxy ' + (value.keyproxy ? maskSecret(value.keyproxy) : 'chưa đặt (tuỳ chọn)'), settings.ms);
   }
   const settingsUpdatedAt = settings.ok ? (settings.value.updatedAt || null) : null;
   const sheetMatch = settings.ok ? GOOGLE_SHEET.exec(settings.value.excel || '') : null;

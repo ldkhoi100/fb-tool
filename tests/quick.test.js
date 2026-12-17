@@ -713,6 +713,9 @@ test('profile settings accept partial validated values and stay on the site', ()
   assert.throws(() => parseSettingsChanges('{"other":"x"}'), /Unknown setting/);
   assert.throws(() => parseSettingsChanges('{"apiweb":123}'), /must be a string/);
   assert.throws(() => parseSettingsChanges('{"apiweb":"short"}'), /8-512/);
+  assert.deepEqual(parseSettingsChanges('{"keyproxy":"  cs_abc123456  "}'), {keyproxy: 'cs_abc123456'});
+  assert.throws(() => parseSettingsChanges('{"keyproxy":"short"}'), /8-512/);
+  assert.throws(() => parseSettingsChanges('{"keyproxy":"12345678\\u0007"}'), /printable/);
   assert.throws(() => parseSettingsChanges('{"excel":"https://example.com/x"}'), /docs\.google\.com/);
   assert.throws(() => parseSettingsChanges('[]'), /JSON object/);
   const skill = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');

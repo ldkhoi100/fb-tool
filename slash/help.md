@@ -8,7 +8,7 @@ Show the fb-tool quick reference. Start the timer as usual, print the three tabl
 |---|---|---|
 | `/help` | Hiện bảng hướng dẫn này | `/help` |
 | `/set-username` | Đăng ký username mới hoặc đổi tên profile của chat; dữ liệu đi theo tên mới. Tên viết liền, chữ thường a–z và số | `/set-username fanpage01` |
-| `/setting` | Lưu cấu hình đăng truyện của profile: `apiweb` (token OnePublish), `excel` (link Google Sheets), `sheet` (tên tab Excel). Gõ `/setting` rồi Enter sẽ mở form nhập | `/setting` |
+| `/setting` | Lưu cấu hình của profile: `apiweb` (token OnePublish), `excel` (link Google Sheets), `sheet` (tên tab Excel), `keyproxy` (khóa CloudSale, dùng khi mở profile MateLogin gặp proxy chết để đổi IP gốc). Gõ `/setting` rồi Enter sẽ mở form nhập | `/setting` |
 | `/link-profile` | Liên kết chat hoặc phiên OpenCode khác vào profile đang có (chủ profile duyệt) | `/link-profile fanpage01 opencode:SESSION_ID` |
 | `/stats-fanpage` | Đo Views Reel và Followers; dán link Page bên dưới hoặc để trống dùng danh sách đã lưu | `/stats-fanpage https://www.facebook.com/...` |
 | `/stats-fanpage mode: check-name` | Như trên, kèm rà đúng tên Fanpage theo Page ID | `/stats-fanpage mode: check-name` |
@@ -32,4 +32,5 @@ Show the fb-tool quick reference. Start the timer as usual, print the three tabl
 | Lưu trữ | Profile và `/setting` lưu trên fbtool.site; mỗi chat OpenCode có binding riêng |
 | Bỏ qua | Reel không có ☣️ hoặc hàng đã có link thì bỏ qua |
 | Lỗi | Gặp lỗi ở bước nào thì dừng, báo rõ bước đó, không đăng truyện nửa chừng |
+| Proxy MateLogin | Mở profile qua MCP MateLogin: kiểm tra proxy trước; proxy chết → đổi IP gốc bằng `keyproxy` (khai trong `/setting`), vẫn chết thì không mở |
 | Thời gian | Cuối mỗi lần chạy in `Thời gian thực hiện: XX giờ XX phút XX giây` |
