@@ -36,14 +36,19 @@ async function bootstrap({projectDir = process.cwd(), env = process.env, checkSi
 }
 
 if (require.main === module) {
+  const asJson = process.argv.includes('--json');
   bootstrap().then(result => {
-    const lines = [
-      'Node ' + result.node + (result.nodeOk ? ' OK' : ' — cần Node ' + MIN_NODE_MAJOR + ' trở lên'),
-      'Slash commands (' + result.commandsScope + '): ' + result.commands.updated.length + ' updated, ' + result.commands.unchanged.length + ' unchanged → ' + result.commands.target,
-      'fbtool.site: ' + (result.siteOk ? 'reachable' : 'UNREACHABLE'),
-      'MateLogin MCP [' + (result.mcp ? result.mcp.status : 'skipped') + ']: ' + (result.mcp ? result.mcp.message : ''),
-    ];
-    process.stdout.write(lines.join('\n') + '\n');
+    if (asJson) {
+      process.stdout.write(JSON.stringify(result) + '\n');
+    } else {
+      const lines = [
+        'Node ' + result.node + (result.nodeOk ? ' OK' : ' — cần Node ' + MIN_NODE_MAJOR + ' trở lên'),
+        'Slash commands (' + result.commandsScope + '): ' + result.commands.updated.length + ' updated, ' + result.commands.unchanged.length + ' unchanged → ' + result.commands.target,
+        'fbtool.site: ' + (result.siteOk ? 'reachable' : 'UNREACHABLE'),
+        'MateLogin MCP [' + (result.mcp ? result.mcp.status : 'skipped') + ']: ' + (result.mcp ? result.mcp.message : ''),
+      ];
+      process.stdout.write(lines.join('\n') + '\n');
+    }
     if (!result.nodeOk) process.exitCode = 1;
   }).catch(error => {
     process.stderr.write('bootstrap failed: ' + error.message + '\n');

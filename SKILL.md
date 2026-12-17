@@ -5,7 +5,7 @@ description: Manage fbtool.site profiles with /set-username and link another cha
 
 # FB Tool
 
-Version: **1.58**.
+Version: **1.59**.
 
 ## Choose the command
 
@@ -72,4 +72,5 @@ For `/stats-fanpage: mode: check-name`, apply the normal stats rules and add the
 - Print the finalizer's exact `chatSummary`, any command-specific note, and the publish result. Attach its fresh JSON only on explicit request or when publishing fails. Attach its HTML only on explicit request. The finalizer checks the report and generates timestamped paths once. Do not reread, recalculate, or run a second verification pass before replying.
 - For every slash command, start the wall-clock timer before any other work (`node scripts/elapsed.js start CONVERSATION_DIRECTORY`) and, as the last line of the reply, print the exact line from `node scripts/elapsed.js finish CONVERSATION_DIRECTORY`, for example `Thời gian thực hiện: 00 giờ 01 phút 23 giây`. The timer covers the whole run from the first action (reading, measurement, publishing, browser work) to the final reply; if the marker is missing, start it at the beginning of the next tool call rather than skipping the line.
 - After maintaining this skill, run `node --test tests/quick.test.js tests/grid-scan.test.js tests/grid-browser-adapter.test.js tests/stats-report-pipeline.test.js tests/auto-link.test.js tests/script-api.test.js`. The `profile-binding.json` permission assertion is skipped on Windows because `chmod` reports `0o666` there.
+- Keep the zero-setup promise after every skill change: `git clone` followed by applying the skill must install everything by itself (`scripts/bootstrap.js`: slash commands, optional `matelogin-mcp`, fbtool.site probe) and then ask only for the user's data (`/set-username`, `/setting`). Never add a dependency the user must install by hand beyond Node ≥ 18, OpenCode with its browser tools connected, and the optional MateLogin app. After a change, verify with a fresh clone into a temp directory using a temporary `XDG_CONFIG_HOME` and confirm bootstrap installs 6 commands, writes `matelogin-mcp` once and stays idempotent on a second run.
 - Every skill change bumps `Version:` here, then commits and pushes the whole skill so other conversations can pull it: `git add -A`, `git commit -m "fb-tool <version>: <summary>"`, `git push` from the skill directory. Do this without asking. Never commit secrets, `profile-binding.json`, or report output; the remote `https://github.com/ldkhoi100/fb-tool` is public.
