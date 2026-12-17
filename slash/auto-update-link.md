@@ -2,6 +2,8 @@
 
 Apply `../references/unavailable-content.md` first: retry “Trang này hiện không hiển thị” / Page-not-available until success without a total cap. Only the distinct content-unavailable panel skips the Page and produces an error-bearing report.
 
+Always run this command in the OpenCode browser using its browser tools. Never substitute MateLogin/CDP, another browser, headless fetches or synthesized/mocked data for the Facebook link scan.
+
 Load the selected profile from the API, scan Page-authored link comments on eligible Reels and update only Linked.
 
 Apply `../references/browser-tabs.md` before work, during retry/replacement, and before returning.

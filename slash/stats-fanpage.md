@@ -2,6 +2,8 @@
 
 Use the normal measurement workflow for every stats run. With `/stats-fanpage: mode: check-name`, also apply [Check-name mode](#check-name-mode).
 
+Always run this command — including `mode: check-name` and `mode: auto-link` — in the OpenCode browser using its browser tools. Never substitute MateLogin/CDP, another browser, headless fetches or synthesized/mocked snapshots for the Facebook measurement.
+
 Apply `../references/unavailable-content.md` first for confirmed unavailable-content panels on any Page or Reel; skip the entire Page and still finalize an error-bearing report.
 
 Read Page names, Followers and Views from the Reels tab for each supplied Facebook Page. Do not open each Reel just to reread Views.

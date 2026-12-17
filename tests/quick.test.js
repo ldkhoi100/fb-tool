@@ -94,6 +94,18 @@ test('only the current slash workflows remain active', () => {
   assert.equal(skill.includes('/stats-view'), false); assert.equal(skill.includes('/update-link'), false);
 });
 
+test('measurement and link-scan commands always stay in the OpenCode browser', () => {
+  const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const skill = read('SKILL.md');
+  const stats = read('slash/stats-fanpage.md');
+  const auto = read('slash/auto-update-link.md');
+  const toolMate = read('slash/tool-mate.md');
+  assert.match(skill, /OpenCode browser only/);
+  for (const text of [skill, stats, auto]) assert.match(text, /Never substitute MateLogin\/CDP/i);
+  for (const text of [stats, auto]) assert.match(text, /Always run this command.*OpenCode browser/i);
+  assert.match(toolMate, /MateLogin profile CDP session|CDP session/);
+});
+
 test('configured-worker scan accepts the first simple Page link with task tab cleanup', () => {
   const auto = fs.readFileSync(path.join(__dirname, '..', 'slash', 'auto-update-link.md'), 'utf8');
   const stats = fs.readFileSync(path.join(__dirname, '..', 'slash', 'stats-fanpage.md'), 'utf8');

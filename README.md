@@ -2,7 +2,7 @@
 
 OpenCode skill for measuring Facebook Fanpage Reels and publishing OnePublish stories.
 
-Version 1.65.
+Version 1.66.
 
 ## Install
 
@@ -22,7 +22,7 @@ Requires Node.js 18 or newer. No npm install step; the scripts use the Node stan
 
 Just apply the skill (`@fb-tool` or ask to use fb-tool). Its `SKILL.md` runs `node scripts/bootstrap.js`, which checks Node, installs/refreshes the slash commands globally (project fallback), probes fbtool.site, and configures the optional `matelogin-mcp` server in `~/.config/opencode/opencode.json` (local command `"<MateLogin.exe>" --mcp`, auto-detected; override with `MATELOGIN_PATH`). Nothing is copied by hand. If MateLogin is missing or the MCP is not connected, fb-tool still works normally; only features that explicitly need MateLogin MCP stay unavailable. After that the only inputs are the operator's own data: a username (`/set-username`) and `/setting` (story token, sheet link, tab name) — both stored on fbtool.site, not on the machine.
 
-The OpenCode browser tools (browser extension connected) are still required for the Facebook/Sheets/Docs UI work; the skill cannot install that for you. The Argolink image key lives on fbtool.site and is shared by every machine.
+The OpenCode browser tools (browser extension connected) are still required for the Facebook/Sheets/Docs UI work; the skill cannot install that for you. `/stats-fanpage` (all modes) and `/auto-update-link` must always run their Facebook work in the OpenCode browser — never through MateLogin/CDP, another browser or synthesized data. Only `/tool-mate: mode: link-reel` uses the MateLogin profile CDP session. The Argolink image key lives on fbtool.site and is shared by every machine.
 
 ### OpenCode slash menu
 

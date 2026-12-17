@@ -5,7 +5,7 @@ description: Manage fbtool.site profiles with /set-username and link another cha
 
 # FB Tool
 
-Version: **1.65**.
+Version: **1.66**.
 
 ## Choose the command
 
@@ -38,6 +38,7 @@ For `/stats-fanpage: mode: check-name`, apply the normal stats rules and add the
 
 ## Shared rules
 
+- **OpenCode browser only:** `/stats-fanpage` (including `mode: check-name` and `mode: auto-link`) and `/auto-update-link` must always run their Facebook measurement and link scan in the OpenCode browser through its browser tools and tab adapter. Never substitute MateLogin/CDP, another browser, headless fetches, or synthetic/mocked snapshots for those commands. `/tool-mate: mode: link-reel` is the only command that reads Facebook through the MateLogin profile CDP session.
 - Apply `references/browser-tabs.md` to every command: count Facebook task tabs including idle/error tabs; retain at most `maxPageWorkers`, keep the configured pool open between runs, reuse on retry, and close the old tab before any replacement. Close tabs only above that ceiling or when the user explicitly asks for fewer workers; never activate a larger pool even when more tabs exist or a request mentions more workers.
 - For `/stats-fanpage: mode: auto-link`, close the document tab and the Facebook Reel tabs opened for a Reel as soon as its link is written and verified, and keep the spreadsheet tab. This explicit user request overrides the retain-below-ceiling rule for those tabs; never close tabs the user opened for something else.
 - For `/stats-fanpage: mode: auto-link`, repair a document whose `CHAPTER` headings are glued to body text yourself, with the `repair.steps` returned by `scripts/auto-link-publish.js`, then re-run the same command. Never ask the user to edit the document and never publish from a broken document.

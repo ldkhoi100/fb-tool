@@ -29,6 +29,7 @@ Show the fb-tool quick reference. Start the timer as usual, print the three tabl
 | Quy tắc | Chi tiết |
 |---|---|
 | Gõ lệnh | Gõ `/` để chọn lệnh; tham số ghi cách ra sau tên lệnh |
+| Trình duyệt | `/stats-fanpage` (mọi mode) và `/auto-update-link` luôn chạy trong OpenCode browser; không thay bằng MateLogin/CDP hay dữ liệu tự tạo |
 | Không ghi đè | Khi gắn link chỉ ghi cột `Link Mới` (K); không sửa `Title Facebook` hay cột khác |
 | Lưu trữ | Profile và `/setting` lưu trên fbtool.site; mỗi chat OpenCode có binding riêng |
 | Bỏ qua | Reel không có ☣️ hoặc hàng đã có link thì bỏ qua |
