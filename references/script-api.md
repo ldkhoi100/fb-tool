@@ -18,6 +18,7 @@ Run with `node scripts/<name> ARGS` from the skill directory.
 | `render-dashboard.js` | `STATE_OR_REPORT_JSON OUTPUT_HTML` | Renders the dashboard HTML. |
 | `migrate-state.js` | `INPUT_STATE OUTPUT_JSON` | Migrates an older state file. |
 | `build-browser-scanner.js` | `OUTPUT.mjs` · `--data-url` | Emits the browser scanner module. |
+| `tool-mate.js` | `plan CONVERSATION RUN_DIR [--via-csv FILE] [--story-csv FILE] [--json]` · `comment RUN_DIR --cdp-port PORT [--tab-url PART] [--json]` · `finalize CONVERSATION RUN_DIR [--json]` | Bundled `/tool-mate: mode: link-reel` pipeline: plan tasks from the pinned report + Via/Story Sheet, comment through the MateLogin profile CDP tab, then finalize/publish the link-only report update. Full behaviour in `tool-mate.md` under `slash/`. |
 | `conversation-dir.js` | `[PROJECT_DIR]` | Prints the chat's `CONVERSATION_DIRECTORY`: `<PROJECT_DIR>/.opencode/fb-tool/conversations/<OPENCODE_SESSION_ID>` when the session id is set, otherwise `<PROJECT_DIR>`. Use its output for every script that takes CONVERSATION. |
 | `elapsed.js` | `start CONVERSATION` · `finish CONVERSATION` · `status CONVERSATION` | Wall-clock timer for one slash command. `start` writes `.run-timer.json`; `finish` prints `Thời gian thực hiện: XX giờ XX phút XX giây` and removes the marker. |
 | `bootstrap.js` | `[--json]` | First-load bootstrap: Node ≥ 18 check, installs/refreshes the OpenCode slash commands globally (project fallback), probes fbtool.site, configures the optional `matelogin-mcp` server. |
@@ -41,6 +42,7 @@ Run with `node scripts/<name> ARGS` from the skill directory.
 - `build-browser-scanner.js`: `buildBrowserScanner`.
 - `finalize-state.js`: `finalizeState`, `writeNewFile`.
 - `profile-sync.js`: `profileStatus`, `setUsername`, `prepare`, `publish`, `requestChatLink`, `approveChatLink`, `completeChatLink`, `updateSettings`, `parseSettingsChanges`, `recipientId`, `recipientFingerprint`.
+- `tool-mate.js`: `buildToolMateTasks`, `groupCurrentFirst`, `buildLinkOnlyCandidate`, `isCheckpointPage`, `parseCurrentContext`, `resultSummary`, `planToolMate`, `commentToolMate`, `finalizeToolMate`, `runCommentFlow`, `CdpClient`.
 - `auto-link-publish.js`: `parseCsv`, `csvToObjects`, `normalize`, `stripPartPrefix`, `stripChapterPrefixes`, `matchCaption`, `parseDocument`, `buildContent`, `hashPrompt`, `imageCachePath`, `readImageCache`.
 - `doctor.js`: `maskSecret`, `missingColumns`, `parseCsv`.
 - `conversation-dir.js`: `conversationDir`.
@@ -55,4 +57,5 @@ Run with `node scripts/<name> ARGS` from the skill directory.
 - `runGridQueue(pages, workers, options)` accepts `onCommit`, `onCheckpoint`, `checkpoint`, `holdWorkerForCommit`; `onCommit` may be async and is drained before the worker is reused unless `holdWorkerForCommit` is set.
 - `createDirectGridAdapter({tab, rules, readGrid, readArgs})` requires `readGrid` to be a function (source strings are rejected) and exposes `readDom(reader, args)`.
 - `finalize-state.js` only accepts `/stats-fanpage`, `/auto-update-link` and `/tool-mate` as the command argument.
+- `tool-mate.js` plan/comment/finalize write `tool-mate-plan.json`, `tool-mate-result.json` and `tool-mate-final.json` inside RUN_DIR. `comment` requires the already-open MateLogin profile CDP port and never stops the profile; `finalize` uses the `/tool-mate` link-only finalizer view and publishes once.
 - `profile-sync.js` reads the profile key from `<CONVERSATION>/profile-binding.json`; never accept a key on the command line.

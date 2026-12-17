@@ -4,6 +4,21 @@ Use `/tool-mate: mode: link-reel` to post the stored link text as one comment on
 
 Apply `../references/matelogin-proxy.md` and `../references/profiles.md` before opening a profile. Read the stored `/setting` values of the active profile (`excel`, `sheet`, optional `keyproxy`); never hardcode them, never keep them only in chat, and never print `keyproxy`, proxy credentials or profile notes. Read the spreadsheet over HTTPS CSV/gviz or from the logged-in browser tab; do not use the Google Drive MCP.
 
+## Bundled script
+
+Use the bundled script for the three phases; the agent still checks the proxy and opens/stops the MateLogin profile through `matelogin-mcp` (pass the profile's CDP port to `comment`).
+
+```powershell
+node scripts/tool-mate.js plan CONVERSATION RUN_DIR [--via-csv FILE] [--story-csv FILE] [--json]
+node scripts/tool-mate.js comment RUN_DIR --cdp-port PORT [--tab-url PART] [--json]
+node scripts/tool-mate.js finalize CONVERSATION RUN_DIR [--json]
+```
+
+- `plan` calls `profile-sync.js prepare` on a fresh RUN_DIR, loads the stored `excel`/`sheet` settings (or local exported CSVs with `--via-csv`/`--story-csv`), maps the `Via` tab and configured Story tab, and writes `tool-mate-plan.json` with eligible tasks plus errors/skipped entries. It prints or returns the task list for review.
+- `comment` reads `tool-mate-plan.json`, connects to the open MateLogin profile's CDP port, applies current-page-first ordering, uses the account-menu Page rule, posts and verifies one comment per eligible Reel, and writes `tool-mate-result.json`. On a checkpoint it stops immediately, writes the partial result, exits with code 2, and leaves the profile open; do not call `finalize` until the user handles it. Per-Reel errors are recorded and the next Reel/Page continues.
+- `finalize` reads the plan/result files, changes only successful Reels from `☣️` to `✅`, omits prior `runErrors`, runs the single link-only finalizer with command `/tool-mate`, publishes the fresh report once through `profile-sync.js publish`, and writes `tool-mate-final.json`. With no successful changes it writes `status: "no_changes"` without publishing.
+- `--tab-url PART` selects a specific profile tab when several Facebook tabs are open; otherwise the first `https://www.facebook.com/` page target on that CDP port is used.
+
 ## Source report and Sheet
 
 - Prepare the active profile with `node scripts/profile-sync.js prepare`; use the pinned report from fbtool.site. Only Reels whose stored marker is `☣️` are candidates. Do not open Reels just to refresh Views or any other metric.
@@ -25,7 +40,7 @@ Apply `../references/matelogin-proxy.md` and `../references/profiles.md` before 
 
 ## Update the report once and finish
 
-- After all Vias, Pages and Reels are processed, update the fbtool.site state exactly once using the link-only finalizer transaction with command `/tool-mate` (build the candidate from the prepared report, change only successful Reels from `☣️` to `✅`, omit prior `runErrors`, run `node scripts/finalize-state.js CANDIDATE STATE_BASE /tool-mate`, then `node scripts/profile-sync.js publish`). Preserve Views, `checkedAt`, Status, velocity, baselines, history and `statsScope`. Failed and skipped Reels remain `☣️` and are listed with reasons.
+- After all Vias, Pages and Reels are processed, update the fbtool.site state exactly once using the link-only finalizer transaction with command `/tool-mate` (the bundled `tool-mate.js finalize` command does this: build the candidate from the prepared report, change only successful Reels from `☣️` to `✅`, omit prior `runErrors`, run `node scripts/finalize-state.js CANDIDATE STATE_BASE /tool-mate`, then `node scripts/profile-sync.js publish`). Preserve Views, `checkedAt`, Status, velocity, baselines, history and `statsScope`. Failed and skipped Reels remain `☣️` and are listed with reasons.
 - Print the final summary: successful Reels and Pages, failed/skipped Reels with reasons, the final Linked counts, and the publish run ID/status. Include the elapsed-time line last as for every slash command.
 - Stop the profile (`stop_profile`) for every Via that has no remaining Reels.
 
