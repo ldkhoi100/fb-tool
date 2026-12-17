@@ -6,7 +6,7 @@ Apply `../references/matelogin-proxy.md` and `../references/profiles.md` before 
 
 ## Bundled script
 
-Use the bundled script for the three phases; the agent still checks the proxy and opens/stops the MateLogin profile through `matelogin-mcp` (pass the profile's CDP port to `comment`).
+Use the bundled script for the three phases. Run `plan` first, before resolving or opening any MateLogin profile. If `plan` returns zero eligible tasks, report that result (with any skipped/errors) and stop: do not check outbound proxy or open any MateLogin profile, and do not call `comment` or `finalize`. Only Vias that have at least one task in `tool-mate-plan.json` get profile resolution, proxy check, launch and comments. The agent still opens/stops those profiles through `matelogin-mcp` and passes the profile's CDP port to `comment`.
 
 ```powershell
 node scripts/tool-mate.js plan CONVERSATION RUN_DIR [--via-csv FILE] [--story-csv FILE] [--json]
@@ -14,7 +14,7 @@ node scripts/tool-mate.js comment RUN_DIR --cdp-port PORT [--tab-url PART] [--js
 node scripts/tool-mate.js finalize CONVERSATION RUN_DIR [--json]
 ```
 
-- `plan` calls `profile-sync.js prepare` on a fresh RUN_DIR, loads the stored `excel`/`sheet` settings (or local exported CSVs with `--via-csv`/`--story-csv`), maps the `Via` tab and configured Story tab, and writes `tool-mate-plan.json` with eligible tasks plus errors/skipped entries. It prints or returns the task list for review.
+- `plan` calls `profile-sync.js prepare` on a fresh RUN_DIR, loads the stored `excel`/`sheet` settings (or local exported CSVs with `--via-csv`/`--story-csv`), maps the `Via` tab and configured Story tab, and writes `tool-mate-plan.json` with eligible tasks plus errors/skipped entries. It prints or returns the task list for review. With `taskCount: 0`, stop here without opening a MateLogin profile.
 - `comment` reads `tool-mate-plan.json`, connects to the open MateLogin profile's CDP port, applies current-page-first ordering, uses the account-menu Page rule, posts and verifies one comment per eligible Reel, and writes `tool-mate-result.json`. On a checkpoint it stops immediately, writes the partial result, exits with code 2, and leaves the profile open; do not call `finalize` until the user handles it. Per-Reel errors are recorded and the next Reel/Page continues.
 - `finalize` reads the plan/result files, changes only successful Reels from `☣️` to `✅`, omits prior `runErrors`, runs the single link-only finalizer with command `/tool-mate`, publishes the fresh report once through `profile-sync.js publish`, and writes `tool-mate-final.json`. With no successful changes it writes `status: "no_changes"` without publishing.
 - `--tab-url PART` selects a specific profile tab when several Facebook tabs are open; otherwise the first `https://www.facebook.com/` page target on that CDP port is used.
@@ -32,7 +32,7 @@ node scripts/tool-mate.js finalize CONVERSATION RUN_DIR [--json]
 
 ## Per-Via flow
 
-1. Resolve one MateLogin profile for the `Via` name (trimmed, case-insensitive search). Zero or multiple ambiguous matches: report and skip that Via. Apply `../references/matelogin-proxy.md` with `keyproxy`: check the proxy up to 3 times; if dead, find the CloudSale order and call `check-replace-ip`, then check up to 2 more times; if still dead, report and do not open.
+1. For each Via that has at least one task in `tool-mate-plan.json` (skip Vias with no tasks without opening or checking any profile): resolve one MateLogin profile for the `Via` name (trimmed, case-insensitive search). Zero or multiple ambiguous matches: report and skip that Via. Apply `../references/matelogin-proxy.md` with `keyproxy`: check the proxy up to 3 times; if dead, find the CloudSale order and call `check-replace-ip`, then check up to 2 more times; if still dead, report and do not open.
 2. Open the profile once. Stay on the current page for account switching; do not navigate to another Facebook link just to change account or Page, and do not switch to the personal via first.
 3. Before switching Page, check the already open tab: if it is an eligible target Reel and the composer is under that target Page, keep it and go straight to step 4 without navigating or switching Page. Otherwise open the account menu on the current page. If the target Page name is the first entry at the top (currently selected), skip switching Page. Otherwise choose **“Xem tất cả trang cá nhân”** → **“Chọn trang cá nhân”** (or the localized equivalent) and select the target Page. Do not click quick-switch shortcut entries. If the Page cannot be found, record the Page error, skip its Reels, and continue with the next Page; in the same Via reuse the chooser, and for another Via return to step 1.
 4. For each eligible `☣️` Reel of the Page in report order: if it is not already open, open its stored Reel URL; open the comment panel if it is closed, verify the composer says `Bình luận dưới tên <Page>`, then paste the full display text of `FULL TITLE` and submit exactly one comment as that Page. Never comment as the personal profile, and never type the content character by character. Verify the new comment appears under the Page with the complete text (title, `NEXT PART 2`, link and closing) before continuing.

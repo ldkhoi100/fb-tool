@@ -2,6 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 
 const {
   buildToolMateTasks,
@@ -10,6 +13,7 @@ const {
   isCheckpointPage,
   parseCurrentContext,
   resultSummary,
+  commentToolMate,
 } = require('../scripts/tool-mate');
 
 function viaRow(overrides = {}) {
@@ -155,4 +159,19 @@ test('tool-mate result summary lists successes, failures and checkpoint stop', (
   assert.match(summary, /Nash Patricia — Reel 201.*lỗi thử/);
   const stopped = resultSummary({taskCount: 2, results: [], errors: [], stopped: {reason: 'checkpoint', pageName: 'Michael Joan'}});
   assert.match(stopped, /Đã dừng: checkpoint/);
+});
+
+test('tool-mate comment with zero eligible tasks does not connect to CDP', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-toolmate-empty-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'tool-mate-plan.json'), JSON.stringify({schema: 'tool_mate_plan', version: 1, reportRunId: 'r1', runDir: dir, tasks: [], errors: [], skipped: []}));
+    const result = await commentToolMate({runDir: dir, cdpPort: 1});
+    assert.equal(result.ok, true);
+    assert.equal(result.taskCount, 0);
+    assert.deepEqual(result.results, []);
+    assert.deepEqual(result.errors, []);
+    assert.equal(fs.existsSync(result.resultPath), true);
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
 });
