@@ -93,20 +93,52 @@ test('bundled OpenCode commands install idempotently into a target commands dire
   }
 });
 
-test('bootstrap checks Node, installs commands globally and probes the site', async () => {
+test('bootstrap checks Node, installs commands globally, probes the site and keeps MCP optional', async () => {
   const {bootstrap, MIN_NODE_MAJOR} = require('../scripts/bootstrap');
   assert.ok(MIN_NODE_MAJOR >= 18);
   const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fb-boot-'));
+  const stubMcp = () => ({status: 'no-exe', server: 'matelogin-mcp', message: 'skipped'});
   try {
-    const result = await bootstrap({projectDir: dir, env: {XDG_CONFIG_HOME: path.join(dir, 'cfg')}, checkSite: async () => true});
+    const result = await bootstrap({projectDir: dir, env: {XDG_CONFIG_HOME: path.join(dir, 'cfg')}, checkSite: async () => true, ensureMcp: stubMcp});
     assert.equal(result.nodeOk, true);
     assert.equal(result.commandsScope, 'global');
     assert.equal(result.commands.updated.length, 6);
     assert.equal(result.siteOk, true);
+    assert.equal(result.mcp.status, 'no-exe');
     assert.ok(fs.existsSync(path.join(dir, 'cfg', 'opencode', 'commands', 'stats-fanpage.md')));
-    const second = await bootstrap({projectDir: dir, env: {XDG_CONFIG_HOME: path.join(dir, 'cfg')}, checkSite: async () => true});
+    const second = await bootstrap({projectDir: dir, env: {XDG_CONFIG_HOME: path.join(dir, 'cfg')}, checkSite: async () => true, ensureMcp: stubMcp});
     assert.equal(second.commands.updated.length, 0);
     assert.equal(second.commands.unchanged.length, 6);
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('matelogin MCP config is added once and preserves other servers', () => {
+  const {withMateloginServer, ensureMateloginConfig, candidateExecutables} = require('../scripts/matelogin-mcp');
+  const base = {mcp: {servers: {browse: {type: 'local', command: ['browse.exe', 'mcp']}}}, theme: 'dark'};
+  const added = withMateloginServer(base, 'C:\\Tools\\MateLogin.exe');
+  assert.equal(added.changed, true);
+  assert.deepEqual(added.config.mcp.servers['matelogin-mcp'], {type: 'local', command: ['C:\\Tools\\MateLogin.exe', '--mcp']});
+  assert.deepEqual(added.config.mcp.servers.browse, base.mcp.servers.browse);
+  assert.equal(added.config.theme, 'dark');
+  const again = withMateloginServer(added.config, 'C:\\Other\\MateLogin.exe');
+  assert.equal(again.changed, false);
+  assert.equal(again.config.mcp.servers['matelogin-mcp'].command[0], 'C:\\Tools\\MateLogin.exe');
+
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'fb-mcp-'));
+  try {
+    const env = {XDG_CONFIG_HOME: path.join(dir, 'cfg'), LOCALAPPDATA: path.join(dir, 'appdata')};
+    const missing = ensureMateloginConfig({env, platform: 'win32', search: () => null});
+    assert.equal(missing.status, 'no-exe');
+    const exe = path.join(dir, 'MateLogin.exe');
+    const first = ensureMateloginConfig({env, platform: 'win32', search: () => exe});
+    assert.equal(first.status, 'added');
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, 'cfg', 'opencode', 'opencode.json'), 'utf8'));
+    assert.deepEqual(saved.mcp.servers['matelogin-mcp'], {type: 'local', command: [exe, '--mcp']});
+    const second = ensureMateloginConfig({env, platform: 'win32', search: () => exe});
+    assert.equal(second.status, 'already');
+    assert.ok(candidateExecutables({LOCALAPPDATA: 'C:\\L'}, 'win32').some(p => p.endsWith('MateLogin.exe')));
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }

@@ -20,7 +20,7 @@ Requires Node.js 18 or newer. No npm install step; the scripts use the Node stan
 
 ### First load on a machine or chat
 
-Just apply the skill (`@fb-tool` or ask to use fb-tool). Its `SKILL.md` runs `node scripts/bootstrap.js`, which checks Node, installs/refreshes the slash commands globally (project fallback), and probes fbtool.site. Nothing is copied by hand. After that the only inputs are the operator's own data: a username (`/set-username`) and `/setting` (story token, sheet link, tab name) — both stored on fbtool.site, not on the machine.
+Just apply the skill (`@fb-tool` or ask to use fb-tool). Its `SKILL.md` runs `node scripts/bootstrap.js`, which checks Node, installs/refreshes the slash commands globally (project fallback), probes fbtool.site, and configures the optional `matelogin-mcp` server in `~/.config/opencode/opencode.json` (local command `"<MateLogin.exe>" --mcp`, auto-detected; override with `MATELOGIN_PATH`). Nothing is copied by hand. If MateLogin is missing or the MCP is not connected, fb-tool still works normally; only features that explicitly need MateLogin MCP stay unavailable. After that the only inputs are the operator's own data: a username (`/set-username`) and `/setting` (story token, sheet link, tab name) — both stored on fbtool.site, not on the machine.
 
 The OpenCode browser tools (browser extension connected) are still required for the Facebook/Sheets/Docs UI work; the skill cannot install that for you. The Argolink image key lives on fbtool.site and is shared by every machine.
 

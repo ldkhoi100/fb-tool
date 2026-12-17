@@ -20,7 +20,8 @@ Run with `node scripts/<name> ARGS` from the skill directory.
 | `build-browser-scanner.js` | `OUTPUT.mjs` · `--data-url` | Emits the browser scanner module. |
 | `conversation-dir.js` | `[PROJECT_DIR]` | Prints the chat's `CONVERSATION_DIRECTORY`: `<PROJECT_DIR>/.opencode/fb-tool/conversations/<OPENCODE_SESSION_ID>` when the session id is set, otherwise `<PROJECT_DIR>`. Use its output for every script that takes CONVERSATION. |
 | `elapsed.js` | `start CONVERSATION` · `finish CONVERSATION` · `status CONVERSATION` | Wall-clock timer for one slash command. `start` writes `.run-timer.json`; `finish` prints `Thời gian thực hiện: XX giờ XX phút XX giây` and removes the marker. |
-| `bootstrap.js` | `[--json]` | First-load bootstrap: Node ≥ 18 check, installs/refreshes the OpenCode slash commands globally (project fallback), probes fbtool.site. |
+| `bootstrap.js` | `[--json]` | First-load bootstrap: Node ≥ 18 check, installs/refreshes the OpenCode slash commands globally (project fallback), probes fbtool.site, configures the optional `matelogin-mcp` server. |
+| `matelogin-mcp.js` | (no args) | Adds `matelogin-mcp` (`{"type":"local","command":["<MateLogin.exe>","--mcp"]}`) to `~/.config/opencode/opencode.json` when MateLogin is installed and the server is missing; never touches other servers. |
 | `install-commands.js` | `[--global] [PROJECT_DIR]` | Copies `commands/*.md` idempotently into `~/.config/opencode/commands/` with `--global`, otherwise into `<PROJECT_DIR>/.opencode/commands/`, so OpenCode lists the fb-tool slash commands in the prompt menu. |
 
 ## Library exports (`require('./scripts/<name>')`)
@@ -46,6 +47,7 @@ Run with `node scripts/<name> ARGS` from the skill directory.
 - `elapsed.js`: `formatDuration`, `startTimer`, `finishTimer`, `peekTimer`.
 - `install-commands.js`: `installCommands`, `globalCommandsDir`, `projectCommandsDir`.
 - `bootstrap.js`: `bootstrap`, `siteReachable`, `MIN_NODE_MAJOR`.
+- `matelogin-mcp.js`: `SERVER_NAME`, `configPaths`, `candidateExecutables`, `findMateLogin`, `withMateloginServer`, `ensureMateloginConfig`.
 
 ## Behaviour that callers rely on
 

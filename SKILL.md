@@ -5,7 +5,7 @@ description: Manage fbtool.site profiles with /set-username and link another cha
 
 # FB Tool
 
-Version: **1.57**.
+Version: **1.58**.
 
 ## Choose the command
 
@@ -24,7 +24,8 @@ For `/stats-fanpage: mode: check-name`, apply the normal stats rules and add the
 - Do not open `scripts/*.js` sources to learn an interface. `references/script-api.md` lists every CLI entry point, export name and required call shape. Run scripts by CLI and call library exports directly. Open a script's source only when `references/script-api.md` lacks a detail you need or a documented call fails.
 - Load reference files on demand: do not pre-read references for commands or modes you are not running. Re-open the referenced section when a recovery step or an unusual panel appears instead of relying on memory.
 - Resolve `CONVERSATION_DIRECTORY` with `node scripts/conversation-dir.js` and pass that path to every `profile-sync.js`, `doctor.js` and `auto-link-publish.js` call. In OpenCode it is `.opencode/fb-tool/conversations/<OPENCODE_SESSION_ID>`, so a new chat starts unbound and must never reuse another chat's `profile-binding.json`; never pass the project root there instead.
-- On first load on a machine or in a conversation, run `node scripts/bootstrap.js`: it checks Node 18+, installs or refreshes the OpenCode slash commands globally (automatic fallback to the current project's `.opencode/commands` when the global directory is not writable), and probes fbtool.site. Never ask the user to copy command files or configure OpenCode by hand; the installer is idempotent. Then continue with the profile (`/set-username`) and `/setting` steps only when they are missing.
+- On first load on a machine or in a conversation, run `node scripts/bootstrap.js`: it checks Node 18+, installs or refreshes the OpenCode slash commands globally (automatic fallback to the current project's `.opencode/commands` when the global directory is not writable), probes fbtool.site, and configures the optional `matelogin-mcp` server in `~/.config/opencode/opencode.json` (same connection as the mate-auto skill: local command `"<MateLogin.exe>" --mcp`; find MateLogin under `%LOCALAPPDATA%\Programs\MateLogin`, `Program Files`, `/Applications` or `/opt`, override with `MATELOGIN_PATH`). Never ask the user to copy command files or configure OpenCode by hand; the installer is idempotent. Then continue with the profile (`/set-username`) and `/setting` steps only when they are missing.
+- `matelogin-mcp` is optional for fb-tool. If bootstrap reports `no-exe`, `unreadable`, `error`, or the MCP tools are not connected in this session, continue every fb-tool command normally and mention `MCP MateLogin: chưa kết nối` in the report; only future features that explicitly require MateLogin MCP stay unavailable. Never block or fail a command because of it. After bootstrap adds the server for the first time, the tool may need `/mcps` or `/reload` (MateLogin must be running for the local MCP to answer).
 - Read `config/rules.json` once per run; its numbers are authoritative.
 
 ## Run report commands in order
