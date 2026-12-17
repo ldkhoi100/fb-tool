@@ -157,15 +157,16 @@ async function main() {
   else {
     const value = settings.value;
     const sheetMatch = GOOGLE_SHEET.exec(value.excel || '');
+    const apiweb = value.apiweb || value.api;
     const missing = [];
-    if (!value.api) missing.push('api');
+    if (!apiweb) missing.push('apiweb');
     if (!sheetMatch) missing.push('excel');
     if (!value.sheet) missing.push('sheet');
-    add('Settings', missing.length ? 'fail' : 'ok', missing.length ? 'Thiếu: ' + missing.join(', ') : 'api ' + maskSecret(value.api) + ' · sheet "' + value.sheet + '"', settings.ms);
+    add('Settings', missing.length ? 'fail' : 'ok', missing.length ? 'Thiếu: ' + missing.join(', ') : 'apiweb ' + maskSecret(apiweb) + ' · sheet "' + value.sheet + '"', settings.ms);
   }
   const settingsUpdatedAt = settings.ok ? (settings.value.updatedAt || null) : null;
   const sheetMatch = settings.ok ? GOOGLE_SHEET.exec(settings.value.excel || '') : null;
-  const token = settings.ok ? settings.value.api : null;
+  const token = settings.ok ? (settings.value.apiweb || settings.value.api) : null;
 
   if (token) {
     const me = await time(async () => {

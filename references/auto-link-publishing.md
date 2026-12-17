@@ -2,7 +2,7 @@
 
 Use for `/stats-fanpage: mode: auto-link`. Run the normal measurement first, then publish stories for Reels marked `☣️`. Reels without `☣️` are ignored; when no Reel carries `☣️`, finish with the normal stats report.
 
-Settings come from the active profile's `/setting` values on fbtool.site: `api` (story token), `excel` (Google Sheets link) and `sheet` (**Excel tab name**, for example `StoryNew`). Never hardcode them and never keep them only in chat memory.
+Settings come from the active profile's `/setting` values on fbtool.site: `apiweb` (story token), `excel` (Google Sheets link) and `sheet` (**Excel tab name**, for example `StoryNew`). Never hardcode them and never keep them only in chat memory.
 
 ## Bundled script
 
@@ -36,7 +36,7 @@ It is read-only and costs no credits: it checks Node, the profile binding, the w
 A fresh conversation has no memory of earlier runs, so verify these once and stop with a clear message when one is missing:
 
 1. Active profile and `profile-binding.json` exist in the conversation directory (`scripts/profile-sync.js status CONVERSATION`).
-2. `/setting` returns `api`, `excel` and `sheet`. The Excel link and the sheet tab name must be present; `sheet` is the tab name, not a number.
+2. `/setting` returns `apiweb`, `excel` and `sheet`. The Excel link and the sheet tab name must be present; `sheet` is the tab name, not a number.
 3. The image key exists: `POST /api/image.php` answering `409 image_key_missing` means the operator must save the Argolink key in the dashboard (**Cấu hình API**).
 4. The spreadsheet and the document tabs are readable. The bundled script fetches them over HTTPS, so link-shared files work directly. For private files, export them from the logged-in browser tab and pass `--sheet-csv` / `--doc-dir`.
 5. Smoke test once: `match` a known caption, then `publish <stt> --dry-run`. The dry run prints the part titles and never calls the image provider or publishes.
@@ -119,7 +119,7 @@ Escape `&`, `<` and `>` in every text node. `/api/stories` splits parts on the `
 
 ## Publish
 
-`POST https://storyify.thenineagency.com/api/stories` with the token from `api`:
+`POST https://storyify.thenineagency.com/api/stories` with the token from `apiweb`:
 
 ```json
 {"title": "<Title column>", "content": "<built content>", "status": "published", "image_url": "<image url>"}

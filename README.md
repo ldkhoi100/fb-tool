@@ -44,7 +44,7 @@ The installer is idempotent: it only writes files whose content changed. `/stats
 - `/stats-fanpage: mode: check-name` — measure and verify Fanpage names.
 - `/stats-fanpage: mode: auto-link` — measure, then publish stories for `☣️` Reels and write the part-2 link into the `Link Mới` column.
 - `/auto-update-link` — update Linked markers for stored ☣️ Reels.
-- `/setting: api: ..., excel: ..., sheet: ...` — store the story-publishing configuration on fbtool.site.
+- `/setting: apiweb: ..., excel: ..., sheet: ...` — store the story-publishing configuration on fbtool.site.
 - `/link-profile` — link another chat to an existing profile.
 
 ## Auto-link publishing

@@ -21,7 +21,7 @@ Use explicitly supplied Page URLs when present. Otherwise use the stored `statsS
 
 ## Settings per profile
 
-`/setting` stores the story-publishing configuration (`api`, `excel`, `sheet`) on fbtool.site in the profile's `settings.json`. Read/write requires the owner key or a linked chat key; the dashboard read key cannot access it. Keep the values on the site, never only in chat, a report, or the skill files, and never print the full API token. Omitted fields keep their stored value; an empty value clears it. The site masks the token by default and returns it in full only with `reveal=1` for an authorized key.
+`/setting` stores the story-publishing configuration (`apiweb`, `excel`, `sheet`) on fbtool.site in the profile's `settings.json`. Read/write requires the owner key or a linked chat key; the dashboard read key cannot access it. Keep the values on the site, never only in chat, a report, or the skill files, and never print the full API token. Omitted fields keep their stored value; an empty value clears it. The site masks the token by default and returns it in full only with `reveal=1` for an authorized key.
 
 ## Publish after final verification
 

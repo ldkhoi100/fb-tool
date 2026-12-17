@@ -241,10 +241,11 @@ async function loadSettings(profile, key) {
   if (status !== 200 || body.status !== 'settings') throw new Error('Settings unavailable (HTTP ' + status + ')');
   const settings = body.settings || {};
   const sheetId = GOOGLE_SHEET.exec(settings.excel || '');
-  if (!settings.api) throw new Error('Missing api setting');
+  const apiweb = settings.apiweb || settings.api;
+  if (!apiweb) throw new Error('Missing apiweb setting');
   if (!sheetId) throw new Error('Missing or invalid excel setting');
   if (!settings.sheet) throw new Error('Missing sheet setting');
-  return {token: settings.api, sheetId: sheetId[1], sheetName: settings.sheet, updatedAt: settings.updatedAt || null};
+  return {token: apiweb, sheetId: sheetId[1], sheetName: settings.sheet, updatedAt: settings.updatedAt || null};
 }
 
 async function sheetQuery(sheetId, sheetName, query) {
