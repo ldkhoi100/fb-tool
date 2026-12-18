@@ -339,6 +339,7 @@ async function runCommentFlow(plan, port, options = {}) {
   const {client, target, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape, assertNotCheckpoint} = await createPageDriver(port, options.tabUrlPart);
   const accountExpr = `document.querySelector('[aria-label="Tài khoản, trang cá nhân của bạn"]') || [...document.querySelectorAll('button,[role="button"]')].find(e => (e.getAttribute('aria-label') || '') === 'Tài khoản, trang cá nhân của bạn')`;
   const dialogExpr = `[...document.querySelectorAll('[role="dialog"]')].find(d => /Xem tất cả trang cá nhân|Trang cá nhân của bạn|Chọn trang cá nhân|Chuyển nhanh trang cá nhân/.test(d.innerText || ''))`;
+  const chooserExpr = `[...document.querySelectorAll('[role="dialog"]')].find(d => /Chọn trang cá nhân|Trang & trang cá nhân của bạn|Tìm kiếm trang cá nhân và Trang/.test(d.innerText || ''))`;
 
   const ensurePage = async pageName => {
     await waitFor('account menu button', `(${locator(accountExpr)})`, 12000);
@@ -352,12 +353,48 @@ async function runCommentFlow(plan, port, options = {}) {
     }
     const viewAllExpr = `(() => { const d = ${dialogExpr}; if (!d) return null; return [...d.querySelectorAll('button,[role="button"],a,[role="link"]')].find(e => /^Xem tất cả trang cá nhân$/.test(((e.innerText || e.textContent || '') + '').trim())); })()`;
     await clickMatch('Xem tất cả trang cá nhân', viewAllExpr);
-    const pageEntry = await waitFor('page entry in chooser', `(() => { const d = ${dialogExpr}; if (!d) return {ok:false}; const es = [...d.querySelectorAll('button,[role="button"],a,[role="link"]')]; const name = ${JSON.stringify(pageName)}.toLowerCase(); const el = es.find(e => { const t = (((e.getAttribute('aria-label') || '') + ' ' + (e.innerText || e.textContent || '')) + '').trim().toLowerCase(); return t === name || t.startsWith(name + ',') || t.startsWith(name + ' '); }); if (!el) return {ok:false}; el.scrollIntoView({block:'center'}); const r = el.getBoundingClientRect(); return {ok:true, label:(el.innerText || el.textContent || '').trim().slice(0,120), x:r.x+r.width/2, y:r.y+r.height/2}; })()`, 12000);
+    await waitFor('page chooser panel', `(() => ({ok: !!(${chooserExpr})}))()`, 8000);
+    const searchExpr = `(() => {
+      const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+      const roots = [...document.querySelectorAll('[role="dialog"]')].filter(d => /Chọn trang cá nhân|Trang & trang cá nhân của bạn|Tìm kiếm trang cá nhân và Trang/.test(d.innerText || ''));
+      const scope = roots.find(d => /Trang & trang cá nhân|Tìm kiếm trang cá nhân/.test(d.innerText || '')) || roots[0] || document;
+      const el = [...scope.querySelectorAll('input:not([type="hidden"]), [role="searchbox"], [role="textbox"], textarea')].filter(visible).find(e => {
+        const text = [e.getAttribute('aria-label'), e.getAttribute('placeholder'), e.getAttribute('name')].filter(Boolean).join(' ');
+        return /Tìm kiếm trang cá nhân|Tìm kiếm.*Trang|Search.*pages/i.test(text);
+      });
+      if (!el) return {ok:false};
+      el.scrollIntoView({block:'center'});
+      const r = el.getBoundingClientRect();
+      return {ok:true, x:r.x+r.width/2, y:r.y+r.height/2, label:(el.getAttribute('placeholder') || el.getAttribute('aria-label') || '').trim()};
+    })()`;
+    const entryExpr = `(() => {
+      const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
+      const scope = (${chooserExpr}) || document;
+      const name = ${JSON.stringify(pageName)}.toLowerCase();
+      const el = [...scope.querySelectorAll('button,[role="button"],a,[role="link"]')].filter(visible).find(e => {
+        const t = (((e.getAttribute('aria-label') || '') + ' ' + (e.innerText || e.textContent || '')) + '').trim().toLowerCase();
+        return t === name || t.startsWith(name + ',') || t.startsWith(name + ' ');
+      });
+      if (!el) return {ok:false};
+      el.scrollIntoView({block:'center'});
+      const r = el.getBoundingClientRect();
+      return {ok:true, label:(el.innerText || el.textContent || '').trim().slice(0,120), x:r.x+r.width/2, y:r.y+r.height/2};
+    })()`;
+    let search = await evaluate(searchExpr);
+    let searchUsed = false;
+    if (search?.ok) {
+      searchUsed = true;
+      await clickPoint(search.x, search.y);
+      await evaluate(`(() => { const roots = [...document.querySelectorAll('[role="dialog"]')].filter(d => /Chọn trang cá nhân|Trang & trang cá nhân của bạn|Tìm kiếm trang cá nhân và Trang/.test(d.innerText || '')); const scope = roots.find(d => /Trang & trang cá nhân|Tìm kiếm trang cá nhân/.test(d.innerText || '')) || roots[0] || document; const el = [...scope.querySelectorAll('input:not([type="hidden"]), [role="searchbox"], [role="textbox"], textarea')].find(e => { const text = [e.getAttribute('aria-label'), e.getAttribute('placeholder'), e.getAttribute('name')].filter(Boolean).join(' '); return /Tìm kiếm trang cá nhân|Tìm kiếm.*Trang|Search.*pages/i.test(text); }); if (!el) return false; el.focus(); if (typeof el.select === 'function') el.select(); else { const range = document.createRange(); range.selectNodeContents(el); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range); } return true; })()`);
+      await client.call('Input.insertText', {text: pageName});
+      await sleep(700);
+    }
+    const pageEntry = await waitFor('page entry in chooser', entryExpr, 12000);
     await clickPoint(pageEntry.x, pageEntry.y);
     await sleep(450);
-    await waitFor('page context switch dialog close', `(() => ({ok: !(${dialogExpr})}))()`, 10000);
+    await waitFor('page context switch dialog close', `(() => ({ok: !(${chooserExpr}) && !(${dialogExpr})}))()`, 10000);
     await sleep(350);
-    return {skippedSwitch: false, first: top?.first?.text || null, switchedTo: pageEntry.label};
+    return {skippedSwitch: false, first: top?.first?.text || null, switchedTo: pageEntry.label, searchUsed, searchLabel: search?.label || null};
   };
 
   const waitForReelPage = async task => {
