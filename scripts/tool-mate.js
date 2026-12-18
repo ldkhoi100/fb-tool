@@ -421,17 +421,30 @@ async function runCommentFlow(plan, port, options = {}) {
     throw error;
   };
 
+  const composerExpr = `(() => { const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận/.test(e.getAttribute('aria-label') || '')); if (!el) return {ok:false}; return {ok:true, label: el.getAttribute('aria-label') || '', empty: (el.innerText || '').trim() === ''}; })()`;
+  const commentButtonStateExpr = `(() => { const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; }; const btns = [...document.querySelectorAll('[role="button"],button')].filter(e => /^Bình luận(?:,|$)/.test((e.getAttribute('aria-label') || '').trim()) && visible(e)); const btn = btns.find(e => (e.getAttribute('aria-label') || '').trim() === 'Bình luận') || btns[0]; return btn ? {ok:true, found:true, aria:(btn.getAttribute('aria-label') || '').trim(), expanded:btn.getAttribute('aria-expanded')} : {ok:false, found:false}; })()`;
   const openCommentPanelAndRead = async task => {
     await assertNotCheckpoint('Reel ' + task.reelId);
-    const panel = await waitFor('comment UI ' + task.reelId, `(() => { const boxes = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')]; const comp = boxes.find(e => /Bình luận/.test(e.getAttribute('aria-label') || '')); if (comp) return {ok:true, open:true, label: comp.getAttribute('aria-label') || ''}; const btn = [...document.querySelectorAll('[role="button"],button')].find(e => /^Bình luận(?:,|$)/.test((e.getAttribute('aria-label') || '').trim())); if (btn) return {ok:true, open:false, button:(btn.getAttribute('aria-label') || '').trim()}; return {ok:false}; })()`, 15000);
+    const panel = await waitFor('comment UI ' + task.reelId, `(() => { const composer = ${composerExpr}; if (composer.ok) return {ok:true, open:true, label: composer.label}; const state = ${commentButtonStateExpr}; if (state.found) return {ok:true, open:false, button:state.aria, expanded:state.expanded}; return {ok:false}; })()`, 15000);
     if (!panel.open) {
       let opened = false;
+      // Facebook may restore the comment panel automatically after Reel navigation while the composer is still rendering.
+      // Wait briefly for that composer and never click a button whose aria-expanded is already true.
+      try { await waitFor('composer grace ' + task.reelId, composerExpr, 600); opened = true; } catch (error) { if (error.code === 'CHECKPOINT') throw error; }
       for (let attempt = 0; attempt < 2 && !opened; attempt += 1) {
-        await sleep(attempt === 0 ? 250 : 800);
-        const clicked = await evaluate(`(() => { const b = [...document.querySelectorAll('[role="button"]')].find(e => (e.getAttribute('aria-label') || '') === 'Bình luận') || [...document.querySelectorAll('[role="button"],button')].find(e => /^Bình luận,/.test(e.getAttribute('aria-label') || '')); if (!b) return false; b.click(); return true; })()`);
+        await sleep(attempt === 0 ? 200 : 600);
+        const state = await evaluate(commentButtonStateExpr);
+        if (!state?.found) continue;
+        if (state.expanded === 'true') {
+          try { await waitFor('composer open ' + task.reelId, composerExpr, 4000); opened = true; break; } catch (error) { if (error.code === 'CHECKPOINT') throw error; continue; }
+        }
+        const clicked = await evaluate(`(() => { const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; }; const btns = [...document.querySelectorAll('[role="button"],button')].filter(visible); const b = btns.find(e => (e.getAttribute('aria-label') || '').trim() === 'Bình luận') || btns.find(e => /^Bình luận,/.test(e.getAttribute('aria-label') || '')); if (!b) return false; if (b.getAttribute('aria-expanded') === 'true') return 'already-open'; b.click(); return true; })()`);
+        if (clicked === 'already-open') {
+          try { await waitFor('composer open ' + task.reelId, composerExpr, 4000); opened = true; break; } catch (error) { if (error.code === 'CHECKPOINT') throw error; continue; }
+        }
         if (!clicked) continue;
         try {
-          await waitFor('composer open ' + task.reelId, `(() => { const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận/.test(e.getAttribute('aria-label') || '')); return el ? {ok:true} : {ok:false}; })()`, 4500);
+          await waitFor('composer open ' + task.reelId, composerExpr, 4500);
           opened = true;
         } catch (error) {
           if (error.code === 'CHECKPOINT') throw error;
@@ -439,7 +452,7 @@ async function runCommentFlow(plan, port, options = {}) {
       }
       if (!opened) { const error = new Error('Comment composer did not open'); error.code = 'COMPOSER_NOT_OPEN'; throw error; }
     }
-    return waitFor('comment composer ' + task.reelId, `(() => { const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận/.test(e.getAttribute('aria-label') || '')); if (!el) return {ok:false}; return {ok:true, label: el.getAttribute('aria-label') || '', empty: (el.innerText || '').trim() === ''}; })()`, 8000);
+    return waitFor('comment composer ' + task.reelId, composerExpr, 8000);
   };
 
   const postComment = async (task, {skipNavigation = false} = {}) => {
