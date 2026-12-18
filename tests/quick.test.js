@@ -760,6 +760,11 @@ test('profile settings accept partial validated values and stay on the site', ()
   assert.deepEqual(parseSettingsChanges('{"keyproxy":"  cs_abc123456  "}'), {keyproxy: 'cs_abc123456'});
   assert.throws(() => parseSettingsChanges('{"keyproxy":"short"}'), /8-512/);
   assert.throws(() => parseSettingsChanges('{"keyproxy":"12345678\\u0007"}'), /printable/);
+  const folder = 'C:\\Users\\Admin\\Downloads\\Video\\axcel\\not_done';
+  assert.deepEqual(parseSettingsChanges(JSON.stringify({folder_video: '  ' + folder + '  '})), {folder_video: folder});
+  assert.deepEqual(parseSettingsChanges('{"folder_video":""}'), {folder_video: ''});
+  assert.throws(() => parseSettingsChanges(JSON.stringify({folder_video: 'x'.repeat(1025)})), /1-1024/);
+  assert.throws(() => parseSettingsChanges(JSON.stringify({folder_video: 'bad\u0007'})), /printable/);
   assert.throws(() => parseSettingsChanges('{"excel":"https://example.com/x"}'), /docs\.google\.com/);
   assert.throws(() => parseSettingsChanges('[]'), /JSON object/);
   const skill = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');

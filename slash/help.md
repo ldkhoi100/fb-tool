@@ -8,7 +8,7 @@ Show the fb-tool quick reference. Start the timer as usual, print the three tabl
 |---|---|---|
 | `/help` | Hiện bảng hướng dẫn này | `/help` |
 | `/set-username` | Đăng ký username mới hoặc đổi tên profile của chat; dữ liệu đi theo tên mới. Tên viết liền, chữ thường a–z và số | `/set-username fanpage01` |
-| `/setting` | Lưu cấu hình của profile: `apiweb` (token OnePublish), `excel` (link Google Sheets), `sheet` (tên tab Excel), `keyproxy` (khóa CloudSale, dùng khi mở profile MateLogin gặp proxy chết để đổi IP gốc). Gõ `/setting` rồi Enter sẽ mở form nhập | `/setting` |
+| `/setting` | Lưu cấu hình của profile: `apiweb` (token OnePublish), `excel` (link Google Sheets), `sheet` (tên tab Excel), `keyproxy` (khóa CloudSale, dùng khi mở profile MateLogin gặp proxy chết để đổi IP gốc), `folder_video` (thư mục lưu video trên máy, tuỳ chọn; bắt buộc để dùng `/tool-mate: mode: post-reel` và `mode: reup-reel`). Gõ `/setting` rồi Enter sẽ mở form nhập | `/setting` |
 | `/link-profile` | Liên kết chat hoặc phiên OpenCode khác vào profile đang có (chủ profile duyệt) | `/link-profile fanpage01 opencode:SESSION_ID` |
 | `/stats-fanpage` | Đo Views Reel và Followers; dán link Page bên dưới hoặc để trống dùng danh sách đã lưu | `/stats-fanpage https://www.facebook.com/...` |
 | `/stats-fanpage mode: check-name` | Như trên, kèm rà đúng tên Fanpage theo Page ID | `/stats-fanpage mode: check-name` |

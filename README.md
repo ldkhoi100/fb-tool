@@ -2,7 +2,7 @@
 
 OpenCode skill for measuring Facebook Fanpage Reels and publishing OnePublish stories.
 
-Version 1.77.
+Version 1.78.
 
 ## Install
 
@@ -44,8 +44,8 @@ The installer is idempotent: it only writes files whose content changed. `/stats
 - `/stats-fanpage: mode: check-name` — measure and verify Fanpage names.
 - `/stats-fanpage: mode: auto-link` — measure, then publish stories for `☣️` Reels and write the part-2 link into the `Link Mới` column.
 - `/auto-update-link` — update Linked markers for stored ☣️ Reels.
-- `/tool-mate: mode: link-reel` — comment the stored Sheet `FULL TITLE` link on eligible ☣️ Reels through MateLogin, then update Linked markers once. Uses bundled `scripts/tool-mate.js` (`plan`, `comment`, `finalize`).
-- `/setting: apiweb: ..., excel: ..., sheet: ..., keyproxy: ...` - store the profile configuration on fbtool.site (`keyproxy` = CloudSale API key used before opening MateLogin profiles to check a dead proxy and replace its origin IP, per `references/matelogin-proxy.md`).
+- `/tool-mate: mode: link-reel` — comment the stored Sheet `FULL TITLE` link on eligible ☣️ Reels through MateLogin, then update Linked markers once. Uses bundled `scripts/tool-mate.js` (`plan`, `comment`, `finalize`). Modes `post-reel` and `reup-reel` (not defined yet) require `folder_video`.
+- `/setting: apiweb: ..., excel: ..., sheet: ..., keyproxy: ..., folder_video: ...` - store the profile configuration on fbtool.site (`keyproxy` = CloudSale API key used before opening MateLogin profiles to check a dead proxy and replace its origin IP, per `references/matelogin-proxy.md`; `folder_video` = optional absolute local folder path for downloaded videos, required by `/tool-mate` modes `post-reel` and `reup-reel`).
 - `/link-profile` — link another chat to an existing profile.
 
 ## Auto-link publishing

@@ -238,7 +238,7 @@ async function completeChatLink(conversation) {
   return {status: 'profile_linked', profile};
 }
 
-const SETTING_FIELDS = new Set(['apiweb', 'excel', 'sheet', 'keyproxy']);
+const SETTING_FIELDS = new Set(['apiweb', 'excel', 'sheet', 'keyproxy', 'folder_video']);
 function parseSettingsChanges(input) {
   let value;
   try { value = JSON.parse(String(input || '{}')); } catch { throw new Error('Settings must be a JSON object.'); }
@@ -256,6 +256,7 @@ function parseSettingsChanges(input) {
     if (field === 'keyproxy' && text && (text.length < 8 || text.length > 512 || /[\x00-\x1F\x7F]/.test(text))) throw new Error('keyproxy must be 8-512 printable characters.');
     if (field === 'excel' && text && !/^https:\/\/docs\.google\.com\/spreadsheets\/d\//.test(text)) throw new Error('Excel must be an https://docs.google.com/spreadsheets/d/... link.');
     if (field === 'sheet' && text.length > 100) throw new Error('Sheet name must be at most 100 characters.');
+    if (field === 'folder_video' && text && (text.length > 1024 || /[\x00-\x1F\x7F]/.test(text))) throw new Error('folder_video must be 1-1024 printable characters.');
     changes[field] = text;
   }
   return changes;

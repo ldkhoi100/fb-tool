@@ -5,7 +5,7 @@ description: Manage fbtool.site profiles with /set-username and link another cha
 
 # FB Tool
 
-Version: **1.77**.
+Version: **1.78**.
 
 ## Choose the command
 
@@ -14,10 +14,10 @@ Version: **1.77**.
 - `/auto-update-link` — check stored ☣️ Reels and update only Linked. Read [slash/auto-update-link.md](slash/auto-update-link.md).
 - `/tool-mate: mode: link-reel` — post the stored Sheet link as one comment on each eligible `☣️` Reel through the MateLogin profile of its Via, then update the report Linked markers once. Run its bundled `scripts/tool-mate.js` (`plan`, `comment`, `finalize`); read [slash/tool-mate.md](slash/tool-mate.md).
 - `/link-profile USERNAME <chat-link | opencode:SESSION_ID>` — in the receiving chat, prepare a local link request for an existing profile. In the owner chat, explicitly confirm the named request that the user brings back. OpenCode has no chat URL, so it uses `opencode:<OPENCODE_SESSION_ID>` as the recipient. Follow [references/profiles.md](references/profiles.md).
-- `/setting: apiweb: ..., excel: ..., sheet: ..., keyproxy: ...` - store or update the story-publishing configuration for the active profile on fbtool.site (`keyproxy` = CloudSale API key for checking a dead proxy and replacing its origin IP when a MateLogin profile is opened; optional, stored encrypted like `apiweb`). Any subset may change; values are never kept only in local memory. A bare `/setting` opens the answer form (question tool) with one input per field so the user pastes values there instead of typing them in chat. Read [slash/setting.md](slash/setting.md).
+- `/setting: apiweb: ..., excel: ..., sheet: ..., keyproxy: ..., folder_video: ...` - store or update the profile configuration for the active profile on fbtool.site (`keyproxy` = CloudSale API key for checking a dead proxy and replacing its origin IP when a MateLogin profile is opened; optional, stored encrypted like `apiweb`; `folder_video` = optional absolute local folder path on the user's computer where videos are saved, stored as a plain path and required by `/tool-mate` modes `post-reel` and `reup-reel`). Any subset may change; values are never kept only in local memory. A bare `/setting` opens the answer form (question tool) with one input per field so the user pastes values there instead of typing them in chat. Read [slash/setting.md](slash/setting.md).
 - `/help` - print the Vietnamese quick-reference tables for every command, the auto-link requirements and the shared rules. Call no site or Google API. Read [slash/help.md](slash/help.md).
 
-For `/stats-fanpage: mode: check-name`, apply the normal stats rules and add the [Fanpage name checks](slash/stats-fanpage.md#check-name-mode). For `/stats-fanpage: mode: auto-link`, apply the normal stats rules and then [Auto-link publishing](references/auto-link-publishing.md). For `/tool-mate: mode: link-reel`, apply [slash/tool-mate.md](slash/tool-mate.md); no other `/tool-mate` modes are defined yet. For unsupported commands, list the commands above.
+For `/stats-fanpage: mode: check-name`, apply the normal stats rules and add the [Fanpage name checks](slash/stats-fanpage.md#check-name-mode). For `/stats-fanpage: mode: auto-link`, apply the normal stats rules and then [Auto-link publishing](references/auto-link-publishing.md). For `/tool-mate: mode: link-reel`, apply [slash/tool-mate.md](slash/tool-mate.md). `/tool-mate: mode: post-reel` and `mode: reup-reel` are not implemented yet and require a non-empty stored `folder_video`; when it is missing or invalid, report and stop without opening a browser or MateLogin profile. For other unsupported modes or commands, report and stop.
 
 ## Reading order (keep the start fast)
 

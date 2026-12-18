@@ -1,8 +1,8 @@
 # `/tool-mate`
 
-`/tool-mate: mode: link-reel` posts the stored `FULL TITLE` text as one comment on each eligible `☣️` Reel of the active profile, using the Via/Story Google Sheet and each Via's MateLogin profile. Only `mode: link-reel` is defined; for another or missing mode, report that and do not open Facebook.
+`/tool-mate: mode: link-reel` posts the stored `FULL TITLE` text as one comment on each eligible `☣️` Reel of the active profile, using the Via/Story Google Sheet and each Via's MateLogin profile. Only `mode: link-reel` is implemented yet. `mode: post-reel` and `mode: reup-reel` require a non-empty stored `folder_video`; if missing/invalid, report and stop without opening a browser/profile — their workflows are not defined yet. For another or missing mode, report and stop.
 
-Read the stored `/setting` values (`excel`, `sheet`, optional `keyproxy`); never hardcode or print secrets/profile notes. Read sheets over HTTPS CSV/gviz or the logged-in browser tab; never use the Google Drive MCP. Apply `../references/matelogin-proxy.md` and `../references/profiles.md` before opening a profile.
+Read the stored `/setting` values (`excel`, `sheet`, optional `keyproxy`, optional `folder_video` for future `post-reel`/`reup-reel`); never hardcode or print secrets/profile notes. Read sheets over HTTPS CSV/gviz or the logged-in browser tab; never use the Google Drive MCP. Apply `../references/matelogin-proxy.md` and `../references/profiles.md` before opening a profile.
 
 ## Bundled script
 
