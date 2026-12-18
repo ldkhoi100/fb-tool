@@ -161,6 +161,21 @@ test('tool-mate result summary lists successes, failures and checkpoint stop', (
   assert.match(stopped, /Đã dừng: checkpoint/);
 });
 
+test('tool-mate comment requires --via when a plan contains multiple Vias', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-toolmate-vias-'));
+  try {
+    const tasks = [
+      {via: 'Nicole Mendez', pageId: 'p1', pageName: 'Page 1', reelId: '101'},
+      {via: 'Nguyễn Vy', pageId: 'p2', pageName: 'Page 2', reelId: '201'},
+    ];
+    fs.writeFileSync(path.join(dir, 'tool-mate-plan.json'), JSON.stringify({schema: 'tool_mate_plan', version: 1, reportRunId: 'r1', runDir: dir, tasks, errors: [], skipped: []}));
+    await assert.rejects(() => commentToolMate({runDir: dir, cdpPort: 1}), /multiple Vias/);
+    await assert.rejects(() => commentToolMate({runDir: dir, cdpPort: 1, via: 'Missing Via'}), /Via not found/);
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+});
+
 test('tool-mate comment with zero eligible tasks does not connect to CDP', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-toolmate-empty-'));
   try {

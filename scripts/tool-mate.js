@@ -628,14 +628,50 @@ async function planToolMate({conversation, runDir, viaCsv = null, storyCsv = nul
   return {ok: true, profile: plan.profile, baseRun: plan.baseRun, reportRunId: plan.reportRunId, runDir: dir, planPath, taskCount: plan.tasks.length, tasks: plan.tasks, errors: plan.errors, skipped: plan.skipped};
 }
 
-async function commentToolMate({runDir, cdpPort, tabUrlPart = ''}) {
+async function commentToolMate({runDir, cdpPort, tabUrlPart = '', via = null}) {
   const dir = path.resolve(runDir);
   const planPath = path.join(dir, PLAN_FILE);
   if (!fs.existsSync(planPath)) throw new Error('Plan file not found: ' + planPath + ' (run plan first)');
   const plan = JSON.parse(fs.readFileSync(planPath, 'utf8'));
   if (!Number.isInteger(Number(cdpPort)) || Number(cdpPort) < 1 || Number(cdpPort) > 65535) throw new Error('Pass --cdp-port PORT for the open MateLogin profile');
-  const result = await runCommentFlow(plan, Number(cdpPort), {tabUrlPart});
+  const tasks = plan.tasks || [];
+  const vias = [...new Set(tasks.map(task => task.via))];
+  const requestedVia = via == null ? null : trimmed(via);
+  if (!requestedVia && vias.length > 1) {
+    throw new Error('Plan has multiple Vias (' + vias.join(', ') + '); run comment once per Via with --via <Via> using that Via profile CDP port.');
+  }
+  let selectedVia = vias[0] || null;
+  let runningPlan = plan;
+  if (requestedVia) {
+    const matching = vias.find(name => norm(name) === norm(requestedVia));
+    if (!matching) throw new Error('Via not found in plan tasks: ' + requestedVia);
+    selectedVia = matching;
+    runningPlan = {...plan, tasks: tasks.filter(task => norm(task.via) === norm(matching))};
+  }
+  const rawResult = await runCommentFlow(runningPlan, Number(cdpPort), {tabUrlPart});
   const resultPath = path.join(dir, RESULT_FILE);
+  let existing = null;
+  if (requestedVia && fs.existsSync(resultPath)) {
+    try {
+      const previous = JSON.parse(fs.readFileSync(resultPath, 'utf8'));
+      if (previous.planRunId === plan.reportRunId) existing = previous;
+    } catch { existing = null; }
+  }
+  let result;
+  if (existing) {
+    const sameVia = item => norm(item.via) === norm(selectedVia);
+    result = {
+      ...rawResult,
+      taskCount: tasks.length,
+      results: [...(existing.results || []).filter(item => !sameVia(item)), ...rawResult.results],
+      errors: [...(existing.errors || []).filter(item => !sameVia(item)), ...rawResult.errors],
+      skipped: plan.skipped || [],
+      stopped: rawResult.stopped || existing.stopped || null,
+      via: selectedVia,
+    };
+  } else {
+    result = {...rawResult, taskCount: tasks.length, skipped: plan.skipped || [], via: selectedVia};
+  }
   fs.writeFileSync(resultPath, JSON.stringify(result, null, 2) + '\n');
   result.resultPath = resultPath;
   result.summary = resultSummary(result);
@@ -697,6 +733,7 @@ function parseArgs(argv) {
     else if (token === '--via-csv') args.options.viaCsv = rest[++i];
     else if (token === '--story-csv') args.options.storyCsv = rest[++i];
     else if (token === '--cdp-port') args.options.cdpPort = rest[++i];
+    else if (token === '--via') args.options.via = rest[++i];
     else if (token === '--tab-url') args.options.tabUrlPart = rest[++i];
     else args.positional.push(token);
   }
@@ -719,8 +756,8 @@ if (require.main === module) {
       }
     } else if (args.command === 'comment') {
       const [runDir] = args.positional;
-      if (!runDir || !args.options.cdpPort) throw new Error('Usage: node scripts/tool-mate.js comment RUN_DIR --cdp-port PORT [--tab-url PART] [--json]');
-      const result = await commentToolMate({runDir, cdpPort: args.options.cdpPort, tabUrlPart: args.options.tabUrlPart || ''});
+      if (!runDir || !args.options.cdpPort) throw new Error('Usage: node scripts/tool-mate.js comment RUN_DIR --cdp-port PORT [--via VIA] [--tab-url PART] [--json]');
+      const result = await commentToolMate({runDir, cdpPort: args.options.cdpPort, tabUrlPart: args.options.tabUrlPart || '', via: args.options.via || null});
       if (args.options.json) process.stdout.write(JSON.stringify(result) + '\n');
       else process.stdout.write(result.summary + '\n');
       if (result.stopped) process.exitCode = 2;

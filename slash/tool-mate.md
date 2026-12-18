@@ -10,12 +10,12 @@ Use the bundled script for the three phases. Run `plan` first, before resolving 
 
 ```powershell
 node scripts/tool-mate.js plan CONVERSATION RUN_DIR [--via-csv FILE] [--story-csv FILE] [--json]
-node scripts/tool-mate.js comment RUN_DIR --cdp-port PORT [--tab-url PART] [--json]
+node scripts/tool-mate.js comment RUN_DIR --cdp-port PORT [--via VIA] [--tab-url PART] [--json]
 node scripts/tool-mate.js finalize CONVERSATION RUN_DIR [--json]
 ```
 
 - `plan` calls `profile-sync.js prepare` on a fresh RUN_DIR, loads the stored `excel`/`sheet` settings (or local exported CSVs with `--via-csv`/`--story-csv`), maps the `Via` tab and configured Story tab, and writes `tool-mate-plan.json` with eligible tasks plus errors/skipped entries. It prints or returns the task list for review. With `taskCount: 0`, stop here without opening a MateLogin profile.
-- `comment` reads `tool-mate-plan.json`, connects to the open MateLogin profile's CDP port, applies current-page-first ordering, uses the account-menu Page rule (including both chooser layouts: search box for more than 9 Pages, direct list for 9 or fewer), posts and verifies one comment per eligible Reel, and writes `tool-mate-result.json`. On a checkpoint it stops immediately, writes the partial result, exits with code 2, and leaves the profile open; do not call `finalize` until the user handles it. Per-Reel errors are recorded and the next Reel/Page continues.
+- `comment` reads `tool-mate-plan.json`, connects to the open MateLogin profile's CDP port, applies current-page-first ordering, uses the account-menu Page rule (including both chooser layouts: search box for more than 9 Pages, direct list for 9 or fewer), posts and verifies one comment per eligible Reel, and writes `tool-mate-result.json`. When the plan contains tasks for more than one Via, run `comment` once per Via with `--via <Via>` and that Via's profile CDP port; results are merged across Via runs. On a checkpoint it stops immediately, writes the partial result, exits with code 2, and leaves the profile open; do not call `finalize` until the user handles it. Per-Reel errors are recorded and the next Reel/Page continues.
 - `finalize` reads the plan/result files, changes only successful Reels from `☣️` to `✅`, omits prior `runErrors`, runs the single link-only finalizer with command `/tool-mate`, publishes the fresh report once through `profile-sync.js publish`, and writes `tool-mate-final.json`. With no successful changes it writes `status: "no_changes"` without publishing.
 - `--tab-url PART` selects a specific profile tab when several Facebook tabs are open; otherwise the first `https://www.facebook.com/` page target on that CDP port is used.
 
