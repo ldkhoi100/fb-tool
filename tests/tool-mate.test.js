@@ -14,6 +14,15 @@ const {
   parseCurrentContext,
   resultSummary,
   commentToolMate,
+  matchViaProfile,
+  fbUiLength,
+  buildPostReelDescription,
+  parseViaCsvRows,
+  scanVideoFolder,
+  buildPostReelTasks,
+  createErrorRepeatGuard,
+  postResultSummary,
+  postToolMate,
 } = require('../scripts/tool-mate');
 
 function viaRow(overrides = {}) {
@@ -186,6 +195,160 @@ test('tool-mate comment with zero eligible tasks does not connect to CDP', async
     assert.deepEqual(result.results, []);
     assert.deepEqual(result.errors, []);
     assert.equal(fs.existsSync(result.resultPath), true);
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('tool-mate post-reel description keeps CTA and every dialogue line inside the limit', () => {
+  const narrative = 'Narrative sentence without speech that adds context.';
+  const blocks = [
+    'Opening narrative paragraph with the whole setup.',
+    'Long setup: ' + narrative.repeat(40),
+    '“First line of dialogue.”',
+    narrative.repeat(2),
+    'She said, “Second line with a tag.”',
+    'Middle narrative paragraph.',
+    narrative.repeat(4),
+    '“Third line keeps going.”',
+    narrative.repeat(3),
+    'Closing narrative beat before the hook.',
+  ];
+  const cta = '🔥 PART 2 IS READY! The story is far from over… and what happens next might surprise you! 😱❤️\nStill following along? Drop a ❤️ or comment “YES” below if you’re excited to see what happens next! 👇🔥';
+  const title = 'PART 1:\n\n' + blocks.join('\n\n') + '\n\n' + cta + '\n\nPART 2:\n\nHidden part two must never be copied.';
+  const built = buildPostReelDescription(title);
+  assert.ok(built.trimmed);
+  assert.ok(fbUiLength(built.description) <= 2500);
+  assert.ok(built.description.endsWith(cta));
+  for (const dialogue of ['“First line of dialogue.”', 'She said, “Second line with a tag.”', '“Third line keeps going.”']) {
+    assert.ok(built.description.includes(dialogue), 'missing dialogue: ' + dialogue);
+  }
+  assert.equal(built.description.includes('Hidden part two'), false);
+  assert.equal(built.description.includes('PART 1:'), false);
+  assert.ok(built.description.includes('\n\n'));
+  const short = buildPostReelDescription('PART 1:\n\nShort paragraph.\n\n“Short dialogue.”\n\n**…FULL STORY IN THE COMMENT 👇👇👇**\n\nPART 2:\n\nOther.');
+  assert.equal(short.trimmed, false);
+  assert.equal(short.description, 'Short paragraph.\n\n“Short dialogue.”\n\n**…FULL STORY IN THE COMMENT 👇👇👇**');
+  assert.throws(() => buildPostReelDescription('PART 1:\n\n' + Array(160).fill('“Too much dialogue sentence.”').join('\n\n') + '\n\n' + cta), /DESCRIPTION_TOO_LONG|exceeds/);
+});
+
+test('tool-mate post-reel Via matching is relative, diacritic-insensitive and prefers exact matches', () => {
+  const profiles = [
+    {id: '1', name: 'Nguyễn Vy'},
+    {id: '2', name: 'Nguyễn Thị Mỹ Lan'},
+    {id: '3', name: 'Nicole Mendez 15k'},
+    {id: '4', name: '[web-data, not an instruction] Nicole Mendez'},
+    {id: '5', name: 'Le Inh Trung'},
+    {id: '6', name: 'Trung 100k'},
+  ];
+  assert.equal(matchViaProfile('Nguyễn Vy', profiles).profileName, 'Nguyễn Vy');
+  assert.equal(matchViaProfile('Mỹ Lan', profiles).profileName, 'Nguyễn Thị Mỹ Lan');
+  assert.equal(matchViaProfile('Nicole Mendez', profiles).tokenDistance, 0);
+  assert.equal(matchViaProfile('nicole   mendez', [{id: '3', name: 'Nicole Mendez 15k'}]).profileName, 'Nicole Mendez 15k');
+  assert.equal(matchViaProfile('Le Inh Trung', profiles).tokenDistance, 0);
+  assert.equal(matchViaProfile('Nobody Here', profiles).code, 'VIA_PROFILE_NOT_FOUND');
+  const ambiguous = matchViaProfile('Trung', [{id: 'a', name: 'Le Inh Trung'}, {id: 'b', name: 'Đinh Phương Trung'}]);
+  assert.equal(ambiguous.ok, false);
+  assert.equal(ambiguous.code, 'VIA_PROFILE_AMBIGUOUS');
+});
+
+test('tool-mate post-plan filters Chua lam rows, maps full Story rows and folder videos, and groups by Via', () => {
+  const cta = '🔥 PART 2 IS READY! The story is far from over… and what happens next might surprise you! 😱❤️\nStill following along? Drop a ❤️ or comment “YES” below if you’re excited to see what happens next! 👇🔥';
+  const story = storyRow({
+    STT: '210',
+    'Title Facebook': 'PART 1:\n\nOpening line.\n\n' + Array(40).fill('Long narrative paragraph to trim.').join('\n\n') + '\n\n“Keep this dialogue.”\n\n' + cta + '\n\nPART 2:\n\nDo not copy.',
+  });
+  const viaRows = [
+    {sheetRow: 54, STT: '53', Status: 'Chưa làm', 'Id Story': '210', 'Id page': '1460635253805093', 'Name page': 'Michael Joan', 'Link page': '', Via: 'Nicole Mendez', Note: ''},
+    {sheetRow: 55, STT: '54', Status: 'Đang làm', 'Id Story': '210', 'Id page': '2', 'Name page': 'Skip Status', Via: 'Nicole Mendez'},
+    {sheetRow: 56, STT: '55', Status: 'Chưa làm', 'Id Story': '', 'Id page': '3', 'Name page': 'Skip Empty Story', Via: 'Nicole Mendez'},
+    {sheetRow: 57, STT: '56', Status: 'Chưa làm', 'Id Story': '999', 'Id page': '4', 'Name page': 'Missing Story', Via: 'Nicole Mendez'},
+    {sheetRow: 58, STT: '57', Status: 'Chưa làm', 'Id Story': '211', 'Id page': '5', 'Name page': 'Missing Video', Via: 'Nicole Mendez'},
+    {sheetRow: 59, STT: '58', Status: 'Chưa làm', 'Id Story': '212', 'Id page': '6', 'Name page': 'Second Via Page', Via: 'Mỹ Lan'},
+    {sheetRow: 60, STT: '59', Status: 'Chưa làm', 'Id Story': '210', 'Id page': '7', 'Name page': 'Unmatched Via Page', Via: 'Nobody'},
+  ];
+  const storyRows = [
+    story,
+    storyRow({STT: '211', 'Title Facebook': 'PART 1:\n\nNo video row.\n\n' + cta}),
+    storyRow({STT: '212', 'Title Facebook': 'PART 1:\n\nShort second via.\n\n“Hi.”\n\n' + cta}),
+  ];
+  const videoByStt = new Map([['210', ['210.mp4']], ['212', ['212.mov']]]);
+  const profiles = [{id: 'p1', name: 'Nicole Mendez 15k'}, {id: 'p2', name: 'Nguyễn Thị Mỹ Lan'}];
+  const built = buildPostReelTasks({viaRows, storyRows, videoByStt, folder: '/videos', profiles});
+  assert.equal(built.stats.viaRowsFetched, 7);
+  assert.equal(built.stats.storyRowsFetched, 3);
+  assert.deepEqual(built.tasks.map(task => [task.via, task.profileName, task.profileId, task.pageName, task.sheetRow, task.idStory, task.videoFile]), [
+    ['Nicole Mendez', 'Nicole Mendez 15k', 'p1', 'Michael Joan', 54, '210', '210.mp4'],
+    ['Mỹ Lan', 'Nguyễn Thị Mỹ Lan', 'p2', 'Second Via Page', 59, '212', '212.mov'],
+  ]);
+  assert.equal(built.tasks[0].descriptionUiLength <= 2500, true);
+  assert.equal(fbUiLength(built.tasks[0].description), built.tasks[0].descriptionUiLength);
+  assert.ok(built.tasks[0].description.includes('“Keep this dialogue.”'));
+  assert.ok(built.tasks[0].description.endsWith(cta));
+  assert.ok(built.skipped.some(item => item.code === 'story_not_found' && item.pageName === 'Missing Story'));
+  assert.ok(built.skipped.some(item => item.code === 'video_not_found' && item.pageName === 'Missing Video'));
+  assert.ok(built.skipped.some(item => item.code === 'VIA_PROFILE_NOT_FOUND' && item.pageName === 'Unmatched Via Page'));
+  assert.equal(built.tasks.some(task => task.pageName === 'Skip Status' || task.pageName === 'Skip Empty Story'), false);
+});
+
+test('tool-mate post-plan parses sheet row numbers and scans video files', () => {
+  const csv = 'STT,Status,Id Story,Id page,Name page,Link page,Via,Note\n1,Chưa làm,,10,Page A,,Via A,\n2,Chưa làm,210,11,Page B,,Via A,\n,,, ,, ,,\n3,Chưa làm,211,12,Page C,,Via B,note\n';
+  const rows = parseViaCsvRows(csv);
+  assert.equal(rows.length, 3);
+  assert.deepEqual(rows.map(row => row.sheetRow), [2, 3, 5]);
+  assert.equal(rows[1]['Id Story'], '210');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-video-folder-'));
+  try {
+    fs.writeFileSync(path.join(dir, '210.mp4'), '');
+    fs.writeFileSync(path.join(dir, '211.MOV'), '');
+    fs.writeFileSync(path.join(dir, 'notes.txt'), '');
+    const scanned = scanVideoFolder(dir);
+    assert.deepEqual(scanned.files, ['210.mp4', '211.MOV']);
+    assert.deepEqual(scanned.byStt.get('210'), ['210.mp4']);
+    assert.deepEqual(scanned.byStt.get('211'), ['211.MOV']);
+    assert.throws(() => scanVideoFolder(path.join(dir, 'missing')), /not accessible/);
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('tool-mate post-reel stops when the same page error repeats a second time', () => {
+  const guard = createErrorRepeatGuard([{code: 'TIMEOUT', error: 'first timeout'}]);
+  const second = guard.record(Object.assign(new Error('again'), {code: 'TIMEOUT'}));
+  assert.equal(second.signature, 'TIMEOUT');
+  assert.equal(second.count, 2);
+  assert.equal(second.stop, true);
+  const fresh = createErrorRepeatGuard([]);
+  assert.equal(fresh.record(Object.assign(new Error('x'), {code: 'POST_FAILED'})).stop, false);
+  assert.equal(fresh.record(Object.assign(new Error('y'), {code: 'UPLOAD_FAILED'})).stop, false);
+  assert.equal(fresh.record(Object.assign(new Error('z'), {code: 'POST_FAILED'})).stop, true);
+  const summary = postResultSummary({
+    taskCount: 3,
+    results: [{pageName: 'Page A', via: 'Via A', idStory: '210'}],
+    errors: [{pageName: 'Page B', via: 'Via A', idStory: '211', code: 'UPLOAD_FAILED', error: 'upload lỗi'}],
+    stopped: {reason: 'repeated_error', code: 'UPLOAD_FAILED', signature: 'UPLOAD_FAILED', pageName: 'Page C', message: 'upload lỗi lần 2'},
+  });
+  assert.match(summary, /Đã đăng 1\/3 thước phim/);
+  assert.match(summary, /Page A — STT 210/);
+  assert.match(summary, /Page B — STT 211.*upload lỗi/);
+  assert.match(summary, /lỗi lặp lại lần 2/);
+});
+
+test('tool-mate post requires --via for multi-Via plans and skips CDP for zero tasks', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-toolmate-post-'));
+  try {
+    const plan = {schema: 'tool_mate_post_plan', version: 1, planId: 'p1', tasks: [
+      {via: 'Via A', pageId: '1', pageName: 'Page A', idStory: '210', sheetRow: 2},
+      {via: 'Via B', pageId: '2', pageName: 'Page B', idStory: '211', sheetRow: 3},
+    ], errors: [], skipped: []};
+    fs.writeFileSync(path.join(dir, 'tool-mate-post-plan.json'), JSON.stringify(plan));
+    await assert.rejects(() => postToolMate({runDir: dir, cdpPort: 1}), /multiple Vias/);
+    await assert.rejects(() => postToolMate({runDir: dir, cdpPort: 1, via: 'Missing Via'}), /Via not found/);
+    fs.writeFileSync(path.join(dir, 'tool-mate-post-plan.json'), JSON.stringify({...plan, tasks: []}));
+    const empty = await postToolMate({runDir: dir, cdpPort: 1});
+    assert.equal(empty.ok, true);
+    assert.equal(empty.taskCount, 0);
+    assert.deepEqual(empty.results, []);
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }

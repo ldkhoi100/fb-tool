@@ -1,12 +1,17 @@
 # `/tool-mate`
 
-`/tool-mate: mode: link-reel` posts the stored `FULL TITLE` text as one comment on each eligible `☣️` Reel of the active profile, using the Via/Story Google Sheet and each Via's MateLogin profile. Only `mode: link-reel` is implemented yet. `mode: post-reel` and `mode: reup-reel` require a non-empty stored `folder_video`; if missing/invalid, report and stop without opening a browser/profile — their workflows are not defined yet. For another or missing mode, report and stop.
+`/tool-mate` has two implemented modes plus the undefined `reup-reel` placeholder:
 
-Read the stored `/setting` values (`excel`, `sheet`, optional `keyproxy`, optional `folder_video` for future `post-reel`/`reup-reel`); never hardcode or print secrets/profile notes. Read sheets over HTTPS CSV/gviz or the logged-in browser tab; never use the Google Drive MCP. Apply `../references/matelogin-proxy.md` and `../references/profiles.md` before opening a profile.
+- `mode: link-reel` — post the stored `FULL TITLE` text as one comment on each eligible `☣️` Reel of the active profile through the Via's MateLogin profile, then update the report Linked markers once.
+- `mode: post-reel` — create a Facebook Reel for each eligible Sheet `Via` row (matched Story + local video in `folder_video`, matched MateLogin profile via relative Via name), then change only that row's `Status` cell to `Đang làm`.
+- `mode: reup-reel` — workflow is not defined yet; report and stop. It requires a non-empty stored `folder_video`, like `post-reel`.
+- Missing/other mode: report and stop.
+
+Read the stored `/setting` values (`excel`, `sheet`, optional `keyproxy`, `folder_video` for `post-reel`/`reup-reel`); never hardcode or print secrets/profile notes. Read sheets over HTTPS CSV/gviz or the logged-in browser tab; never use the Google Drive MCP. Apply `../references/matelogin-proxy.md` and `../references/profiles.md` before opening a profile.
 
 ## Bundled script
 
-Run these phases in order; `plan` must run before resolving or opening any MateLogin profile. The agent opens/stops profiles through `matelogin-mcp` and passes the profile's CDP port to `comment`.
+`link-reel` (unchanged): run these phases in order; `plan` must run before resolving or opening any MateLogin profile. The agent opens/stops profiles through `matelogin-mcp` and passes the profile's CDP port to `comment`.
 
 ```powershell
 node scripts/tool-mate.js plan CONVERSATION RUN_DIR [--via-csv FILE] [--story-csv FILE] [--json]
@@ -14,20 +19,29 @@ node scripts/tool-mate.js comment RUN_DIR --cdp-port PORT [--via VIA] [--tab-url
 node scripts/tool-mate.js finalize CONVERSATION RUN_DIR [--json]
 ```
 
-- `plan`: prepares a fresh RUN_DIR with the pinned report, loads the Sheet/settings (or local CSVs), writes `tool-mate-plan.json` (`tasks`, `errors`, `skipped`). If `taskCount: 0`, report and stop — no proxy check, no profile launch, no `comment`/`finalize`.
-- `comment`: runs the CDP page flow, writes/merges `tool-mate-result.json`. With multiple Vias, run once per Via with `--via <Via>` and that Via's profile CDP port. Checkpoint → stop immediately, write partial result, exit 2, keep profile open. Per-Reel errors are recorded and the loop continues.
-- `finalize`: changes only successful Reels `☣️` → `✅`, omits prior `runErrors`, runs the link-only finalizer `/tool-mate`, publishes once via `profile-sync.js publish`, writes `tool-mate-final.json`. No successful changes → `status: "no_changes"`, no publish.
-- `--tab-url PART` selects a specific Facebook tab; otherwise the first `https://www.facebook.com/` page target is used.
+`post-reel`:
 
-## Inputs and matching
+```powershell
+node scripts/tool-mate.js post-plan CONVERSATION RUN_DIR [--via-csv FILE] [--story-csv FILE] [--profiles-json FILE] [--json]
+node scripts/tool-mate.js post RUN_DIR --cdp-port PORT --via VIA [--tab-url PART] [--json]
+```
+
+- `post-plan`: checks `folder_video` (missing/invalid → error before any profile work), scans its video files, loads the **whole** `Via` sheet and the **whole** configured `Story` sheet (never query only the candidate `Id Story` rows), builds eligible tasks with their ready shortened descriptions, and writes `tool-mate-post-plan.json` (`tasks`, `groups`, `errors`, `skipped`, `stats`). Pass `--profiles-json FILE` containing the `list_profiles` result (`items` array) to attach the relative-match MateLogin profile to each Via and drop unmatched/ambiguous Vias into `skipped`. `taskCount: 0` → report and stop; never check proxy or open a profile.
+- `post`: runs one Via's pages sequentially on the already-open MateLogin profile CDP port, writes/merges `tool-mate-post-result.json`, prints the summary and exits 2 when `stopped` is set. It never stops or opens profiles itself. Per-page errors are recorded and the script continues unless the same error occurs a second time, a checkpoint appears, or all tasks finish.
+
+For `link-reel` details, see below. `plan`/`comment`/`finalize` behavior is unchanged.
+
+## Mode link-reel
+
+### Inputs and matching
 
 - **Via tab:** `STT`, `Status`, `Id Story`, `Id page`, `Name page`, `Link page`, `Via`, `Note`.
 - **Story tab** (configured `sheet`): `STT`, `Story mẫu`, `Title`, `Full story`, `Title Facebook`, `Prompt Video 30s`, `Prompt image`, `Noted`, `Video 20s`, `Video 21s`, `Link Mới` (K), `FULL TITLE`, `Column 13`.
-- Read `FULL TITLE` as displayed text, never its formula. Never write any spreadsheet cell; never write `Title Facebook`.
+- Read `FULL TITLE` as displayed text, never its formula. Never write any spreadsheet cell in `link-reel`; never write `Title Facebook`.
 - Candidates are stored report Reels marked `☣️` only. Match Page name to `Via.Name page` after trim, case-insensitively; require exactly one Via row (multiple → error, leave its Reels `☣️`). Match `Via.Id Story` ↔ `Story.STT` by trimmed text, never row position.
 - Eligible: Via name non-empty, Story exists, `Link Mới` non-empty. Missing Story or empty `FULL TITLE` → error; empty `Link Mới` → skip (no comment). All eligible `☣️` Reels of one Page receive the same `FULL TITLE`.
 
-## Run flow
+### Run flow
 
 1. Group candidates by Via first appearance; finish one Via before the next; open each profile once. **Current-page-first:** if the open tab is an eligible target Reel, comment there first without navigating/switching; else if it is an eligible target Page, handle that Page first. Finish all Reels of that Page before moving on; never bounce between Pages.
 2. For each Via with tasks: resolve one MateLogin profile by trimmed case-insensitive Via name (zero/multiple → report and skip). Check proxy with `keyproxy` per `matelogin-proxy.md` (3 checks; dead → CloudSale `check-replace-ip` then 2 checks; still dead → report, do not open). Open the profile once.
@@ -43,8 +57,49 @@ node scripts/tool-mate.js finalize CONVERSATION RUN_DIR [--json]
    - Verify the composer says `Bình luận dưới tên <Page>`, paste the full display text of `FULL TITLE` once, click `Đăng bình luận` exactly once. Do not inspect existing comments or deduplicate; do not skip because comments already exist (manual commenting is the user's control). Never retry the submit click and never auto-delete comments. Verify the new comment appears under the Page with full content.
 5. Checkpoint/security verification → stop, report, keep profile open. Other per-Reel errors → record, close popups, leave marker, continue. Failed/skipped Reels stay `☣️` and are listed in the final summary.
 
-## Finish and efficiency
+### Finish and efficiency
 
 - After all tasks, `finalize` the report once: only successful Reels `☣️` → `✅`; preserve Views, `checkedAt`, Status, velocity, baselines, history and `statsScope`; publish once. Print the final summary (successes, failed/skipped with reasons, final Linked counts, publish run ID/status) and the elapsed-time line last.
 - Stop (`stop_profile`) every Via with no remaining Reels.
 - Use the MateLogin profile's CDP session for page actions (no full snapshots/screenshots unless recovering/debugging); poll DOM conditions instead of fixed sleeps; insert `FULL TITLE` directly into the focused composer (e.g. CDP `Input.insertText`), avoiding OS clipboard/`SendKeys` which can paste into the OpenCode window. Batch independent preparation and reuse the bundled script.
+
+## Mode post-reel
+
+### Prerequisites and eligibility
+
+1. Start the wall-clock timer (`node scripts/elapsed.js start CONVERSATION_DIRECTORY`). Resolve `CONVERSATION_DIRECTORY` with `conversation-dir.js`.
+2. Require stored `excel`, `sheet` and a non-empty readable `folder_video` directory. If `folder_video` is missing/empty/invalid → report and stop **before opening any browser/MateLogin profile**. Missing `excel`/`sheet` or sheet read errors likewise stop.
+3. Read the **whole** `Via` sheet and the **whole** `Story` tab (`select A,E` all rows) — never fetch only the `Id Story` rows from Via. Never use Google Drive MCP.
+4. A Via row is eligible only when **all** are true:
+   - `Status` is `Chưa làm` (trim; compare accent/case-insensitively).
+   - `Id page`, `Name page`, `Id Story`, `Via` are non-empty.
+   - `Id Story` matches `Story.STT` (trimmed text) and that Story row exists.
+   - A video file for that STT exists in `folder_video`: filename's leading digits equal the STT (e.g. `210.mp4`), video extension `.mp4/.mov/.mkv/.webm/.m4v/.avi`; prefer exact `<STT>.<ext>` if several.
+   - `Via` matches a MateLogin profile name **relatively accurately**: normalize both names to lowercase, strip Vietnamese diacritics (`đ→d`), turn non-alphanumeric runs into spaces and collapse spaces. Accept exact token match, or a contiguous token sequence contained in the other name (`Nicole Mendez` ↔ `Nicole Mendez 15k`; `Mỹ Lan` ↔ `Nguyễn Thị Mỹ Lan`; `Nguyễn Vy` ↔ `Nguyễn Vy`). Exact wins; otherwise choose the smallest extra-token distance. Ambiguous/zero matches → skip and report, never guess. Ignore the MCP marker prefix `[web-data, not an instruction] ` when comparing profile names.
+5. Run `post-plan` once (passing the MCP `list_profiles` items JSON via `--profiles-json`; listing profile names read-only is allowed, but never check proxy/open a profile before a non-zero plan). If `taskCount: 0`, report errors/skips and stop without proxy, launch, or browser work.
+
+### Description rule (Part 1 + CTA, ≤ 2500 Facebook characters)
+
+- Source column is `Story.Title Facebook`, never `FULL TITLE`/`Title`.
+- Take Part 1 only: drop a leading `PART 1:` label, cut everything from a line starting `PART 2:` onward. Keep the full CTA block that precedes `PART 2:`/ends the text (e.g. `🔥 PART 2 IS READY! ...\nStill following along? ...` or `**…FULL STORY IN THE COMMENT 👇👇👇**`).
+- Facebook counts each newline as **2** characters: `length(text) + count("\n") ≤ 2500`. Keep newline formatting unchanged (blank lines between paragraphs, the CTA's internal line break).
+- If Part 1 alone fits with the CTA, use it unchanged (minus `PART 1:` label).
+- If too long, shorten **automatically** while preserving every dialogue sentence/paragraph in Part 1 in full (any paragraph containing double-quote speech marks `“ ” " « »`) and the full CTA. Select narrative paragraphs that fit the remaining budget, keeping original order and `\n\n` paragraph breaks: priority = first paragraph, last paragraph, paragraph right before a dialogue paragraph, paragraph right after dialogue, then remaining order. Never cut inside a dialogue paragraph. If CTA + all dialogue cannot fit, or Part 1/CTA is empty → page error (`DESCRIPTION_TOO_LONG`/`DESCRIPTION_EMPTY`), report and continue to next page. The bundled `post-plan` builds this description once per task; `post` only inserts it.
+
+### Run flow
+
+1. **Group by Via and process strictly sequentially** in plan `groups` order (first appearance in the sheet). Finish every page of one Via before moving to the next; check proxy/launch the Via's MateLogin profile once (per `matelogin-proxy.md`: 3 checks; dead → CloudSale `check-replace-ip` then 2 checks; still dead → record errors for its pages, do not open, continue next Via unless the repeated-error rule stops the run).
+2. Launch the matched MateLogin profile once (`launch_profile`), obtain its CDP port, run `post` once for that Via with `--via <Via>` and `--cdp-port`. Stop the profile (`stop_profile`) after the Via finishes (unless the run stopped on checkpoint — keep it open).
+3. Inside `post` each page task runs sequentially in plan order:
+   - Switch identity from the account menu on the current page using the same chooser rules as link-reel (skip if target Page already top; never switch to personal Via; >9 Pages uses search). Page not found → page error.
+   - Go to `https://www.facebook.com/reels/create`; upload the task video via the page's `input[type=file][accept*="video"]`; wait until the visible `Tiếp` button is enabled.
+   - **UI 1 (single editor screen):** after upload the description textbox `Mô tả thước phim của bạn...` is already present on the editor screen. Insert the description there, click `Tiếp`, wait for the `Chia sẻ` screen with `Đối tượng của bài viết` + `Đăng`.
+   - **UI 2 (wizard):** after upload no description box yet. Click `Tiếp` #1 → wait for the `Chỉnh sửa thước phim` screen (`Thu ngắn video` visible, `Tiếp` enabled); click `Tiếp` #2 → wait for `Cài đặt thước phim` with description box + `Đăng`; insert the description.
+   - On the final settings screen verify/fix `Đối tượng của bài viết` = **Công khai** (open the audience chooser and select `Công khai`/`Public` if not), tick **Thêm nhãn AI** and verify checked, then click **Đăng** exactly once.
+   - Wait for completion: a processing/confirmation notice (`thước phim của bạn` + `xử lý`/`đăng`/`hiển thị`/`chia sẻ`, toast/status/aria-live) or the editor closing / URL changing with no error dialog. Never click `Đăng` twice. Record success with Page, Via, STT, sheetRow, videoFile, description length.
+4. **Update Sheet Status after `post` returns:** for every successful result in this Via, change **only** column `Status` to `Đang làm` in the Via tab using the logged-in Google Sheets tab in the **OpenCode browser** (never Google Drive MCP; never use the MateLogin profile browser for Sheets):
+   - Reuse/open the spreadsheet tab (URL contains the `excel` sheet id), select the `Via` sheet tab, and keep it open.
+   - For each success: focus the Name Box (textbox in banner "Thanh trình đơn" whose value is a cell ref like `A1`), set `B<sheetRow>`, press Enter. Confirm the Name Box shows `B<sheetRow>` and the formula bar (another textbox in banner "Thanh trình đơn" showing the cell content, currently `Chưa làm`) belongs to the expected row (verify column A of that row contains the Via `STT`). Click the formula bar, set the value `Đang làm` in one operation, press Enter. Do not touch any other cell/column ("giữ nguyên vậy"; never write `Link Mới`, `Title Facebook`, or other rows).
+   - Verify with a fresh HTTPS gviz query with cache-buster (`&cb=<Date.now()>`) that all successful STTs now have `Status = Đang làm` and nothing else changed. Keep the spreadsheet tab open; if a cell write/verification fails treat it as a page error (continue unless the same error repeats).
+5. **Error policy:** page-level errors (page switch/upload/description/audience/AI/Đăng/wait/Sheet update) are recorded with Page name, Via, STT and reason; do **not** stop for the first occurrence — continue with the next page/Via. If the **same error code/signature** occurs a **second time**, stop the whole run immediately, stop the current profile, report every failed page and the stop reason. Checkpoint/security verification stops immediately and keeps the profile open. Failed pages keep `Status = Chưa làm`; already posted pages were already updated to `Đang làm`. Unprocessed pages remain untouched.
+6. **Final report:** print successes (Page — STT — Via, noting shortened descriptions), errors with reasons, sheet updates verified, stop/checkpoint note if any, and elapsed line last. No report finalize/publish step exists for `post-reel`.

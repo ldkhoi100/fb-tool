@@ -7,20 +7,304 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 
 const {prepare, publish, updateSettings} = require('./profile-sync');
-const {csvToObjects} = require('./auto-link-publish');
+const {csvToObjects, parseCsv} = require('./auto-link-publish');
 const {finalizeState} = require('./finalize-state');
 const {validateState, buildChatSummary} = require('./state-lib');
 
 const GOOGLE_SHEET = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)/;
 const VIA_REQUIRED = ['STT', 'Status', 'Id Story', 'Id page', 'Name page', 'Link page', 'Via', 'Note'];
 const STORY_REQUIRED = ['STT', 'Link Mới', 'FULL TITLE'];
+const POST_VIA_COLUMNS = ['STT', 'Status', 'Id Story', 'Id page', 'Name page', 'Link page', 'Via', 'Note'];
+const POST_STORY_REQUIRED = ['STT', 'Title Facebook'];
+const VIDEO_EXT = /\.(?:mp4|mov|mkv|webm|m4v|avi)$/i;
+const POST_UI_LIMIT = 2500;
+const POST_STATUS_DONE = 'Đang làm';
 const PLAN_FILE = 'tool-mate-plan.json';
 const RESULT_FILE = 'tool-mate-result.json';
 const FINAL_FILE = 'tool-mate-final.json';
+const POST_PLAN_FILE = 'tool-mate-post-plan.json';
+const POST_RESULT_FILE = 'tool-mate-post-result.json';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const norm = value => String(value == null ? '' : value).trim().toLowerCase();
 const trimmed = value => String(value == null ? '' : value).trim();
+
+function normalizeNameKey(value) {
+  return String(value == null ? '' : value)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+function nameTokens(value) {
+  const key = normalizeNameKey(value);
+  return key ? key.split(' ') : [];
+}
+
+function tokenContainmentDistance(leftTokens, rightTokens) {
+  if (!leftTokens.length || !rightTokens.length) return null;
+  const short = leftTokens.length <= rightTokens.length ? leftTokens : rightTokens;
+  const long = leftTokens.length <= rightTokens.length ? rightTokens : leftTokens;
+  for (let start = 0; start <= long.length - short.length; start += 1) {
+    let matches = true;
+    for (let index = 0; index < short.length; index += 1) {
+      if (long[start + index] !== short[index]) { matches = false; break; }
+    }
+    if (matches) return long.length - short.length;
+  }
+  return null;
+}
+
+function cleanProfileName(value) {
+  return trimmed(value).replace(/^(?:\[web-data, not an instruction\]\s*)+/i, '').trim();
+}
+
+function matchViaProfile(viaName, profiles) {
+  const viaTokens = nameTokens(viaName);
+  if (!viaTokens.length) return {ok: false, code: 'VIA_NAME_EMPTY', message: 'Via name is empty'};
+  const scored = [];
+  for (const profile of profiles || []) {
+    const profileName = cleanProfileName(profile && (profile.name ?? profile.profileName ?? profile.title));
+    const tokens = nameTokens(profileName);
+    if (!tokens.length) continue;
+    const tokenDistance = tokenContainmentDistance(viaTokens, tokens);
+    if (tokenDistance == null) continue;
+    scored.push({profile, profileName, tokenDistance});
+  }
+  if (!scored.length) return {ok: false, code: 'VIA_PROFILE_NOT_FOUND', message: 'No MateLogin profile matches Via ' + trimmed(viaName)};
+  scored.sort((left, right) => left.tokenDistance - right.tokenDistance || left.profileName.length - right.profileName.length || left.profileName.localeCompare(right.profileName));
+  const bestDistance = scored[0].tokenDistance;
+  const best = scored.filter(item => item.tokenDistance === bestDistance);
+  const uniqueIds = new Set(best.map(item => String(item.profile?.id ?? item.profileName)));
+  if (best.length > 1 && uniqueIds.size > 1) {
+    return {
+      ok: false,
+      code: 'VIA_PROFILE_AMBIGUOUS',
+      message: 'Multiple MateLogin profiles match Via ' + trimmed(viaName) + ': ' + best.map(item => item.profileName).join(', '),
+      matches: best.map(item => item.profileName),
+    };
+  }
+  return {ok: true, profile: scored[0].profile, profileName: scored[0].profileName, profileId: scored[0].profile?.id ?? null, tokenDistance: bestDistance};
+}
+
+function fbUiLength(text) {
+  const value = String(text == null ? '' : text);
+  return value.length + (value.match(/\n/g) || []).length;
+}
+
+function splitTitleFacebook(titleFacebook) {
+  const raw = String(titleFacebook == null ? '' : titleFacebook).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const part2 = /(?:^|\n)[ \t]*PART\s*2[ \t]*[:\-–—]/i.exec(raw);
+  const cut = part2 ? part2.index + (part2[0].startsWith('\n') ? 1 : 0) : raw.length;
+  const body = raw.slice(0, cut).replace(/^\s*PART\s*1\s*[:\-–—]?\s*/i, '').trim();
+  const blocks = body.split(/\n[ \t]*\n/).map(block => block.trim()).filter(Boolean);
+  let cta = '';
+  if (blocks.length) {
+    const last = blocks[blocks.length - 1];
+    if (/PART\s*2\s*IS\s*READY|FULL\s+STORY\s+IN\s+THE\s+COMMENT|PART\s*2\s*READY/i.test(last)) cta = blocks.pop();
+  }
+  return {blocks, cta};
+}
+
+const isDialogueBlock = block => /[“”"«»]/.test(block);
+
+function buildPostReelDescription(titleFacebook, limit = POST_UI_LIMIT) {
+  const {blocks, cta} = splitTitleFacebook(titleFacebook);
+  const fail = (code, message) => Object.assign(new Error(message), {code});
+  if (!blocks.length && !cta) throw fail('DESCRIPTION_EMPTY', 'Title Facebook has no Part 1 content for post-reel');
+  const ctaCost = cta ? fbUiLength(cta) : 0;
+  const budget = limit - ctaCost;
+  if (budget <= 0) throw fail('DESCRIPTION_TOO_LONG', 'CTA alone exceeds ' + limit + ' characters');
+  const items = blocks.map((text, index) => ({text, index, cost: fbUiLength(text) + 4, required: isDialogueBlock(text)}));
+  const requiredItems = items.filter(item => item.required);
+  const requiredCost = requiredItems.reduce((sum, item) => sum + item.cost, 0);
+  if (requiredCost > budget) throw fail('DESCRIPTION_TOO_LONG', 'Dialogue plus CTA exceeds ' + limit + ' characters');
+  const requiredIndexes = new Set(requiredItems.map(item => item.index));
+  let remaining = budget - requiredCost;
+  const narrative = items.filter(item => !item.required).map(item => {
+    let score = 1;
+    if (item.index === 0) score += 1000;
+    if (item.index === items.length - 1) score += 800;
+    if (requiredIndexes.has(item.index + 1)) score += 400;
+    if (requiredIndexes.has(item.index - 1)) score += 250;
+    return {...item, score};
+  }).sort((left, right) => right.score - left.score || left.index - right.index);
+  const selected = new Set(requiredIndexes);
+  for (const candidate of narrative) {
+    if (candidate.cost <= remaining) {
+      selected.add(candidate.index);
+      remaining -= candidate.cost;
+    }
+  }
+  const kept = items.filter(item => selected.has(item.index)).map(item => item.text);
+  if (!kept.length) throw fail('DESCRIPTION_TOO_LONG', 'No Part 1 paragraph fits inside ' + limit + ' characters');
+  const doc = kept.join('\n\n');
+  const description = cta ? doc + '\n\n' + cta : doc;
+  const used = fbUiLength(description);
+  if (used > limit) throw fail('DESCRIPTION_TOO_LONG', 'Description length ' + used + ' exceeds ' + limit);
+  return {
+    description,
+    used,
+    limit,
+    cta,
+    selectedCount: kept.length,
+    totalBlocks: items.length,
+    dialogueKept: requiredItems.length,
+    trimmed: selected.size < items.length,
+  };
+}
+
+function parseViaCsvRows(text) {
+  const rows = parseCsv(String(text || '').replace(/^\uFEFF/, ''));
+  if (!rows.length) return [];
+  const header = rows[0].map(value => trimmed(value));
+  const missing = POST_VIA_COLUMNS.filter(name => !header.includes(name));
+  if (missing.length) throw new Error('Via sheet is missing columns: ' + missing.join(', '));
+  const at = name => header.indexOf(name);
+  const records = [];
+  for (let index = 1; index < rows.length; index += 1) {
+    const row = rows[index];
+    if (!row || row.every(cell => !trimmed(cell))) continue;
+    records.push({
+      sheetRow: index + 1,
+      STT: trimmed(row[at('STT')]),
+      Status: trimmed(row[at('Status')]),
+      'Id Story': trimmed(row[at('Id Story')]),
+      'Id page': trimmed(row[at('Id page')]),
+      'Name page': trimmed(row[at('Name page')]),
+      'Link page': trimmed(row[at('Link page')]),
+      Via: trimmed(row[at('Via')]),
+      Note: trimmed(row[at('Note')]),
+    });
+  }
+  return records;
+}
+
+function scanVideoFolder(folder) {
+  let stat;
+  try { stat = fs.statSync(folder); } catch (error) { throw new Error('folder_video is not accessible: ' + folder); }
+  if (!stat.isDirectory()) throw new Error('folder_video is not a directory: ' + folder);
+  const entries = fs.readdirSync(folder, {withFileTypes: true})
+    .filter(entry => entry.isFile() && VIDEO_EXT.test(entry.name))
+    .map(entry => entry.name)
+    .sort((left, right) => left.localeCompare(right, undefined, {numeric: true, sensitivity: 'base'}));
+  const byStt = new Map();
+  for (const name of entries) {
+    const match = /^(\d+)(?!\d)/.exec(name);
+    if (!match) continue;
+    const key = match[1];
+    if (!byStt.has(key)) byStt.set(key, []);
+    byStt.get(key).push(name);
+  }
+  return {files: entries, byStt};
+}
+
+function buildPostReelTasks({viaRows, storyRows, videoByStt, folder = '', profiles = null}) {
+  missingColumns(storyRows, POST_STORY_REQUIRED, 'Story');
+  const storyByStt = new Map();
+  for (const row of storyRows) {
+    const stt = trimmed(row.STT);
+    if (stt && !storyByStt.has(stt)) storyByStt.set(stt, row);
+  }
+  const stats = {
+    viaRowsFetched: viaRows.length,
+    rowsAfterSheetFilters: 0,
+    storyRowsFetched: storyRows.length,
+    storyRowsMapSize: storyByStt.size,
+    videoFileCount: [...videoByStt.values()].reduce((sum, files) => sum + files.length, 0),
+  };
+  const tasks = [];
+  const errors = [];
+  const skipped = [];
+  for (const row of viaRows) {
+    const idPage = trimmed(row['Id page']);
+    const pageName = trimmed(row['Name page']);
+    const status = trimmed(row.Status);
+    const idStory = trimmed(row['Id Story']);
+    const via = trimmed(row.Via);
+    if (normalizeNameKey(status) !== normalizeNameKey('Chưa làm')) continue;
+    if (!idPage || !pageName || !idStory || !via) continue;
+    stats.rowsAfterSheetFilters += 1;
+    const story = storyByStt.get(idStory);
+    const videoFiles = videoByStt.get(idStory) || [];
+    if (!story) {
+      skipped.push({code: 'story_not_found', via, pageId: idPage, pageName, sheetRow: row.sheetRow ?? null, stt: trimmed(row.STT), idStory, message: 'Story ' + idStory + ' not found for Page ' + pageName});
+      continue;
+    }
+    if (!videoFiles.length) {
+      skipped.push({code: 'video_not_found', via, pageId: idPage, pageName, sheetRow: row.sheetRow ?? null, stt: trimmed(row.STT), idStory, message: 'No video for STT ' + idStory + ' in folder_video'});
+      continue;
+    }
+    let built;
+    try {
+      built = buildPostReelDescription(story['Title Facebook']);
+    } catch (error) {
+      errors.push({code: error.code || 'DESCRIPTION_ERROR', via, pageId: idPage, pageName, sheetRow: row.sheetRow ?? null, stt: trimmed(row.STT), idStory, error: String(error.message || error)});
+      continue;
+    }
+    const exactFile = videoFiles.find(name => name.replace(VIDEO_EXT, '') === idStory) || videoFiles[0];
+    const profile = profiles ? matchViaProfile(via, profiles) : null;
+    if (profile && !profile.ok) {
+      skipped.push({code: profile.code, via, pageId: idPage, pageName, sheetRow: row.sheetRow ?? null, stt: trimmed(row.STT), idStory, message: profile.message});
+      continue;
+    }
+    tasks.push({
+      via,
+      viaKey: normalizeNameKey(via),
+      profileId: profile?.profile?.id ?? null,
+      profileName: profile?.profileName ?? null,
+      pageId: idPage,
+      pageName,
+      sheetRow: row.sheetRow ?? null,
+      stt: trimmed(row.STT),
+      idStory,
+      storyStt: trimmed(story.STT),
+      videoFile: exactFile,
+      videoPath: folder ? path.join(folder, exactFile) : exactFile,
+      description: built.description,
+      descriptionUiLength: built.used,
+      descriptionTrimmed: built.trimmed,
+      descriptionDialogueKept: built.dialogueKept,
+      titleFacebookLength: fbUiLength(story['Title Facebook']),
+    });
+  }
+  return {tasks, errors, skipped, stats};
+}
+
+function profileListFromJson(raw, label = 'profiles JSON') {
+  const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
+  const list = Array.isArray(data) ? data : Array.isArray(data?.items) ? data.items : Array.isArray(data?.profiles) ? data.profiles : null;
+  if (!list) throw new Error(label + ' must be an array or an object with items/profiles array');
+  return list;
+}
+
+function createErrorRepeatGuard(priorErrors = []) {
+  const counts = new Map();
+  const signatureOf = error => {
+    const code = trimmed(error?.code);
+    if (code) return code.toUpperCase();
+    return normalizeNameKey(error?.error ?? error?.message ?? error ?? 'ERROR') || 'ERROR';
+  };
+  for (const prior of priorErrors || []) {
+    const signature = signatureOf(prior);
+    if (signature) counts.set(signature, (counts.get(signature) || 0) + 1);
+  }
+  return {
+    signatureOf,
+    record(error) {
+      const signature = signatureOf(error);
+      const count = (counts.get(signature) || 0) + 1;
+      counts.set(signature, count);
+      return {signature, count, stop: count >= 2};
+    },
+  };
+}
+
 
 function missingColumns(rows, required, label) {
   if (!rows.length) return;
@@ -321,27 +605,11 @@ async function createPageDriver(port, tabUrlPart = '') {
   return {client, target, evaluate, waitFor, clickPoint, locator, clickMatch, pressEscape, assertNotCheckpoint};
 }
 
-function parseCurrentContext(url) {
-  const href = String(url || '');
-  const reelMatch = href.match(/\/reel\/(\d+)/i);
-  let pageId = null;
-  try {
-    const parsed = new URL(href);
-    if (/\/profile\.php$/i.test(parsed.pathname)) pageId = parsed.searchParams.get('id') || null;
-  } catch { /* untrusted relative URL */ }
-  return {url: href, reelId: reelMatch ? reelMatch[1] : null, pageId};
-}
-
-async function runCommentFlow(plan, port, options = {}) {
-  const tasks = plan.tasks || [];
-  const initialResult = {planRunId: plan.reportRunId || null, taskCount: tasks.length, results: [], errors: [], skipped: plan.skipped || [], completedAt: null};
-  if (!tasks.length) return initialResult;
-  const {client, target, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape, assertNotCheckpoint} = await createPageDriver(port, options.tabUrlPart);
+function createPageEnsurer({client, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape}) {
   const accountExpr = `document.querySelector('[aria-label="Tài khoản, trang cá nhân của bạn"]') || [...document.querySelectorAll('button,[role="button"]')].find(e => (e.getAttribute('aria-label') || '') === 'Tài khoản, trang cá nhân của bạn')`;
   const dialogExpr = `[...document.querySelectorAll('[role="dialog"]')].find(d => /Xem tất cả trang cá nhân|Trang cá nhân của bạn|Chọn trang cá nhân|Chuyển nhanh trang cá nhân/.test(d.innerText || ''))`;
   const chooserExpr = `[...document.querySelectorAll('[role="dialog"]')].find(d => /Chọn trang cá nhân|Trang & trang cá nhân của bạn|Tìm kiếm trang cá nhân và Trang/.test(d.innerText || ''))`;
-
-  const ensurePage = async pageName => {
+  return async pageName => {
     await waitFor('account menu button', `(${locator(accountExpr)})`, 12000);
     await clickMatch('account menu button', accountExpr);
     await waitFor('account menu dialog', `(() => ({ok: !!(${dialogExpr})}))()`, 8000);
@@ -396,6 +664,25 @@ async function runCommentFlow(plan, port, options = {}) {
     await sleep(350);
     return {skippedSwitch: false, first: top?.first?.text || null, switchedTo: pageEntry.label, searchUsed, searchLabel: search?.label || null};
   };
+}
+
+function parseCurrentContext(url) {
+  const href = String(url || '');
+  const reelMatch = href.match(/\/reel\/(\d+)/i);
+  let pageId = null;
+  try {
+    const parsed = new URL(href);
+    if (/\/profile\.php$/i.test(parsed.pathname)) pageId = parsed.searchParams.get('id') || null;
+  } catch { /* untrusted relative URL */ }
+  return {url: href, reelId: reelMatch ? reelMatch[1] : null, pageId};
+}
+
+async function runCommentFlow(plan, port, options = {}) {
+  const tasks = plan.tasks || [];
+  const initialResult = {planRunId: plan.reportRunId || null, taskCount: tasks.length, results: [], errors: [], skipped: plan.skipped || [], completedAt: null};
+  if (!tasks.length) return initialResult;
+  const {client, target, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape, assertNotCheckpoint} = await createPageDriver(port, options.tabUrlPart);
+  const ensurePage = createPageEnsurer({client, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape});
 
   const waitForReelPage = async task => {
     const end = Date.now() + 20000;
@@ -570,6 +857,239 @@ async function runCommentFlow(plan, port, options = {}) {
   return {planRunId: plan.reportRunId || null, taskCount: tasks.length, results, errors, skipped: plan.skipped || [], stopped, completedAt: new Date().toISOString(), cdpTarget: target.url};
 }
 
+async function runPostFlow(tasks, port, options = {}) {
+  const initialResult = {taskCount: tasks.length, results: [], errors: [], stopped: null, completedAt: null};
+  if (!tasks.length) return initialResult;
+  const {client, target, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape, assertNotCheckpoint} = await createPageDriver(port, options.tabUrlPart);
+  const ensurePage = createPageEnsurer({client, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape});
+  const repeatGuard = createErrorRepeatGuard(options.priorErrors || []);
+  const VIS = `const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };`;
+  const results = [];
+  const errors = [];
+  let stopped = null;
+
+  const fail = (code, message) => Object.assign(new Error(message), {code});
+  const waitStage = async (name, expression, timeoutMs, code, intervalMs = 200) => {
+    try {
+      return await waitFor(name, expression, timeoutMs, intervalMs);
+    } catch (error) {
+      if (error.code === 'CHECKPOINT') throw error;
+      throw fail(code, error.message || String(error));
+    }
+  };
+  const buttonStateExpression = label => `(() => {
+    ${VIS}
+    const matches = [...document.querySelectorAll('button,[role="button"]')].filter(visible).filter(el => ((el.getAttribute('aria-label') || '') === ${JSON.stringify(label)} || ((el.innerText || el.textContent || '') + '').trim() === ${JSON.stringify(label)}));
+    if (!matches.length) return {ok:false};
+    const enabled = matches.find(el => !(el.getAttribute('aria-disabled') === 'true' || el.disabled === true));
+    const btn = enabled || matches[0];
+    const r = btn.getBoundingClientRect();
+    return {ok:true, disabled: btn.getAttribute('aria-disabled') === 'true' || btn.disabled === true, x:r.x+r.width/2, y:r.y+r.height/2, text:(btn.innerText || btn.textContent || '').trim().slice(0,80)};
+  })()`;
+  const descriptionStateExpression = `(() => {
+    ${VIS}
+    const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim/i.test(e.getAttribute('aria-label') || ''));
+    if (!el) return {ok:false};
+    const text = el.innerText || el.textContent || '';
+    return {ok:true, length:text.length, empty:text.trim() === ''};
+  })()`;
+
+  const fillDescription = async task => {
+    await waitStage('description box ' + task.pageName, descriptionStateExpression, 20000, 'DESCRIPTION_BOX_NOT_FOUND');
+    const focused = await evaluate(`(() => { ${VIS} const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim/i.test(e.getAttribute('aria-label') || '')); if (!el) return false; el.focus(); const sel = window.getSelection(); const r = document.createRange(); r.selectNodeContents(el); sel.removeAllRanges(); sel.addRange(r); return true; })()`);
+    if (!focused) throw fail('DESCRIPTION_BOX_NOT_FOUND', 'Description box not found for ' + task.pageName);
+    await client.call('Input.insertText', {text: task.description});
+    const expected = task.description;
+    const head = expected.slice(0, 60);
+    const tail = expected.slice(-60);
+    await waitStage('filled description ' + task.pageName, `(() => { ${VIS} const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim/i.test(e.getAttribute('aria-label') || '')); if (!el) return {ok:false}; const text = el.innerText || el.textContent || ''; return {ok: text.trim() === ${JSON.stringify(expected.trim())} || (text.length >= ${Math.max(1, expected.length - 2)} && text.includes(${JSON.stringify(head)}) && text.includes(${JSON.stringify(tail)})), length:text.length, expected:${expected.length}}; })()`, 10000, 'DESCRIPTION_MISMATCH');
+  };
+
+  const ensureAudiencePublic = async task => {
+    const audienceExpr = `(() => {
+      ${VIS}
+      const buttons = [...document.querySelectorAll('button,[role="button"]')].filter(visible);
+      const el = buttons.find(e => /Đối tượng của bài viết/.test(e.innerText || e.textContent || '')) || buttons.find(e => /^(Công khai|Bạn bè|Chỉ mình tôi|Public|Friends|Only me)/i.test((e.innerText || e.textContent || '').trim()));
+      if (!el) return {ok:false};
+      const text = (el.innerText || el.textContent || '').trim();
+      const r = el.getBoundingClientRect();
+      return {ok:true, isPublic: /Công khai|Public/i.test(text), text:text.slice(0,120), x:r.x+r.width/2, y:r.y+r.height/2};
+    })()`;
+    let audience = await waitStage('audience control ' + task.pageName, audienceExpr, 15000, 'AUDIENCE_NOT_PUBLIC');
+    if (audience.isPublic) return audience.text;
+    await clickPoint(audience.x, audience.y);
+    await sleep(700);
+    const optionExpr = `(() => {
+      ${VIS}
+      const els = [...document.querySelectorAll('[role="radio"],[role="menuitem"],[role="option"],[role="button"],button,label')].filter(visible);
+      const el = els.find(e => /^(Công khai|Public)(\\s|\\n|$)/i.test((e.innerText || e.textContent || '').trim()));
+      if (!el) return {ok:false};
+      const r = el.getBoundingClientRect();
+      return {ok:true, x:r.x+r.width/2, y:r.y+r.height/2, text:(el.innerText || el.textContent || '').trim().slice(0,80)};
+    })()`;
+    const option = await waitStage('public audience option ' + task.pageName, optionExpr, 8000, 'AUDIENCE_NOT_PUBLIC');
+    await clickPoint(option.x, option.y);
+    await sleep(700);
+    const confirmed = await waitStage('public audience selected ' + task.pageName, `(() => { const s = ${audienceExpr}; return {ok: !!(s.ok && s.isPublic), audience: s}; })()`, 10000, 'AUDIENCE_NOT_PUBLIC');
+    return confirmed.audience.text;
+  };
+
+  const ensureAiLabel = async task => {
+    const switchExpr = `(() => {
+      ${VIS}
+      const check = el => { if (!el) return false; if (el.checked === true || el.getAttribute('aria-checked') === 'true') return true; const inp = el.querySelector && el.querySelector('input[role="switch"],input[type="checkbox"]'); return !!(inp && (inp.checked === true || inp.getAttribute('aria-checked') === 'true')); };
+      const matchesLabel = e => /Thêm nhãn AI|AI label/i.test((e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || ''));
+      const all = [...document.querySelectorAll('div[role="switch"],input[role="switch"],[role="switch"]')].filter(matchesLabel);
+      const el = all.find(visible) || all[0];
+      if (!el) return {ok:false};
+      const r = el.getBoundingClientRect();
+      return {ok:true, checked:check(el), tag:el.tagName, rect:{x:r.x+r.width/2, y:r.y+r.height/2, w:r.width, h:r.height}, text:(el.innerText || '').slice(0,40)};
+    })()`;
+    let state = await waitStage('AI label switch ' + task.pageName, switchExpr, 15000, 'AI_LABEL_NOT_FOUND');
+    if (state.checked) return true;
+    if (state.rect && state.rect.w > 0 && state.rect.h > 0) {
+      await clickPoint(state.rect.x, state.rect.y);
+      await sleep(700);
+      state = await evaluate(switchExpr);
+    }
+    if (!state?.ok || !state.checked) {
+      const toggled = await evaluate(`(() => { const matchesLabel = e => /Thêm nhãn AI|AI label/i.test((e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || '')); const el = [...document.querySelectorAll('div[role="switch"],input[role="switch"],[role="switch"]')].find(matchesLabel); if (!el) return false; const inp = el.matches && el.matches('input') ? el : el.querySelector && el.querySelector('input[role="switch"],input[type="checkbox"]'); if (inp) inp.click(); else el.click(); return true; })()`);
+      if (toggled) { await sleep(700); state = await evaluate(switchExpr); }
+    }
+    if (!state?.ok || !state.checked) throw fail('AI_LABEL_NOT_TICKED', 'Could not tick Thêm nhãn AI for ' + task.pageName);
+    return true;
+  };
+
+  const postAndWait = async (task, uiVariant, preClickUrl) => {
+    const postState = await waitStage('post button ' + task.pageName, buttonStateExpression('Đăng'), 15000, 'POST_BUTTON_NOT_FOUND');
+    if (postState.disabled) {
+      await waitStage('enabled post button ' + task.pageName, `(() => { const s = ${buttonStateExpression('Đăng')}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 10000, 'POST_BUTTON_NOT_FOUND');
+    }
+    const ready = await evaluate(buttonStateExpression('Đăng'));
+    if (!ready?.ok || ready.disabled) throw fail('POST_BUTTON_NOT_FOUND', 'Post button is not enabled for ' + task.pageName);
+    await assertNotCheckpoint('before posting ' + task.pageName);
+    await clickPoint(ready.x, ready.y);
+    const started = Date.now();
+    let last = null;
+    while (Date.now() - started < 90000) {
+      await sleep(250);
+      const info = await evaluate(`(() => {
+        ${VIS}
+        const body = document.body.innerText || '';
+        const statusTexts = [...document.querySelectorAll('[role="status"],[role="alert"],[aria-live]')].filter(visible).map(e => (e.innerText || e.textContent || '').trim()).filter(Boolean);
+        const toastLines = body.split('\\n').map(x => x.trim()).filter(Boolean).filter(x => /thước phim của bạn.*(xử lý|đăng|hiển thị|chia sẻ)|đang xử lý thước phim|reel.*(processing|posted|shared)/i.test(x));
+        const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(visible);
+        const dialogError = dialogs.map(d => (d.innerText || '').split('\\n').map(x => x.trim()).filter(Boolean)).flat().find(x => /không thể đăng|không thành công|đã xảy ra lỗi|vui lòng thử lại|trạng thái không được dài hơn|something went wrong|couldn't post|unable to post/i.test(x)) || statusTexts.find(t => /không thể đăng|không thành công|đã xảy ra lỗi|vui lòng thử lại|trạng thái không được dài hơn|something went wrong|couldn't post|unable to post/i.test(t)) || '';
+        const postBtn = [...document.querySelectorAll('button,[role="button"]')].filter(visible).find(el => ((el.getAttribute('aria-label') || '') === 'Đăng' || ((el.innerText || el.textContent || '') + '').trim() === 'Đăng'));
+        const descBox = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim/i.test(e.getAttribute('aria-label') || ''));
+        const editorDialog = dialogs.some(d => /Tạo thước phim|Cài đặt thước phim/i.test(d.innerText || ''));
+        return {url: location.href, statusTexts: statusTexts.slice(0, 8), toastLines: toastLines.slice(0, 5), dialogError, editorOpen: !!postBtn || !!descBox || editorDialog, bodySnippet: body.slice(0, 1200)};
+      })()`).catch(error => ({error: String(error.message || error)}));
+      last = info;
+      if (info && !info.error) {
+        if (isCheckpointPage(info.url, info.bodySnippet)) throw fail('CHECKPOINT', 'Checkpoint/security verification detected after posting ' + task.pageName);
+        if (info.dialogError) throw fail('POST_FAILED', info.dialogError);
+        const confirmationText = [...(info.toastLines || []), ...(info.statusTexts || [])].find(text => /thước phim của bạn|đang xử lý|đã đăng|đã hiển thị|đã chia sẻ|being processed|processing|posted|shared/i.test(text)) || '';
+        if (confirmationText) return {by: 'notice', text: confirmationText.slice(0, 220), url: info.url, elapsedMs: Date.now() - started};
+        if ((!info.editorOpen || info.url !== preClickUrl) && Date.now() - started > 700) {
+          return {by: info.url !== preClickUrl ? 'url_change' : 'editor_closed', text: '', url: info.url, elapsedMs: Date.now() - started};
+        }
+      }
+    }
+    throw fail('POST_TIMEOUT', 'Timed out waiting for post confirmation for ' + task.pageName + ': ' + JSON.stringify(last));
+  };
+
+  const postTask = async task => {
+    try {
+      await assertNotCheckpoint('current page');
+      const switchInfo = await ensurePage(task.pageName);
+      await assertNotCheckpoint('Page ' + task.pageName);
+      await client.call('Page.navigate', {url: 'https://www.facebook.com/reels/create'});
+      await waitStage('create reel page ' + task.pageName, `(() => ({ok: document.readyState !== 'loading' && !!document.querySelector('input[type="file"][accept*="video"]') && /Tạo thước phim|Mô tả thước phim/i.test(document.body.innerText || ''), url:location.href}))()`, 30000, 'CREATE_PAGE_NOT_READY');
+      await assertNotCheckpoint('Reels create ' + task.pageName);
+      const inputObject = await client.call('Runtime.evaluate', {expression: `(() => { const inputs = [...document.querySelectorAll('input[type="file"]')]; return inputs.find(e => /video/i.test(e.getAttribute('accept') || '')) || inputs[0] || null; })()`});
+      if (!inputObject.result?.objectId) throw fail('UPLOAD_FAILED', 'Video file input not found for ' + task.pageName);
+      await client.call('DOM.setFileInputFiles', {files: [task.videoPath], objectId: inputObject.result.objectId});
+      const uploaded = await waitStage('video upload ' + task.pageName, `(() => {
+        ${VIS}
+        const next = [...document.querySelectorAll('button,[role="button"]')].filter(visible).find(el => ((el.getAttribute('aria-label') || '') === 'Tiếp' || ((el.innerText || el.textContent || '') + '').trim() === 'Tiếp'));
+        if (!next) return {ok:false};
+        const disabled = next.getAttribute('aria-disabled') === 'true' || next.disabled === true;
+        if (disabled) return {ok:false, disabled:true};
+        const desc = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim/i.test(e.getAttribute('aria-label') || ''));
+        return {ok:true, hasDescription: !!desc};
+      })()`, 180000, 'UPLOAD_FAILED', 250);
+      await sleep(300);
+      const uiVariant = uploaded.hasDescription ? 'ui1' : 'ui2';
+      if (uiVariant === 'ui1') {
+        await fillDescription(task);
+        const next = await waitStage('next button ' + task.pageName, `(() => { const s = ${buttonStateExpression('Tiếp')}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 15000, 'NEXT_BUTTON_NOT_FOUND');
+        await clickPoint(next.state.x, next.state.y);
+        await waitStage('share settings ' + task.pageName, `(() => { ${VIS} const buttons = [...document.querySelectorAll('button,[role="button"]')].filter(visible); const audience = buttons.some(e => /Đối tượng của bài viết/.test(e.innerText || e.textContent || '')); const post = buttons.some(e => ((e.getAttribute('aria-label') || '') === 'Đăng' || ((e.innerText || e.textContent || '') + '').trim() === 'Đăng')); return {ok: audience && post}; })()`, 20000, 'SCREEN_TRANSITION_TIMEOUT');
+      } else {
+        const firstNext = await waitStage('next button 1 ' + task.pageName, `(() => { const s = ${buttonStateExpression('Tiếp')}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 15000, 'NEXT_BUTTON_NOT_FOUND');
+        await clickPoint(firstNext.state.x, firstNext.state.y);
+        await waitStage('edit screen ' + task.pageName, `(() => { ${VIS} const body = document.body.innerText || ''; const next = [...document.querySelectorAll('button,[role="button"]')].filter(visible).find(el => ((el.getAttribute('aria-label') || '') === 'Tiếp' || ((el.innerText || el.textContent || '') + '').trim() === 'Tiếp')); return {ok: /Thu ngắn video|Chỉnh sửa thước phim/i.test(body) && !!next && !(next.getAttribute('aria-disabled') === 'true' || next.disabled === true)}; })()`, 30000, 'SCREEN_TRANSITION_TIMEOUT');
+        await sleep(250);
+        const secondNext = await waitStage('next button 2 ' + task.pageName, `(() => { const s = ${buttonStateExpression('Tiếp')}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 15000, 'NEXT_BUTTON_NOT_FOUND');
+        await clickPoint(secondNext.state.x, secondNext.state.y);
+        await waitStage('settings screen ' + task.pageName, `(() => { const d = ${descriptionStateExpression}; return {ok: !!d.ok}; })()`, 30000, 'SCREEN_TRANSITION_TIMEOUT');
+        await fillDescription(task);
+        await waitStage('post settings ' + task.pageName, `(() => { ${VIS} const post = [...document.querySelectorAll('button,[role="button"]')].filter(visible).some(e => ((e.getAttribute('aria-label') || '') === 'Đăng' || ((e.innerText || e.textContent || '') + '').trim() === 'Đăng')); const ai = [...document.querySelectorAll('[role="switch"]')].some(e => /Thêm nhãn AI|AI label/i.test((e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || ''))); return {ok: post && ai}; })()`, 15000, 'SCREEN_TRANSITION_TIMEOUT');
+      }
+      const audience = await ensureAudiencePublic(task);
+      await ensureAiLabel(task);
+      const preClickUrl = await evaluate('location.href');
+      if (options.stopBeforePost) {
+        return {ok: true, dryRun: true, via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, uiVariant, descriptionUiLength: fbUiLength(task.description), descriptionTrimmed: !!task.descriptionTrimmed, switchInfo, audience, confirmation: {by: 'dry_run', text: '', url: preClickUrl, elapsedMs: 0}, postedAt: null};
+      }
+      const confirmation = await postAndWait(task, uiVariant, preClickUrl);
+      return {
+        ok: true,
+        via: task.via,
+        pageId: task.pageId,
+        pageName: task.pageName,
+        sheetRow: task.sheetRow,
+        stt: task.stt,
+        idStory: task.idStory,
+        videoFile: task.videoFile,
+        uiVariant,
+        descriptionUiLength: fbUiLength(task.description),
+        descriptionTrimmed: !!task.descriptionTrimmed,
+        switchInfo,
+        audience,
+        confirmation,
+        postedAt: new Date().toISOString(),
+      };
+    } catch (error) {
+      if (!error.code) error.code = 'POST_ERROR';
+      throw error;
+    }
+  };
+
+  for (const task of tasks) {
+    try {
+      const result = await postTask(task);
+      results.push(result);
+    } catch (error) {
+      if (error.code === 'CHECKPOINT') {
+        stopped = {reason: 'checkpoint', code: error.code, pageName: task.pageName, pageId: task.pageId, via: task.via, message: String(error.message || error)};
+        errors.push({ok: false, code: 'CHECKPOINT', via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, error: String(error.message || error)});
+        break;
+      }
+      const guard = repeatGuard.record(error);
+      errors.push({ok: false, code: error.code || 'POST_ERROR', via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, error: String(error.message || error), signature: guard.signature, repeatCount: guard.count});
+      await pressEscape().catch(() => {});
+      if (guard.stop) {
+        stopped = {reason: 'repeated_error', code: error.code || 'POST_ERROR', signature: guard.signature, count: guard.count, pageName: task.pageName, pageId: task.pageId, via: task.via, message: String(error.message || error)};
+        break;
+      }
+    }
+  }
+  client.close();
+  return {taskCount: tasks.length, results, errors, stopped, completedAt: new Date().toISOString(), cdpTarget: target.url};
+}
+
 function resultSummary(result) {
   const lines = [];
   const results = result.results || [];
@@ -599,6 +1119,14 @@ async function loadSettingsForPlan(conversation) {
 
 async function fetchSheetCsv(sheetId, sheetName) {
   const url = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetName)}`;
+  const response = await fetch(url, {cache: 'no-store', signal: AbortSignal.timeout(60000)});
+  const text = await response.text();
+  if (!response.ok || /^\s*</.test(text)) throw new Error(`Sheet ${sheetName} is not readable over HTTPS (HTTP ${response.status}); export the tab and pass a local CSV option.`);
+  return text;
+}
+
+async function fetchSheetCsvFresh(sheetId, sheetName, query = null) {
+  const url = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(sheetName)}${query ? '&tq=' + encodeURIComponent(query) : ''}&cb=${Date.now()}`;
   const response = await fetch(url, {cache: 'no-store', signal: AbortSignal.timeout(60000)});
   const text = await response.text();
   if (!response.ok || /^\s*</.test(text)) throw new Error(`Sheet ${sheetName} is not readable over HTTPS (HTTP ${response.status}); export the tab and pass a local CSV option.`);
@@ -692,6 +1220,139 @@ async function commentToolMate({runDir, cdpPort, tabUrlPart = '', via = null}) {
   return result;
 }
 
+function postResultSummary(result) {
+  const lines = [];
+  const results = result.results || [];
+  const errors = result.errors || [];
+  lines.push(`Đã đăng ${results.length}/${result.taskCount ?? results.length + errors.length} thước phim.`);
+  if (results.length) {
+    lines.push('Thành công:');
+    for (const item of results) lines.push(`- ${item.pageName} — STT ${item.idStory} (Via ${item.via})${item.descriptionTrimmed ? ' [đã rút gọn mô tả]' : ''}`);
+  }
+  if (errors.length) {
+    lines.push('Lỗi:');
+    for (const item of errors) lines.push(`- ${item.pageName || item.pageId || '?'} — STT ${item.idStory || item.stt || '?'}${item.via ? ' (Via ' + item.via + ')' : ''}: ${item.error || item.code}`);
+  }
+  if (result.stopped) {
+    const stop = result.stopped;
+    if (stop.reason === 'repeated_error') lines.push(`Đã dừng: lỗi lặp lại lần 2 (${stop.code || stop.signature}) tại ${stop.pageName || ''} — ${stop.message || ''}`);
+    else if (stop.reason === 'checkpoint') lines.push(`Đã dừng: checkpoint tại ${stop.pageName || ''} — giữ profile mở cho người dùng xử lý.`);
+    else lines.push(`Đã dừng: ${stop.reason} tại ${stop.pageName || ''}.`);
+  }
+  if (result.planErrors?.length) lines.push(`Lỗi chuẩn bị nội dung: ${result.planErrors.length} mục (xem plan).`);
+  return lines.join('\n');
+}
+
+async function planPostReel({conversation, runDir, viaCsv = null, storyCsv = null, profilesJson = null}) {
+  const dir = path.resolve(runDir);
+  fs.mkdirSync(dir, {recursive: true});
+  const {profile, settings} = await updateSettings(conversation, '{}');
+  const sheetMatch = GOOGLE_SHEET.exec(settings?.excel || '');
+  if (!sheetMatch) throw new Error('Missing or invalid excel setting');
+  if (!trimmed(settings?.sheet)) throw new Error('Missing sheet setting');
+  const folder = trimmed(settings?.folder_video);
+  if (!folder) throw new Error('Missing folder_video setting; save it with /setting: folder_video: <path> before using /tool-mate: mode: post-reel');
+  const scanned = scanVideoFolder(folder);
+  let viaRows;
+  if (viaCsv) viaRows = parseViaCsvRows(fs.readFileSync(path.resolve(viaCsv), 'utf8'));
+  else viaRows = parseViaCsvRows(await fetchSheetCsvFresh(sheetMatch[1], 'Via'));
+  let storyRows;
+  if (storyCsv) storyRows = csvToObjects(fs.readFileSync(path.resolve(storyCsv), 'utf8'));
+  else storyRows = csvToObjects(await fetchSheetCsvFresh(sheetMatch[1], trimmed(settings.sheet), 'select A,E'));
+  let profiles = null;
+  if (profilesJson) profiles = profileListFromJson(JSON.parse(fs.readFileSync(path.resolve(profilesJson), 'utf8')), 'profiles JSON');
+  const built = buildPostReelTasks({viaRows, storyRows, videoByStt: scanned.byStt, folder, profiles});
+  const groups = [];
+  const groupMap = new Map();
+  for (const task of built.tasks) {
+    let group = groupMap.get(task.viaKey);
+    if (!group) {
+      group = {via: task.via, viaKey: task.viaKey, profileId: task.profileId, profileName: task.profileName, taskCount: 0};
+      groupMap.set(task.viaKey, group);
+      groups.push(group);
+    }
+    group.taskCount += 1;
+  }
+  const planId = new Date().toISOString() + '-' + crypto.randomBytes(4).toString('hex');
+  const plan = {
+    schema: 'tool_mate_post_plan',
+    version: 1,
+    planId,
+    createdAt: new Date().toISOString(),
+    profile,
+    folder,
+    sheetId: sheetMatch[1],
+    storySheet: trimmed(settings.sheet),
+    profilesMatched: !!profiles,
+    tasks: built.tasks,
+    groups,
+    errors: built.errors,
+    skipped: built.skipped,
+    stats: {...built.stats, videoFilesOnDisk: scanned.files.length, profilesProvided: !!profiles},
+  };
+  const planPath = path.join(dir, POST_PLAN_FILE);
+  fs.writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n');
+  return {ok: true, profile, planId, runDir: dir, planPath, taskCount: plan.tasks.length, groups, errors: plan.errors, skipped: plan.skipped, stats: plan.stats, tasks: plan.tasks};
+}
+
+async function postToolMate({runDir, cdpPort, tabUrlPart = '', via = null}) {
+  const dir = path.resolve(runDir);
+  const planPath = path.join(dir, POST_PLAN_FILE);
+  if (!fs.existsSync(planPath)) throw new Error('Post plan file not found: ' + planPath + ' (run post-plan first)');
+  const plan = JSON.parse(fs.readFileSync(planPath, 'utf8'));
+  if (!Number.isInteger(Number(cdpPort)) || Number(cdpPort) < 1 || Number(cdpPort) > 65535) throw new Error('Pass --cdp-port PORT for the open MateLogin profile');
+  const tasks = plan.tasks || [];
+  const vias = [...new Set(tasks.map(task => task.via))];
+  const requestedVia = via == null ? null : trimmed(via);
+  if (!requestedVia && vias.length > 1) {
+    throw new Error('Plan has multiple Vias (' + vias.join(', ') + '); run post once per Via with --via <Via> using that Via profile CDP port.');
+  }
+  let selectedVia = vias[0] || null;
+  let runningPlan = plan;
+  if (requestedVia) {
+    const matching = vias.find(name => normalizeNameKey(name) === normalizeNameKey(requestedVia));
+    if (!matching) throw new Error('Via not found in post plan tasks: ' + requestedVia);
+    selectedVia = matching;
+    runningPlan = {...plan, tasks: tasks.filter(task => normalizeNameKey(task.via) === normalizeNameKey(matching))};
+  }
+  if (!runningPlan.tasks.length) {
+    const empty = {ok: true, planId: plan.planId, taskCount: 0, results: [], errors: [], planErrors: plan.errors || [], skipped: plan.skipped || [], stopped: null, completedAt: new Date().toISOString(), via: selectedVia};
+    empty.summary = postResultSummary(empty);
+    return empty;
+  }
+  const resultPath = path.join(dir, POST_RESULT_FILE);
+  let existing = null;
+  if (fs.existsSync(resultPath)) {
+    try {
+      const previous = JSON.parse(fs.readFileSync(resultPath, 'utf8'));
+      if (previous.planId === plan.planId) existing = previous;
+    } catch { existing = null; }
+  }
+  const rawResult = await runPostFlow(runningPlan.tasks, Number(cdpPort), {tabUrlPart, priorErrors: existing?.errors || []});
+  let result;
+  if (existing) {
+    const sameVia = item => normalizeNameKey(item.via) === normalizeNameKey(selectedVia);
+    result = {
+      ...rawResult,
+      planId: plan.planId,
+      taskCount: tasks.length,
+      results: [...(existing.results || []).filter(item => !sameVia(item)), ...rawResult.results],
+      errors: [...(existing.errors || []).filter(item => !sameVia(item)), ...rawResult.errors],
+      planErrors: plan.errors || [],
+      skipped: plan.skipped || [],
+      stopped: rawResult.stopped || existing.stopped || null,
+      via: selectedVia,
+    };
+  } else {
+    result = {...rawResult, planId: plan.planId, taskCount: tasks.length, planErrors: plan.errors || [], skipped: plan.skipped || [], via: selectedVia};
+  }
+  fs.writeFileSync(resultPath, JSON.stringify(result, null, 2) + '\n');
+  result.resultPath = resultPath;
+  result.summary = postResultSummary(result);
+  result.ok = !result.stopped && !(result.errors || []).length;
+  return result;
+}
+
 async function finalizeToolMate({conversation, runDir}) {
   const dir = path.resolve(runDir);
   const planPath = path.join(dir, PLAN_FILE);
@@ -745,6 +1406,7 @@ function parseArgs(argv) {
     if (token === '--json') args.options.json = true;
     else if (token === '--via-csv') args.options.viaCsv = rest[++i];
     else if (token === '--story-csv') args.options.storyCsv = rest[++i];
+    else if (token === '--profiles-json') args.options.profilesJson = rest[++i];
     else if (token === '--cdp-port') args.options.cdpPort = rest[++i];
     else if (token === '--via') args.options.via = rest[++i];
     else if (token === '--tab-url') args.options.tabUrlPart = rest[++i];
@@ -774,6 +1436,25 @@ if (require.main === module) {
       if (args.options.json) process.stdout.write(JSON.stringify(result) + '\n');
       else process.stdout.write(result.summary + '\n');
       if (result.stopped) process.exitCode = 2;
+    } else if (args.command === 'post-plan') {
+      const [conversation, runDir] = args.positional;
+      if (!conversation || !runDir) throw new Error('Usage: node scripts/tool-mate.js post-plan CONVERSATION RUN_DIR [--via-csv FILE] [--story-csv FILE] [--profiles-json FILE] [--json]');
+      const result = await planPostReel({conversation, runDir, viaCsv: args.options.viaCsv, storyCsv: args.options.storyCsv, profilesJson: args.options.profilesJson});
+      if (args.options.json) process.stdout.write(JSON.stringify(result) + '\n');
+      else {
+        process.stdout.write(`Profile: ${result.profile}\nTasks: ${result.taskCount}\nPlan: ${result.planPath}\n`);
+        for (const group of result.groups) process.stdout.write(`- Via ${group.via} -> ${group.profileName || '(chưa ghép profile)'} | ${group.taskCount} page(s)\n`);
+        for (const task of result.tasks) process.stdout.write(`  * ${task.pageName} | STT ${task.idStory} | ${task.videoFile} | mô tả ${task.descriptionUiLength}/${POST_UI_LIMIT}${task.descriptionTrimmed ? ' (đã rút gọn)' : ''}\n`);
+        if (result.errors.length) process.stdout.write(`Errors: ${result.errors.length} (see --json)\n`);
+        if (result.skipped.length) process.stdout.write(`Skipped: ${result.skipped.length} (see --json)\n`);
+      }
+    } else if (args.command === 'post') {
+      const [runDir] = args.positional;
+      if (!runDir || !args.options.cdpPort) throw new Error('Usage: node scripts/tool-mate.js post RUN_DIR --cdp-port PORT [--via VIA] [--tab-url PART] [--json]');
+      const result = await postToolMate({runDir, cdpPort: args.options.cdpPort, tabUrlPart: args.options.tabUrlPart || '', via: args.options.via || null});
+      if (args.options.json) process.stdout.write(JSON.stringify(result) + '\n');
+      else process.stdout.write(result.summary + '\n');
+      if (result.stopped) process.exitCode = 2;
     } else if (args.command === 'finalize') {
       const [conversation, runDir] = args.positional;
       if (!conversation || !runDir) throw new Error('Usage: node scripts/tool-mate.js finalize CONVERSATION RUN_DIR [--json]');
@@ -784,7 +1465,7 @@ if (require.main === module) {
         if (result.publish) process.stdout.write(`Báo cáo: ${result.publish.status} (runId ${result.runId})\n`);
       }
     } else {
-      throw new Error('Usage: node scripts/tool-mate.js <plan|comment|finalize> ...');
+      throw new Error('Usage: node scripts/tool-mate.js <plan|comment|finalize|post-plan|post> ...');
     }
   }).catch(error => {
     if (args.options.json) process.stdout.write(JSON.stringify({ok: false, error: String(error.message || error)}) + '\n');
@@ -805,4 +1486,17 @@ module.exports = {
   finalizeToolMate,
   runCommentFlow,
   CdpClient,
+  normalizeNameKey,
+  matchViaProfile,
+  fbUiLength,
+  splitTitleFacebook,
+  buildPostReelDescription,
+  parseViaCsvRows,
+  scanVideoFolder,
+  buildPostReelTasks,
+  createErrorRepeatGuard,
+  runPostFlow,
+  postResultSummary,
+  planPostReel,
+  postToolMate,
 };

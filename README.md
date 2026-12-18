@@ -2,7 +2,7 @@
 
 OpenCode skill for measuring Facebook Fanpage Reels and publishing OnePublish stories.
 
-Version 1.78.
+Version 1.79.
 
 ## Install
 
@@ -22,7 +22,7 @@ Requires Node.js 18 or newer. No npm install step; the scripts use the Node stan
 
 Just apply the skill (`@fb-tool` or ask to use fb-tool). Its `SKILL.md` runs `node scripts/bootstrap.js`, which checks Node, installs/refreshes the slash commands globally (project fallback), probes fbtool.site, and configures the optional `matelogin-mcp` server in `~/.config/opencode/opencode.json` (local command `"<MateLogin.exe>" --mcp`, auto-detected; override with `MATELOGIN_PATH`). Nothing is copied by hand. If MateLogin is missing or the MCP is not connected, fb-tool still works normally; only features that explicitly need MateLogin MCP stay unavailable. After that the only inputs are the operator's own data: a username (`/set-username`) and `/setting` (story token, sheet link, tab name) — both stored on fbtool.site, not on the machine.
 
-The OpenCode browser tools (browser extension connected) are still required for the Facebook/Sheets/Docs UI work; the skill cannot install that for you. `/stats-fanpage` (all modes) and `/auto-update-link` must always run their Facebook work in the OpenCode browser — never through MateLogin/CDP, another browser or synthesized data. Only `/tool-mate: mode: link-reel` uses the MateLogin profile CDP session. The Argolink image key lives on fbtool.site and is shared by every machine.
+The OpenCode browser tools (browser extension connected) are still required for the Facebook/Sheets/Docs UI work; the skill cannot install that for you. `/stats-fanpage` (all modes) and `/auto-update-link` must always run their Facebook work in the OpenCode browser — never through MateLogin/CDP, another browser or synthesized data. `/tool-mate` modes `link-reel` and `post-reel` use the MateLogin profile CDP session for Facebook; `post-reel` also writes Status through the logged-in OpenCode browser Sheets tab. The Argolink image key lives on fbtool.site and is shared by every machine.
 
 ### OpenCode slash menu
 
@@ -44,7 +44,8 @@ The installer is idempotent: it only writes files whose content changed. `/stats
 - `/stats-fanpage: mode: check-name` — measure and verify Fanpage names.
 - `/stats-fanpage: mode: auto-link` — measure, then publish stories for `☣️` Reels and write the part-2 link into the `Link Mới` column.
 - `/auto-update-link` — update Linked markers for stored ☣️ Reels.
-- `/tool-mate: mode: link-reel` — comment the stored Sheet `FULL TITLE` link on eligible ☣️ Reels through MateLogin, then update Linked markers once. Uses bundled `scripts/tool-mate.js` (`plan`, `comment`, `finalize`). Modes `post-reel` and `reup-reel` (not defined yet) require `folder_video`.
+- `/tool-mate: mode: link-reel` — comment the stored Sheet `FULL TITLE` link on eligible ☣️ Reels through MateLogin, then update Linked markers once. Uses bundled `scripts/tool-mate.js` (`plan`, `comment`, `finalize`).
+- `/tool-mate: mode: post-reel` — create a Reel from eligible Sheet `Via`/`Story` rows + local videos in `folder_video`, through the relatively matched MateLogin profile (sequentially by Via), then change only `Status` to `Đang làm` in the Via sheet via the OpenCode browser. Uses `post-plan` and `post`. `mode: reup-reel` is not defined yet; both modes require `folder_video`.
 - `/setting: apiweb: ..., excel: ..., sheet: ..., keyproxy: ..., folder_video: ...` - store the profile configuration on fbtool.site (`keyproxy` = CloudSale API key used before opening MateLogin profiles to check a dead proxy and replace its origin IP, per `references/matelogin-proxy.md`; `folder_video` = optional absolute local folder path for downloaded videos, required by `/tool-mate` modes `post-reel` and `reup-reel`).
 - `/link-profile` — link another chat to an existing profile.
 
