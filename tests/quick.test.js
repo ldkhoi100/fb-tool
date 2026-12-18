@@ -530,6 +530,13 @@ test('tool-mate link-only finalization preserves measured values and updates onl
   }
 });
 
+test('link-only sealing preserves existing warning markers for skipped low-view reels', () => {
+  const raw = {schema: 'facebook_reel_stats', current: current([reel(1, '101', metric(14, '14'), '☣️')]), baselines: {full: null}, history: {full: []}, integrity: null};
+  const preserved = sealState(raw, {preserveLinked: true});
+  assert.equal(preserved.current.pages.p1.reels['101'].linked, '☣️');
+  assert.equal(sealState(raw).current.pages.p1.reels['101'].linked, '❌');
+});
+
 const {statsScopeFromInput, selectGridCards, sanitizePageName} = require('../scripts/page-grid-rules');
 
 test('discovery grid snapshot retains missing-ID Views without positional inheritance', () => {

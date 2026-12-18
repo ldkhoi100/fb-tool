@@ -172,12 +172,14 @@ function upgradeStateShape(state) {
   return {schema: state.schema, current: normalizeLegacyCurrent(state.current), baselines: {full: normalizeLegacyBaseline(sourceBaselines.full || sourceBaselines.views || null)}, history: {full: Array.isArray(history) ? history : []}, integrity: Object.hasOwn(state, 'integrity') ? state.integrity : null, ...(Object.hasOwn(state, 'runErrors') ? {runErrors: clone(state.runErrors)} : {}), ...(Object.hasOwn(state, 'statsScope') ? {statsScope: clone(state.statsScope)} : {})};
 }
 function calculatePayloadHash(state) { return crypto.createHash('sha256').update(JSON.stringify({schema: state.schema, current: state.current, baselines: state.baselines, history: state.history, ...(Object.hasOwn(state, 'runErrors') ? {runErrors: state.runErrors} : {}), ...(Object.hasOwn(state, 'statsScope') ? {statsScope: state.statsScope} : {})})).digest('hex'); }
-function sealState(input) {
+function sealState(input, options = {}) {
   const state = normalizeCompactMetricDisplays(upgradeStateShape(normalizeDeltaTexts(input)));
   if (!state.current) return {...state, integrity: null};
-  const {linkedMarkerForViews} = require('./report-rules');
-  for (const page of Object.values(state.current.pages || {})) for (const reel of Object.values(page.reels || {})) {
-    if (reel.linked === '❌' || reel.linked === '☣️') reel.linked = linkedMarkerForViews(reel.views);
+  if (!options.preserveLinked) {
+    const {linkedMarkerForViews} = require('./report-rules');
+    for (const page of Object.values(state.current.pages || {})) for (const reel of Object.values(page.reels || {})) {
+      if (reel.linked === '❌' || reel.linked === '☣️') reel.linked = linkedMarkerForViews(reel.views);
+    }
   }
   const payloadHash = calculatePayloadHash(state);
   return {...state, integrity: {runId: `${state.current.checkedAt}-${payloadHash.slice(0, 12)}`, payloadHash}};

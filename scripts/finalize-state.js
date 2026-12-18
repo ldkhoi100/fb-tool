@@ -125,7 +125,7 @@ function finalizeState({candidate: input, statePath, htmlPath, command, expected
   const accessErrors = reportAccessErrors(candidate);
   if (accessErrors.length) candidate.runErrors = accessErrors;
   else delete candidate.runErrors;
-  const state = validateState(sealState(candidate));
+  const state = validateState(sealState(candidate, {preserveLinked: command === '/auto-update-link' || command === '/tool-mate'}));
   const json = JSON.stringify(state, null, 2) + '\n';
   const {timestamp, ...deliveryPaths} = nextOutputPaths(baseStatePath, baseHtmlPath);
   const html = deliveryPaths.htmlPath ? require('./render-dashboard').buildVerifiedHtml(state) : null;
