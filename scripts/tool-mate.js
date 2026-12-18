@@ -478,6 +478,22 @@ async function runCommentFlow(plan, port, options = {}) {
     const closingSeed = (lines[lines.length - 1] || '').slice(-38);
     const slug = (fullTitle.match(/stories\/([a-z0-9-]+)/i) || [])[1] || '';
     const hasNext = /NEXT PART 2/i.test(fullTitle);
+    const existingCheckExpr = `(() => {
+      const arts = [...document.querySelectorAll('div[role="article"]')].map(a => (a.innerText || '').trim());
+      const empty = /Chưa có bình luận nào|Hãy là người đầu tiên bình luận|No comments yet/i.test(document.body.innerText || '');
+      const match = arts.find(t => t.includes(${JSON.stringify(titleSeed)}) && t.includes(${JSON.stringify(task.pageName)}) && (!${JSON.stringify(slug)} || t.includes(${JSON.stringify(slug)})));
+      return {ok: arts.length > 0 || empty, count: arts.length, match: !!match};
+    })()`;
+    let existing = null;
+    const existingDeadline = Date.now() + 2500;
+    while (Date.now() < existingDeadline) {
+      existing = await evaluate(existingCheckExpr);
+      if (existing?.ok) break;
+      await sleep(200);
+    }
+    if (existing?.match) {
+      return {ok: true, via: task.via, pageId: task.pageId, pageName: task.pageName, reelId: task.reelId, composerLabel: composer.label, alreadyCommented: true, beforeCount: existing.count, afterCount: existing.count, checks: {ok: true, existing: true, count: existing.count}};
+    }
     await assertNotCheckpoint('composer ' + task.reelId);
     await evaluate(`(() => { const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận/.test(e.getAttribute('aria-label') || '')); if (!el) return {ok:false}; el.focus(); const sel = window.getSelection(); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); sel.removeAllRanges(); sel.addRange(r); return {ok:true}; })()`);
     await client.call('Input.insertText', {text: fullTitle});
@@ -577,7 +593,7 @@ function resultSummary(result) {
   lines.push(`Đã bình luận ${results.length}/${result.taskCount ?? results.length + errors.length} Reel.`);
   if (results.length) {
     lines.push('Thành công:');
-    for (const item of results) lines.push(`- ${item.pageName} — Reel ${item.reelId} (Via ${item.via})`);
+    for (const item of results) lines.push(`- ${item.pageName} — Reel ${item.reelId} (Via ${item.via})${item.alreadyCommented ? ' [đã có bình luận phù hợp, không đăng lặp]' : ''}`);
   }
   if (errors.length) {
     lines.push('Lỗi / bỏ qua:');
