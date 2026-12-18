@@ -15,7 +15,7 @@ Show the fb-tool quick reference. Start the timer as usual, print the three tabl
 | `/stats-fanpage mode: auto-link` | Thống kê xong tự tạo ảnh + đăng truyện cho Reel ☣️ và ghi link phần 2 vào cột `Link Mới` | `/stats-fanpage mode: auto-link` |
 | `/auto-update-link` | Rà các Reel ☣️ đã lưu, tìm link do Page đăng và đổi sang ✅. Không đo lại Views | `/auto-update-link` |
 | `/tool-mate: mode: link-reel` | Bình luận nội dung `FULL TITLE` cho từng Reel ☣️ theo Sheet `Via`/`Story` bằng profile MateLogin, rồi cập nhật báo cáo ☣️ → ✅ một lần cuối | `/tool-mate: mode: link-reel` |
-| `/tool-mate: mode: post-reel` | Đăng thước phim từ video trong `folder_video` theo Sheet `Via`/`Story` bằng profile MateLogin (tuần tự theo Via), rồi chỉ sửa cột `Status` thành `Đang làm` | `/tool-mate: mode: post-reel` |
+| `/tool-mate: mode: post-reel` | Đăng thước phim từ video trong `folder_video` theo Sheet `Via`/`Story` bằng profile MateLogin (tuần tự theo Via), rồi chỉ sửa cột `Status` thành `Đang làm`; kết quả báo dạng bảng gọn | `/tool-mate: mode: post-reel` |
 
 ## Mode `auto-link` cần gì
 

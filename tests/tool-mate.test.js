@@ -21,6 +21,7 @@ const {
   scanVideoFolder,
   buildPostReelTasks,
   createErrorRepeatGuard,
+  buildSheetStatusUpdates,
   postResultSummary,
   postToolMate,
 } = require('../scripts/tool-mate');
@@ -163,11 +164,14 @@ test('tool-mate result summary lists successes, failures and checkpoint stop', (
     results: [{via: 'Nicole Mendez', pageId: 'p1', pageName: 'Michael Joan', reelId: '101'}],
     errors: [{via: 'Nicole Mendez', pageId: 'p2', pageName: 'Nash Patricia', reelId: '201', code: 'COMMENT_ERROR', error: 'lỗi thử'}],
   });
-  assert.match(summary, /Đã bình luận 1\/2 Reel/);
-  assert.match(summary, /Michael Joan — Reel 101/);
-  assert.match(summary, /Nash Patricia — Reel 201.*lỗi thử/);
+  assert.match(summary, /\*\*Kết quả \/tool-mate: link-reel\*\*/);
+  assert.match(summary, /Đã bình luận: 1\/2 Reel · Lỗi: 1/);
+  assert.match(summary, /\| Page \| Via \| Reel \| Kết quả \|/);
+  assert.match(summary, /\| Michael Joan \| Nicole Mendez \| 101 \| ✅ Đã bình luận \|/);
+  assert.match(summary, /\| Nash Patricia \| Nicole Mendez \| 201 \| ❌ lỗi thử \|/);
   const stopped = resultSummary({taskCount: 2, results: [], errors: [], stopped: {reason: 'checkpoint', pageName: 'Michael Joan'}});
   assert.match(stopped, /Đã dừng: checkpoint/);
+  assert.match(stopped, /\| - \| - \| - \| Không có Reel nào được bình luận \|/);
 });
 
 test('tool-mate comment requires --via when a plan contains multiple Vias', async () => {
@@ -328,10 +332,29 @@ test('tool-mate post-reel stops when the same page error repeats a second time',
     errors: [{pageName: 'Page B', via: 'Via A', idStory: '211', code: 'UPLOAD_FAILED', error: 'upload lỗi'}],
     stopped: {reason: 'repeated_error', code: 'UPLOAD_FAILED', signature: 'UPLOAD_FAILED', pageName: 'Page C', message: 'upload lỗi lần 2'},
   });
-  assert.match(summary, /Đã đăng 1\/3 thước phim/);
-  assert.match(summary, /Page A — STT 210/);
-  assert.match(summary, /Page B — STT 211.*upload lỗi/);
+  assert.match(summary, /\*\*Kết quả \/tool-mate: post-reel\*\*/);
+  assert.match(summary, /Đã đăng: 1\/3 · Lỗi: 1/);
+  assert.match(summary, /\| Page \| Via \| STT \| Kết quả \|/);
+  assert.match(summary, /\| Page A \| Via A \| 210 \| ✅ Đã đăng \|/);
+  assert.match(summary, /\| Page B \| Via A \| 211 \| ❌ upload lỗi \|/);
   assert.match(summary, /lỗi lặp lại lần 2/);
+  const uncertain = postResultSummary({
+    taskCount: 2,
+    results: [{pageName: 'Page A', via: 'Via A', idStory: '210'}],
+    errors: [{pageName: 'Page B', via: 'Via A', idStory: '211', code: 'POST_TIMEOUT', error: 'Timed out | waiting\nfor confirmation'}],
+    stopped: {reason: 'uncertain_after_click', pageName: 'Page B'},
+  });
+  assert.match(uncertain, /Page B \| Via A \| 211 \| ❌ Timed out \\\| waiting for confirmation/);
+  assert.match(uncertain, /Đã dừng: chưa xác nhận sau khi bấm Đăng/);
+});
+
+test('tool-mate post-reel builds sheet status updates only from confirmed successes', () => {
+  const updates = buildSheetStatusUpdates([
+    {ok: true, dryRun: true, sheetRow: 54, stt: '53', idStory: '210', pageName: 'Michael Joan', via: 'Nicole Mendez'},
+    {ok: true, sheetRow: 60, stt: '59', idStory: '212', pageName: 'Page B', via: 'Mỹ Lan', descriptionTrimmed: true},
+    {ok: false, sheetRow: 61, stt: '60', idStory: '213', pageName: 'Page C', via: 'Mỹ Lan'},
+  ]);
+  assert.deepEqual(updates, [{sheetRow: 60, stt: '59', idStory: '212', pageName: 'Page B', via: 'Mỹ Lan', status: 'Đang làm'}]);
 });
 
 test('tool-mate post requires --via for multi-Via plans and skips CDP for zero tasks', async () => {
@@ -349,6 +372,7 @@ test('tool-mate post requires --via for multi-Via plans and skips CDP for zero t
     assert.equal(empty.ok, true);
     assert.equal(empty.taskCount, 0);
     assert.deepEqual(empty.results, []);
+    assert.deepEqual(empty.sheetUpdates, []);
   } finally {
     fs.rmSync(dir, {recursive: true, force: true});
   }
