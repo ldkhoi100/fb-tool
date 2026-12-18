@@ -558,8 +558,8 @@ async function createPageDriver(port, tabUrlPart = '') {
   if (!target?.webSocketDebuggerUrl) throw new Error('No Facebook page target found on CDP port ' + port);
   const client = new CdpClient(target.webSocketDebuggerUrl);
   await client.connect();
-  const evaluate = async expression => {
-    const result = await client.call('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true});
+  const evaluate = async (expression, timeoutMs) => {
+    const result = await client.call('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true}, timeoutMs);
     if (result.exceptionDetails) throw new Error('Page eval failed: ' + (result.exceptionDetails.exception?.description || result.exceptionDetails.text || 'unknown'));
     return result.result?.value;
   };
@@ -869,13 +869,50 @@ async function runPostFlow(tasks, port, options = {}) {
   let stopped = null;
 
   const fail = (code, message) => Object.assign(new Error(message), {code});
-  const waitStage = async (name, expression, timeoutMs, code, intervalMs = 200) => {
+  const waitStage = async (name, expression, timeoutMs, code, intervalMs = 60) => {
+    const end = Date.now() + timeoutMs;
+    let last = null;
+    while (Date.now() < end) {
+      const slice = Math.max(200, Math.min(5000, end - Date.now()));
+      const wrapped = `(async () => {
+        const check = () => { try { return (${expression}); } catch (error) { return {ok:false, error:String((error && error.message) || error)}; } };
+        const until = Date.now() + ${slice};
+        let value = check();
+        while (!(value && value.ok) && Date.now() < until) {
+          await new Promise(resolve => setTimeout(resolve, ${intervalMs}));
+          value = check();
+        }
+        return value;
+      })()`;
+      try {
+        const result = await evaluate(wrapped, slice + 3000);
+        last = result;
+        if (result?.ok) return result;
+      } catch (error) {
+        if (error.code === 'CHECKPOINT') throw error;
+        last = {ok: false, error: String(error.message || error)};
+      }
+    }
     try {
-      return await waitFor(name, expression, timeoutMs, intervalMs);
+      const info = await evaluate(`({url: location.href, text: (document.body && document.body.innerText || '').slice(0, 5000)})`);
+      if (isCheckpointPage(info?.url, info?.text)) throw fail('CHECKPOINT', 'Checkpoint/security verification detected while waiting for ' + name);
     } catch (error) {
       if (error.code === 'CHECKPOINT') throw error;
-      throw fail(code, error.message || String(error));
     }
+    throw fail(code, 'Timeout waiting for ' + name + ': ' + JSON.stringify(last));
+  };
+  const clickButtonDom = async (task, label, code) => {
+    await waitStage('enabled ' + label + ' ' + task.pageName, `(() => { const s = ${buttonStateExpression(label)}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 15000, code);
+    const clicked = await evaluate(`(() => {
+      ${VIS}
+      const matches = [...document.querySelectorAll('button,[role="button"]')].filter(visible).filter(el => ((el.getAttribute('aria-label') || '') === ${JSON.stringify(label)} || ((el.innerText || el.textContent || '') + '').trim() === ${JSON.stringify(label)}));
+      const btn = matches.find(el => !(el.getAttribute('aria-disabled') === 'true' || el.disabled === true));
+      if (!btn) return {ok:false};
+      try { btn.scrollIntoView({block:'center', inline:'center'}); btn.click(); } catch (error) { return {ok:false, error:String(error)}; }
+      return {ok:true, text:(btn.innerText || btn.textContent || '').trim().slice(0,80)};
+    })()`);
+    if (!clicked?.ok) throw fail(code, 'Could not click ' + label + ' for ' + task.pageName);
+    return clicked;
   };
   const buttonStateExpression = label => `(() => {
     ${VIS}
@@ -946,22 +983,22 @@ async function runPostFlow(tasks, port, options = {}) {
     let state = await waitStage('AI label switch ' + task.pageName, switchExpr, 15000, 'AI_LABEL_NOT_FOUND');
     if (state.checked) return true;
     const pollChecked = async timeoutMs => {
-      const end = Date.now() + timeoutMs;
-      let current = state;
-      while (Date.now() < end) {
-        current = await evaluate(switchExpr);
-        if (current?.ok && current.checked) return current;
-        await sleep(100);
+      try {
+        const result = await waitStage('AI label checked ' + task.pageName, `(() => { const s = ${switchExpr}; return {ok: !!(s && s.ok && s.checked), checked: !!(s && s.checked), state: s}; })()`, timeoutMs, 'AI_LABEL_NOT_TICKED', 60);
+        return result.state;
+      } catch (error) {
+        if (error.code === 'CHECKPOINT') throw error;
+        return {ok: true, checked: false};
       }
-      return current;
     };
-    if (state.rect && state.rect.w > 0 && state.rect.h > 0) {
-      await clickPoint(state.rect.x, state.rect.y);
-      state = await pollChecked(2500);
-    }
+    const domToggled = await evaluate(`(() => { const matchesLabel = e => /Thêm nhãn AI|AI label/i.test((e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || '')); const el = [...document.querySelectorAll('div[role="switch"],input[role="switch"],[role="switch"]')].find(matchesLabel); if (!el) return false; const inp = el.matches && el.matches('input') ? el : el.querySelector && el.querySelector('input[role="switch"],input[type="checkbox"]'); if (inp) inp.click(); else el.click(); return true; })()`);
+    if (domToggled) state = await pollChecked(2500);
     if (!state?.ok || !state.checked) {
-      const toggled = await evaluate(`(() => { const matchesLabel = e => /Thêm nhãn AI|AI label/i.test((e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || '')); const el = [...document.querySelectorAll('div[role="switch"],input[role="switch"],[role="switch"]')].find(matchesLabel); if (!el) return false; const inp = el.matches && el.matches('input') ? el : el.querySelector && el.querySelector('input[role="switch"],input[type="checkbox"]'); if (inp) inp.click(); else el.click(); return true; })()`);
-      if (toggled) state = await pollChecked(2000);
+      state = await evaluate(switchExpr);
+      if (state?.ok && state.rect && state.rect.w > 0 && state.rect.h > 0) {
+        await clickPoint(state.rect.x, state.rect.y);
+        state = await pollChecked(2500);
+      }
     }
     if (!state?.ok || !state.checked) throw fail('AI_LABEL_NOT_TICKED', 'Could not tick Thêm nhãn AI for ' + task.pageName);
     return true;
@@ -985,19 +1022,36 @@ async function runPostFlow(tasks, port, options = {}) {
     const started = Date.now();
     let last = null;
     while (Date.now() - started < 90000) {
-      await sleep(250);
-      const info = await evaluate(`(() => {
+      const slice = Math.max(300, Math.min(4000, 90000 - (Date.now() - started)));
+      const info = await evaluate(`(async () => {
         ${VIS}
-        const body = document.body.innerText || '';
-        const statusTexts = [...document.querySelectorAll('[role="status"],[role="alert"],[aria-live]')].filter(visible).map(e => (e.innerText || e.textContent || '').trim()).filter(Boolean);
-        const toastLines = body.split('\\n').map(x => x.trim()).filter(Boolean).filter(x => /thước phim của bạn.*(xử lý|đăng|hiển thị|chia sẻ)|đang xử lý thước phim|reel.*(processing|posted|shared)/i.test(x));
-        const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(visible);
-        const dialogError = dialogs.map(d => (d.innerText || '').split('\\n').map(x => x.trim()).filter(Boolean)).flat().find(x => /không thể đăng|không thành công|đã xảy ra lỗi|vui lòng thử lại|trạng thái không được dài hơn|something went wrong|couldn't post|unable to post/i.test(x)) || statusTexts.find(t => /không thể đăng|không thành công|đã xảy ra lỗi|vui lòng thử lại|trạng thái không được dài hơn|something went wrong|couldn't post|unable to post/i.test(t)) || '';
-        const postBtn = [...document.querySelectorAll('button,[role="button"]')].filter(visible).find(el => ((el.getAttribute('aria-label') || '') === 'Đăng' || ((el.innerText || el.textContent || '') + '').trim() === 'Đăng'));
-        const descBox = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim/i.test(e.getAttribute('aria-label') || ''));
-        const editorDialog = dialogs.some(d => /Tạo thước phim|Cài đặt thước phim/i.test(d.innerText || ''));
-        return {url: location.href, statusTexts: statusTexts.slice(0, 8), toastLines: toastLines.slice(0, 5), dialogError, editorOpen: !!postBtn || !!descBox || editorDialog, bodySnippet: body.slice(0, 1200)};
-      })()`).catch(error => ({error: String(error.message || error)}));
+        const preUrl = ${JSON.stringify(preClickUrl)};
+        const startedAt = ${started};
+        const probe = () => {
+          const body = document.body.innerText || '';
+          const statusTexts = [...document.querySelectorAll('[role="status"],[role="alert"],[aria-live]')].filter(visible).map(e => (e.innerText || e.textContent || '').trim()).filter(Boolean);
+          const toastLines = body.split('\\n').map(x => x.trim()).filter(Boolean).filter(x => /thước phim của bạn.*(xử lý|đăng|hiển thị|chia sẻ)|đang xử lý thước phim|reel.*(processing|posted|shared)/i.test(x));
+          const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(visible);
+          const dialogError = dialogs.map(d => (d.innerText || '').split('\\n').map(x => x.trim()).filter(Boolean)).flat().find(x => /không thể đăng|không thành công|đã xảy ra lỗi|vui lòng thử lại|trạng thái không được dài hơn|something went wrong|couldn't post|unable to post/i.test(x)) || statusTexts.find(t => /không thể đăng|không thành công|đã xảy ra lỗi|vui lòng thử lại|trạng thái không được dài hơn|something went wrong|couldn't post|unable to post/i.test(t)) || '';
+          const postBtn = [...document.querySelectorAll('button,[role="button"]')].filter(visible).find(el => ((el.getAttribute('aria-label') || '') === 'Đăng' || ((el.innerText || el.textContent || '') + '').trim() === 'Đăng'));
+          const descBox = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim/i.test(e.getAttribute('aria-label') || ''));
+          const editorDialog = dialogs.some(d => /Tạo thước phim|Cài đặt thước phim/i.test(d.innerText || ''));
+          return {url: location.href, statusTexts: statusTexts.slice(0, 8), toastLines: toastLines.slice(0, 5), dialogError, editorOpen: !!postBtn || !!descBox || editorDialog, bodySnippet: body.slice(0, 1200)};
+        };
+        const done = info => {
+          if (info.dialogError || /\\/checkpoint(?:\\/|\\?|$)|xác minh bảo mật|security check/i.test(info.url + ' ' + info.bodySnippet)) return true;
+          if ((info.toastLines || []).length) return true;
+          if ((info.statusTexts || []).some(t => /thước phim của bạn|đang xử lý|đã đăng|đã hiển thị|đã chia sẻ|being processed|processing|posted|shared/i.test(t))) return true;
+          return Date.now() - startedAt > 500 && (!info.editorOpen || info.url !== preUrl);
+        };
+        const until = Date.now() + ${slice};
+        let info = probe();
+        while (!done(info) && Date.now() < until) {
+          await new Promise(resolve => setTimeout(resolve, 60));
+          info = probe();
+        }
+        return info;
+      })()`, slice + 3000).catch(error => ({error: String(error.message || error)}));
       last = info;
       if (info && !info.error) {
         if (isCheckpointPage(info.url, info.bodySnippet)) throw fail('CHECKPOINT', 'Checkpoint/security verification detected after posting ' + task.pageName);
@@ -1007,6 +1061,8 @@ async function runPostFlow(tasks, port, options = {}) {
         if ((!info.editorOpen || info.url !== preClickUrl) && Date.now() - started > 500) {
           return {by: info.url !== preClickUrl ? 'url_change' : 'editor_closed', text: '', url: info.url, elapsedMs: Date.now() - started};
         }
+      } else {
+        await sleep(100);
       }
     }
     const timeoutError = fail('POST_TIMEOUT', 'Timed out waiting for post confirmation for ' + task.pageName + ': ' + JSON.stringify(last));
@@ -1046,26 +1102,23 @@ async function runPostFlow(tasks, port, options = {}) {
         if (disabled) return {ok:false, disabled:true};
         const desc = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim/i.test(e.getAttribute('aria-label') || ''));
         return {ok:true, hasDescription: !!desc, url: location.href};
-      })()`, 180000, 'UPLOAD_FAILED', 150);
+      })()`, 180000, 'UPLOAD_FAILED', 60);
       let uiVariant;
       if (uploaded.hasDescription) uiVariant = 'ui1';
       else if (/\/reel\/\d+/i.test(uploaded.url || '')) uiVariant = 'ui2';
       else {
         let late = null;
-        try { late = await waitFor('UI description box grace ' + task.pageName, descriptionStateExpression, 1200, 100); } catch (error) { if (error.code === 'CHECKPOINT') throw error; }
+        try { late = await waitStage('UI description box grace ' + task.pageName, descriptionStateExpression, 1200, 'UPLOAD_FAILED', 60); } catch (error) { if (error.code === 'CHECKPOINT') throw error; }
         uiVariant = late?.ok ? 'ui1' : 'ui2';
       }
       if (uiVariant === 'ui1') {
         await fillDescription(task);
-        const next = await waitStage('next button ' + task.pageName, `(() => { const s = ${buttonStateExpression('Tiếp')}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 15000, 'NEXT_BUTTON_NOT_FOUND');
-        await clickPoint(next.state.x, next.state.y);
+        await clickButtonDom(task, 'Tiếp', 'NEXT_BUTTON_NOT_FOUND');
         await waitStage('share settings ' + task.pageName, `(() => { ${VIS} const buttons = [...document.querySelectorAll('button,[role="button"]')].filter(visible); const audience = buttons.some(e => /Đối tượng của bài viết/.test(e.innerText || e.textContent || '')); const post = buttons.some(e => ((e.getAttribute('aria-label') || '') === 'Đăng' || ((e.innerText || e.textContent || '') + '').trim() === 'Đăng')); return {ok: audience && post}; })()`, 20000, 'SCREEN_TRANSITION_TIMEOUT');
       } else {
-        const firstNext = await waitStage('next button 1 ' + task.pageName, `(() => { const s = ${buttonStateExpression('Tiếp')}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 15000, 'NEXT_BUTTON_NOT_FOUND');
-        await clickPoint(firstNext.state.x, firstNext.state.y);
+        await clickButtonDom(task, 'Tiếp', 'NEXT_BUTTON_NOT_FOUND');
         await waitStage('edit screen ' + task.pageName, `(() => { ${VIS} const body = document.body.innerText || ''; const next = [...document.querySelectorAll('button,[role="button"]')].filter(visible).find(el => ((el.getAttribute('aria-label') || '') === 'Tiếp' || ((el.innerText || el.textContent || '') + '').trim() === 'Tiếp')); return {ok: /Thu ngắn video|Chỉnh sửa thước phim/i.test(body) && !!next && !(next.getAttribute('aria-disabled') === 'true' || next.disabled === true)}; })()`, 30000, 'SCREEN_TRANSITION_TIMEOUT');
-        const secondNext = await waitStage('next button 2 ' + task.pageName, `(() => { const s = ${buttonStateExpression('Tiếp')}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 15000, 'NEXT_BUTTON_NOT_FOUND');
-        await clickPoint(secondNext.state.x, secondNext.state.y);
+        await clickButtonDom(task, 'Tiếp', 'NEXT_BUTTON_NOT_FOUND');
         await waitStage('settings screen ' + task.pageName, `(() => { const d = ${descriptionStateExpression}; return {ok: !!d.ok}; })()`, 30000, 'SCREEN_TRANSITION_TIMEOUT');
         await fillDescription(task);
         await waitStage('post settings ' + task.pageName, `(() => { ${VIS} const post = [...document.querySelectorAll('button,[role="button"]')].filter(visible).some(e => ((e.getAttribute('aria-label') || '') === 'Đăng' || ((e.innerText || e.textContent || '') + '').trim() === 'Đăng')); const ai = [...document.querySelectorAll('[role="switch"]')].some(e => /Thêm nhãn AI|AI label/i.test((e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || ''))); return {ok: post && ai}; })()`, 15000, 'SCREEN_TRANSITION_TIMEOUT');

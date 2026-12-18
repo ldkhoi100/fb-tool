@@ -90,6 +90,12 @@ For `link-reel` details, see below. `plan`/`comment`/`finalize` behavior is unch
 - If Part 1 alone fits with the CTA, use it unchanged (minus `PART 1:` label).
 - If too long, shorten **automatically** while preserving every dialogue sentence/paragraph in Part 1 in full (any paragraph containing double-quote speech marks `“ ” " « »`) and the full CTA. Select narrative paragraphs that fit the remaining budget, keeping original order and `\n\n` paragraph breaks: priority = first paragraph, last paragraph, paragraph right before a dialogue paragraph, paragraph right after dialogue, then remaining order. Never cut inside a dialogue paragraph. If CTA + all dialogue cannot fit, or Part 1/CTA is empty → page error (`DESCRIPTION_TOO_LONG`/`DESCRIPTION_EMPTY`), report and continue to next page. The bundled `post-plan` builds this description once per task; `post` only inserts it.
 
+### CDP vs DOM choices
+
+- **MateLogin CDP low-level actions (trusted):** WebSocket connection; `Page.navigate`; `DOM.setFileInputFiles` upload; `Input.insertText` into the focused description editor; final **`Đăng`** click (`Input.dispatchMouseEvent`, exactly once, never retried); `Escape`; existing shared page-switch clicks/search typing.
+- **In-page DOM JS (`Runtime.evaluate`):** all reads/checks (checkpoint, URL, text, button states, audience, AI switch, description verification, post-confirmation probe); in-page polling waits (a Promise loop inside the page every ~60ms) instead of repeated Node↔CDP round-trips; DOM `.click()` for non-submit buttons (`Tiếp`, AI label switch with checked-state verification, fallback to trusted click if state does not change); focus/select the description box before `Input.insertText`; pre-submit validation scan. This keeps upload/navigation/text/final-submit trusted while removing most click/poll latency (measured dry-run UI 2 through pre-submit ~2.8s).
+- **OpenCode browser DOM tools:** Sheet `Status` updates stay in the logged-in OpenCode browser tab, with snapshot refs reused per Via and one gviz verification per Via.
+
 ### Run flow
 
 1. **Group by Via and process strictly sequentially** in plan `groups` order (first appearance in the sheet). Finish every page of one Via before moving to the next; check proxy/launch the Via's MateLogin profile once (per `matelogin-proxy.md`: 3 checks; dead → CloudSale `check-replace-ip` then 2 checks; still dead → record errors for its pages, do not open, continue next Via unless the repeated-error rule stops the run).
