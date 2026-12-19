@@ -5,13 +5,13 @@ description: Manage fbtool.site profiles with /set-username, /setting, /link-pro
 
 # FB Tool
 
-Version: **1.95**.
+Version: **1.96**.
 
 ## Commands
 
 - `/set-username: USERNAME` — register or rename the active profile and move its stored data. Read [slash/set-username.md](slash/set-username.md).
 - `/setting` — store profile settings on fbtool.site: `apiweb`, `excel` (Google Sheets link; fixed tabs `Story` and `Via`, no `sheet` field), `keyproxy`, `folder_video`, `sheet_webhook`, `sheet_secret` (`auto` generates a secret once). Bare `/setting` opens the field-by-field form; setting a new non-empty `sheet_secret` also sends the clickable `<CONVERSATION>/apps-script-webhook.gs` file to copy into Apps Script. Read [slash/setting.md](slash/setting.md).
-- `/stats-fanpage` — measure Followers and Views for supplied Page links or the stored stats scope. Modes: `active-status` (measure the unique Pages whose `Via.Status = Đang làm` in the stored `excel` sheet, ignoring supplied Page links), `auto-link` (after measurement, publish stories for `☣️` Reels using `/setting`). Multiple modes may appear in one invocation and run in listed order; read [slash/stats-fanpage.md](slash/stats-fanpage.md) and, for auto-link, [references/auto-link-publishing.md](references/auto-link-publishing.md).
+- `/stats-fanpage` — measure Followers and Views for supplied Page links or the stored stats scope. Modes: `active-status` (measure the unique Pages whose `Via.Status = Đang làm` in the stored `excel` sheet, ignoring supplied Page links), `auto-link` (after measurement, publish stories for `☣️` Reels using `/setting`). Multiple modes may appear in one invocation and run in listed order; read [slash/stats-fanpage.md](slash/stats-fanpage.md), [references/stats-code-mode-runner.md](references/stats-code-mode-runner.md) for Code Mode, and, for auto-link, [references/auto-link-publishing.md](references/auto-link-publishing.md).
 - `/auto-update-link` — read [slash/auto-update-link.md](slash/auto-update-link.md).
 - `/tool-mate` — `mode: link-reel` comments the stored Sheet link on eligible `☣️` Reels; `mode: post-reel` creates Reels from eligible Sheet `Via`/`Story` rows plus local `folder_video` videos via the matched MateLogin profile, then sets `Via.Status = Đang làm` through the Apps Script webhook; `mode: reup-reel` is not implemented (report and stop); missing/other mode stops. Multiple modes may appear in one invocation and execute sequentially in listed order. Read [slash/tool-mate.md](slash/tool-mate.md).
 - `/link-profile USERNAME <chat-link | opencode:SESSION_ID>` — link request/approval workflow in [references/profiles.md](references/profiles.md).

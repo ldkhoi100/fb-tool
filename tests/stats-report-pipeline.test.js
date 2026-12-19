@@ -12,6 +12,7 @@ const {sealState, validateState, baselineFromCurrent, toDashboard} = require('..
 const {verifyHtmlState} = require('../scripts/render-dashboard');
 const {statsScopeFromInput} = require('../scripts/page-grid-rules');
 const {extractActiveStatusPages, loadActiveStatusPages} = require('../scripts/stats-active-pages');
+const {parseFacebookReelCount} = require('../assets/stats-code-reader');
 const at = '2026-11-09T10:00:00.000Z', later = '2026-11-09T11:00:00.000Z';
 const empty = () => JSON.parse(fs.readFileSync(path.join(__dirname, '../assets/facebook-stats-data-template.json'), 'utf8'));
 const scope = () => statsScopeFromInput(later, ['101', '202'].map(id => ({pageId: id, name: `Page ${id}`, url: `https://www.facebook.com/profile.php?id=${id}`})));
@@ -289,4 +290,181 @@ test('stats active-status reads Via rows with Status Dang lam, deduplicates Page
     assert.deepEqual(output.pages.map(page => page.pageId), ['101', '303', '404']);
     assert.equal(output.skipped.length, 1);
   } finally { fs.rmSync(dir, {recursive:true, force:true}); }
+});
+
+const statsReaderSource = fs.readFileSync(path.join(__dirname, '../assets/stats-code-reader.js'), 'utf8');
+function loadRunnerTemplate(values) {
+  let code = fs.readFileSync(path.join(__dirname, '../assets/stats-code-runner.js'), 'utf8');
+  for (const [token, value] of Object.entries(values)) {
+    code = code.split('__FB_TOOL_' + token + '__').join(JSON.stringify(value));
+  }
+  assert.doesNotMatch(code, /__FB_TOOL_[A-Z_]+__/);
+  return new (Object.getPrototypeOf(async function () {}).constructor)('tools', 'fetch', code);
+}
+function codeModeGridBrowser(byPage) {
+  const calls = [];
+  const downloads = [];
+  const browser = {
+    wait: async params => {
+      calls.push({method:'wait', ...params});
+      if (Number.isFinite(params.delayMs) && params.delayMs > 0) await new Promise(resolve => setTimeout(resolve, Math.min(params.delayMs, 2)));
+      return {met:true};
+    },
+    navigate: async params => { calls.push({method:'navigate', ...params}); return {loading:false}; },
+    evaluate: async ({tabID, script}) => {
+      if (script.includes('new Blob')) {
+        const filenameMatch = script.match(/a\.download = ("(?:\\.|[^"\\])*")/);
+        const dataMatch = script.match(/const data = ("(?:\\.|[^"\\])*");/);
+        if (!filenameMatch || !dataMatch) throw new Error('Mock download script missing data/filename');
+        const filename = JSON.parse(filenameMatch[1]);
+        const payload = JSON.parse(JSON.parse(dataMatch[1]));
+        downloads.push({filename, payload});
+        calls.push({method:'evaluate', tabID, kind:'download'});
+        return {value:{ok:true, bytes:JSON.stringify(payload).length, filename}};
+      }
+      calls.push({method:'evaluate', tabID, kind:'reader', bytes:script.length});
+      const match = script.match(/"pageId":"(\d+)"/);
+      if (!match) throw new Error('Mock reader script has no pageId');
+      const list = byPage[match[1]];
+      const next = Array.isArray(list) ? (list.length > 1 ? list.shift() : list[0]) : list;
+      if (typeof next === 'function') return {value: next(match[1])};
+      return {value: next};
+    },
+    files: {
+      list: async () => ({files: downloads.map((download, index) => ({id:'file-' + index, name:download.filename, bytes:JSON.stringify(download.payload).length}))}),
+      get: async ({fileID}) => {
+        const index = Number(String(fileID).split('-')[1]);
+        const download = downloads[index];
+        if (!download) throw new Error('Unknown mock download ' + fileID);
+        return {files:[{id:fileID, name:download.filename, path:'C:/tmp/' + download.filename}]};
+      },
+    },
+  };
+  return {browser, calls, downloads};
+}
+function gridSnap(pageName, cards, extra = {}) {
+  const observedAt = extra.observedAt || '2026-12-19T01:00:00.000Z';
+  return {
+    pageName,
+    followers: 7,
+    cards: cards.map((views, index) => ({id: String(Number(extra.baseId || 10000) + index), url: 'https://www.facebook.com/reel/' + (Number(extra.baseId || 10000) + index), views, viewsText: String(views), observedAt, slot:index + 1, domOrder:index})),
+    observedAt,
+    explicitEmpty: false,
+    gridConfirmed: true,
+    pendingNextReel: false,
+    unavailableMessage: '',
+    accessBlockMessage: '',
+    checkpointMessage: '',
+    identityMismatch: false,
+    ...extra,
+  };
+}
+async function runTemplate(values, browser, fetchResponder = null) {
+  const code = loadRunnerTemplate(values);
+  const fetchCalls = [];
+  const fakeFetch = async (url) => {
+    fetchCalls.push(url);
+    if (fetchResponder) return fetchResponder(url);
+    return {ok:true, status:200, text:async () => statsReaderSource};
+  };
+  const tools = {browser};
+  const out = await code(tools, fakeFetch);
+  return {out, fetchCalls};
+}
+
+test('stats Code Mode reader parses Vietnamese counts and packaged runner runs complete pages', async () => {
+  assert.equal(parseFacebookReelCount('5,1K'), 5100);
+  assert.equal(parseFacebookReelCount('1,2T'), 1200000);
+  assert.equal(parseFacebookReelCount('0'), 0);
+  assert.equal(parseFacebookReelCount('1 triệu'), 1000000);
+  assert.equal(parseFacebookReelCount('bad'), null);
+  const pages = [
+    {pageId:'101', name:'Page A', url:'https://www.facebook.com/SomePage/'},
+    {pageId:'202', name:'Page B', url:'https://www.facebook.com/profile.php?id=202'},
+  ];
+  const mock = codeModeGridBrowser({
+    '101': gridSnap('Page A', [28], {baseId:10100}),
+    '202': gridSnap('Page B', [1, 2, 3, 4, 5], {followers:null, baseId:10200}),
+  });
+  const rules = {reelsPerPage:5, reelCardScanLimit:12, statsActionPauseMs:600, statsZeroGridWaitMs:2000, gridOperationTimeoutMs:10000};
+  const {out, fetchCalls} = await runTemplate({TAB_ID:'tab-fb', PAGES_JSON:pages, SOURCE_RUN_ID:'previous-run', RULES_JSON:rules}, mock.browser);
+  assert.equal(out.ok, true);
+  assert.match(fetchCalls[0], /raw\.githubusercontent\.com.*assets\/stats-code-reader\.js/);
+  assert.equal(out.metadata.command, '/stats-fanpage');
+  assert.equal(out.metadata.sourceRunId, 'previous-run');
+  assert.deepEqual(out.metadata.scope, ['101', '202']);
+  assert.deepEqual(out.metadata.pages, {
+    '101':{name:'Page A', url:'https://www.facebook.com/SomePage/'},
+    '202':{name:'Page B', url:'https://www.facebook.com/profile.php?id=202'},
+  });
+  assert.equal(mock.downloads.length, 1);
+  const payload = mock.downloads[0].payload;
+  assert.equal(payload.results.length, 2);
+  assert.equal(payload.results[0].reason, 'short-grid-unconfirmed');
+  assert.equal(payload.results[0].cards[0].views, 28);
+  assert.equal(payload.results[0].cards[0].viewsText, '28');
+  assert.equal(Object.hasOwn(payload.results[1], 'reason'), false);
+  assert.equal(payload.results[1].cards.length, 5);
+  assert.equal(payload.results[1].followers, null);
+  assert.deepEqual(mock.calls.filter(call => call.method === 'navigate').map(call => call.url), [
+    'https://www.facebook.com/profile.php?id=101&sk=reels_tab',
+    'https://www.facebook.com/profile.php?id=202&sk=reels_tab',
+  ]);
+  assert.equal(mock.calls.filter(call => call.method === 'wait' && call.delayMs === 600).length, 2);
+  assert.equal(mock.calls.filter(call => call.method === 'wait' && call.selector === '[role="main"]').length, 2);
+  assert.equal(mock.calls.filter(call => call.method === 'evaluate' && call.kind === 'reader').length, 2);
+  assert.equal(out.summary.viewsSubtotal, 28 + 15);
+  assert.match(out.batch.path, /^C:\/tmp\/fb-tool-stats-batch-\d+\.json$/);
+  assert.equal(out.batch.filename, mock.downloads[0].filename);
+});
+
+test('stats Code Mode runner handles reader fallback, empty/unavailable, zero-grid reread and access-block stop', async () => {
+  const readerSource = fs.readFileSync(path.join(__dirname, '../assets/stats-code-reader.js'), 'utf8');
+  const fallbackFetch = async url => url.includes('cdn.jsdelivr.net')
+    ? {ok:true, status:200, text:async () => readerSource}
+    : {ok:false, status:503, text:async () => 'unavailable'};
+  const fallbackMock = codeModeGridBrowser({'101':gridSnap('Fallback Page',[4],{baseId:10100})});
+  const rulesOff = {reelsPerPage:5, reelCardScanLimit:12, statsActionPauseMs:0, statsZeroGridWaitMs:8, gridOperationTimeoutMs:1000};
+  const fallback = await runTemplate({TAB_ID:'tab-fb', PAGES_JSON:[{pageId:'101', name:'Fallback Page', url:'https://www.facebook.com/profile.php?id=101'}], SOURCE_RUN_ID:'prev', RULES_JSON:rulesOff}, fallbackMock.browser, fallbackFetch);
+  assert.equal(fallback.out.ok, true);
+  assert.equal(fallback.fetchCalls.length, 2);
+  assert.match(fallback.fetchCalls[1], /cdn\.jsdelivr\.net/);
+
+  const emptyMock = codeModeGridBrowser({'101': gridSnap('Empty Page', [], {explicitEmpty:true})});
+  const empty = await runTemplate({TAB_ID:'tab-fb', PAGES_JSON:[{pageId:'101', name:'Empty Page', url:'https://www.facebook.com/profile.php?id=101'}], SOURCE_RUN_ID:'prev', RULES_JSON:rulesOff}, emptyMock.browser);
+  assert.equal(empty.out.ok, true);
+  assert.equal(emptyMock.downloads[0].payload.results[0].reason, 'empty');
+  assert.equal(emptyMock.downloads[0].payload.results[0].cards.length, 0);
+
+  const hiddenMock = codeModeGridBrowser({'202': gridSnap('Hidden Page', [], {unavailableMessage:'Bạn hiện không xem được nội dung này'})});
+  const hidden = await runTemplate({TAB_ID:'tab-fb', PAGES_JSON:[{pageId:'202', name:'Hidden Page', url:'https://www.facebook.com/profile.php?id=202'}], SOURCE_RUN_ID:'prev', RULES_JSON:rulesOff}, hiddenMock.browser);
+  assert.equal(hidden.out.ok, true);
+  assert.equal(hiddenMock.downloads[0].payload.results[0].kind, 'skipped');
+  assert.equal(hiddenMock.downloads[0].payload.results[0].reason, 'unavailable');
+  assert.equal(hiddenMock.downloads[0].payload.results[0].message, 'Bạn hiện không xem được nội dung này');
+
+  const zeroMock = codeModeGridBrowser({
+    '303': [gridSnap('Slow Page', [], {explicitEmpty:false}), gridSnap('Slow Page', [9, 10], {baseId:30300})],
+  });
+  const slow = await runTemplate({TAB_ID:'tab-fb', PAGES_JSON:[{pageId:'303', name:'Slow Page', url:'https://www.facebook.com/profile.php?id=303'}], SOURCE_RUN_ID:'prev', RULES_JSON:rulesOff}, zeroMock.browser);
+  assert.equal(slow.out.ok, true);
+  assert.equal(zeroMock.downloads[0].payload.results[0].reason, 'short-grid-unconfirmed');
+  assert.equal(zeroMock.downloads[0].payload.results[0].cards.length, 2);
+  assert.equal(zeroMock.calls.filter(call => call.kind === 'reader').length, 2);
+
+  const stoppedMock = codeModeGridBrowser({
+    '404': gridSnap('Page One', [3], {baseId:40400}),
+    '505': gridSnap('Blocked Page', [], {accessBlockMessage:'Bạn tạm thời bị chặn'}),
+    '606': gridSnap('Never Visited', [4], {baseId:60600}),
+  });
+  const stopped = await runTemplate({TAB_ID:'tab-fb', PAGES_JSON:[
+    {pageId:'404', name:'Page One', url:'https://www.facebook.com/profile.php?id=404'},
+    {pageId:'505', name:'Blocked Page', url:'https://www.facebook.com/profile.php?id=505'},
+    {pageId:'606', name:'Never Visited', url:'https://www.facebook.com/profile.php?id=606'},
+  ], SOURCE_RUN_ID:'prev', RULES_JSON:rulesOff}, stoppedMock.browser);
+  assert.equal(stopped.out.ok, false);
+  assert.equal(stopped.out.stopped.code, 'ACCESS_BLOCK');
+  assert.deepEqual(stoppedMock.downloads[0].payload.results.map(result => result.page.pageId), ['404']);
+  assert.equal(stoppedMock.calls.filter(call => call.method === 'navigate').length, 2);
+  assert.equal(stopped.out.summary.skipped, 0);
 });

@@ -107,6 +107,23 @@ test('stats-fanpage exposes active-status and multi-mode ordering without check-
   assert.match(help, /Nhiều mode/);
 });
 
+test('stats Code Mode runner assets are packaged and referenced for every stats mode', () => {
+  const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const skill = read('SKILL.md'), stats = read('slash/stats-fanpage.md'), direct = read('references/direct-dom-reading.md'), pipeline = read('references/stats-pipeline.md');
+  const guide = read('references/stats-code-mode-runner.md');
+  const runner = read('assets/stats-code-runner.js'), reader = read('assets/stats-code-reader.js');
+  for (const text of [skill, stats, direct, pipeline]) assert.match(text, /stats-code-mode-runner\.md/);
+  assert.match(stats, /for \*\*every mode\*\*/);
+  assert.match(guide, /default, `active-status`, `auto-link`, and multi-mode/);
+  for (const token of ['__FB_TOOL_TAB_ID__', '__FB_TOOL_PAGES_JSON__', '__FB_TOOL_SOURCE_RUN_ID__', '__FB_TOOL_RULES_JSON__']) {
+    assert.ok(runner.includes(token));
+    assert.ok(guide.includes(token));
+  }
+  assert.match(runner, /assets\/stats-code-reader\.js/);
+  assert.match(reader, /function readStatsGrid\(args\)/);
+  assert.match(reader, /function parseFacebookReelCount\(value\)/);
+});
+
 test('measurement and link-scan commands always stay in the OpenCode browser', () => {
   const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   const skill = read('SKILL.md');
