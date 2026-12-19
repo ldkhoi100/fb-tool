@@ -492,6 +492,7 @@ test('tool-mate UI automation supports both Vietnamese and English Facebook inte
     'Bình luận', 'Comment', 'Đăng bình luận', 'Post comment',
     'Tạo thước phim', 'Create reel',
     'thước phim của bạn.*(xử lý', 'your reel.*(processing|posted|published|shared|ready|available)',
+    'checking for copyright', 'đang kiểm tra.{0,40}bản quyền', 'copyright check complete', 'COPYRIGHT_CHECK_TIMEOUT',
   ];
   for (const token of required) assert.ok(source.includes(token), 'missing bilingual UI token: ' + token);
 });

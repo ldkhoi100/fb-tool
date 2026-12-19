@@ -938,6 +938,13 @@ async function runPostFlow(tasks, port, options = {}) {
     const text = el.innerText || el.textContent || '';
     return {ok:true, length:text.length, empty:text.trim() === ''};
   })()`;
+  const copyrightCheckRegex = 'checking for copyright(?:ed)?(?: content)?|đang kiểm tra.{0,40}bản quyền';
+  const copyrightCheckDoneExpression = `(() => {
+    const body = document.body.innerText || '';
+    const re = new RegExp(${JSON.stringify(copyrightCheckRegex)}, 'i');
+    const checking = body.split('\\n').map(x => x.trim()).find(x => re.test(x)) || '';
+    return {ok: !checking, checking: checking.slice(0, 160)};
+  })()`;
 
   const fillDescription = async task => {
     await waitStage('description box ' + task.pageName, descriptionStateExpression, 20000, 'DESCRIPTION_BOX_NOT_FOUND');
@@ -1015,8 +1022,9 @@ async function runPostFlow(tasks, port, options = {}) {
   const postAndWait = async (task, uiVariant, preClickUrl, submission = {clicked: false}) => {
     const postLabels = ['Đăng', 'Post', 'Publish'];
     const postState = await waitStage('post button ' + task.pageName, buttonStateExpression(postLabels), 15000, 'POST_BUTTON_NOT_FOUND');
+    await waitStage('copyright check complete ' + task.pageName, copyrightCheckDoneExpression, 180000, 'COPYRIGHT_CHECK_TIMEOUT', 150);
     if (postState.disabled) {
-      await waitStage('enabled post button ' + task.pageName, `(() => { const s = ${buttonStateExpression(postLabels)}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 10000, 'POST_BUTTON_NOT_FOUND');
+      await waitStage('enabled post button ' + task.pageName, `(() => { const s = ${buttonStateExpression(postLabels)}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 15000, 'POST_BUTTON_NOT_FOUND');
     }
     const ready = await evaluate(buttonStateExpression(postLabels));
     if (!ready?.ok || ready.disabled) throw fail('POST_BUTTON_NOT_FOUND', 'Post button is not enabled for ' + task.pageName);
