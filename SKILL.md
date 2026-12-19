@@ -5,14 +5,14 @@ description: Manage fbtool.site profiles with /set-username, /setting, /link-pro
 
 # FB Tool
 
-Version: **1.107**.
+Version: **1.108**.
 
 ## Commands
 
 - `/set-username: USERNAME` — register or rename the active profile and move its stored data. Read [slash/set-username.md](slash/set-username.md).
 - `/setting` — store profile settings on fbtool.site: `apiweb`, `excel` (Google Sheets link; fixed tabs `Story` and `Via`, no `sheet` field), `keyproxy`, `folder_video`, `sheet_webhook`, `sheet_secret` (`auto` generates a secret once). Bare `/setting` opens the field-by-field form; setting a new non-empty `sheet_secret` also sends the clickable `<CONVERSATION>/apps-script-webhook.gs` file to copy into Apps Script. Read [slash/setting.md](slash/setting.md).
 - `/stats-fanpage` - measure Followers and Views for supplied Page links or the stored stats scope. Modes: `active-status` (measure the unique Pages whose `Via.Status = Đang làm` in the stored `excel` sheet, ignoring supplied Page links), `auto-link` (after measurement, resolve each ☣️ Reel's Page via `Via.Name page` -> numeric `Id Story` -> `Story.STT`, then publish stories using `/setting`). Multiple modes may appear in one invocation and run in listed order; read [slash/stats-fanpage.md](slash/stats-fanpage.md), [references/stats-code-mode-runner.md](references/stats-code-mode-runner.md) for Code Mode, and, for auto-link, [references/auto-link-publishing.md](references/auto-link-publishing.md).
-- `/auto-update-link` — read [slash/auto-update-link.md](slash/auto-update-link.md).
+- `/auto-update-link` — read [slash/auto-update-link.md](slash/auto-update-link.md); OpenCode Code Mode uses the packaged [link runner/reader](references/link-code-mode-runner.md) (`assets/link-code-runner.js` + `assets/link-code-reader.js` + `scripts/url-rules.js`).
 - `/tool-mate` — `mode: link-reel` comments the stored Sheet link on eligible `☣️` Reels; `mode: post-reel` creates Reels from eligible Sheet `Via`/`Story` rows plus local `folder_video` videos via the matched MateLogin profile, then sets `Via.Status = Đang làm` through the Apps Script webhook; `mode: reup-reel` reuploads an existing Page Reel (eligible `Via.Status = Đang làm` + matched Story + relative-matched profile) with random trim shorten + slight corner crop and publishes Reels only; missing/other mode stops. Multiple modes may appear in one invocation and execute sequentially in listed order. Read [slash/tool-mate.md](slash/tool-mate.md).
 - `/link-profile USERNAME <chat-link | opencode:SESSION_ID>` — link request/approval workflow in [references/profiles.md](references/profiles.md).
 - `/help` — print the quick reference from [slash/help.md](slash/help.md); no API calls.
@@ -30,7 +30,7 @@ Version: **1.107**.
 
 1. **Resolve username:** follow [references/profiles.md](references/profiles.md); check availability before opening Facebook.
 2. **Pin source:** prepare the profile from `https://fbtool.site/` via `profile-sync.js`; use the API baseline, run directory, and Page scope. Preparation failure stops the run.
-3. **Apply the slash file:** for commands reading Facebook via OpenCode browser, use [references/direct-dom-reading.md](references/direct-dom-reading.md); both measurement commands also use [references/grid-readiness.md](references/grid-readiness.md) and its bundled scanner. `/auto-update-link` uses only the direct reader. `/tool-mate` uses the MateLogin profile CDP session per [slash/tool-mate.md](slash/tool-mate.md).
+3. **Apply the slash file:** for commands reading Facebook via OpenCode browser, use [references/direct-dom-reading.md](references/direct-dom-reading.md); both measurement commands also use [references/grid-readiness.md](references/grid-readiness.md) and its bundled scanner. `/auto-update-link` uses the shared direct reader plus its packaged Code Mode runner/reader (`references/link-code-mode-runner.md`). `/tool-mate` uses the MateLogin profile CDP session per [slash/tool-mate.md](slash/tool-mate.md).
 4. **Finalize/publish:** follow [references/state-and-output.md](references/state-and-output.md) once; publish fresh verified JSON to fbtool.site with the standing authorization in `references/profiles.md`; return the summary/upload result and follow its conditional file delivery rule.
 
 ## Shared rules

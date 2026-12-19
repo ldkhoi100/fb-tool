@@ -13,6 +13,7 @@
   "statsActionPauseMs": 600,
   "linkActionPauseMs": 300,
   "linkBlockBackoffMs": 2000,
+  "linkRunnerBatchReels": 8,
   "statsBatchPages": 40,
   "linkedWarningViewsExclusive": 5000,
   "warningFilterDefaultViews": 5000,

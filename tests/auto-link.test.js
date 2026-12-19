@@ -9,6 +9,8 @@ const os = require('node:os');
 const path = require('node:path');
 
 const {maskSecret, missingColumns, missingViaColumns} = require('../scripts/doctor');
+const {pageCommentLinkDecision, collectQualifyingUrls} = require('../scripts/url-rules');
+const {readActiveReel} = require('../assets/link-code-reader');
 
 const {
   parseCsv,
@@ -233,4 +235,306 @@ test('auto-link shared Apps Script webhook writes Link Mới, protects existing 
   } finally {
     await new Promise(resolve => server.close(resolve));
   }
+});
+
+const linkReaderSource = fs.readFileSync(path.join(__dirname, '../assets/link-code-reader.js'), 'utf8');
+const linkRunnerSource = fs.readFileSync(path.join(__dirname, '../assets/link-code-runner.js'), 'utf8');
+const urlRulesSourceForRunner = fs.readFileSync(path.join(__dirname, '../scripts/url-rules.js'), 'utf8');
+
+test('link rules ignore file names and Vietnamese abbreviations while keeping real URLs', () => {
+  for (const text of ['Mình ở TP.HCM nha', 'TP.HN nhé', 'file image.png nhé', 'video.mp4', 'U.S.A', 'e.g. test', 'phiên bản 2.0']) {
+    assert.deepEqual(pageCommentLinkDecision({authorQualified: true, text, hasSeeMore: true}), {action: 'expand'}, text);
+    assert.deepEqual(collectQualifyingUrls({text}), [], text);
+  }
+  for (const text of ['example.com/deal', 'shop.tiktok.com/x', 'bit.ly/abc', 'Xem www.example.com', 'Link: https://exam…']) {
+    assert.deepEqual(pageCommentLinkDecision({authorQualified: true, text, hasSeeMore: false}), {action: 'linked'}, text);
+  }
+  assert.deepEqual(pageCommentLinkDecision({
+    authorQualified: true,
+    text: 'NEXT PART 2 https://l.facebook.com/l.php?u=https://thelefamily.thenineagency.com/stories/part-2',
+    anchors: ['https://l.facebook.com/l.php?u=https%3A%2F%2Fthelefamily.thenineagency.com%2Fstories%2Fpart-2'],
+    hasSeeMore: false,
+    currentReelUrl: 'https://www.facebook.com/reel/1760781692287194'
+  }), {action: 'linked'});
+  assert.deepEqual(collectQualifyingUrls({
+    text: 'NEXT PART 2 https://l.facebook.com/l.php?u=https://thelefamily.thenineagency.com/stories/part-2',
+    anchors: ['https://l.facebook.com/l.php?u=https%3A%2F%2Fthelefamily.thenineagency.com%2Fstories%2Fpart-2'],
+    currentReelUrl: 'https://www.facebook.com/reel/1760781692287194'
+  }), ['https://thelefamily.thenineagency.com/stories/part-2']);
+  assert.equal(typeof readActiveReel, 'function');
+  assert.match(linkReaderSource, /function readActiveReel\(args\)/);
+  assert.match(linkReaderSource, /moreLoaded/); assert.match(linkReaderSource, /hasAuthorBadge/);
+  assert.match(linkRunnerSource, /assets\/link-code-reader\.js/);
+  assert.match(linkRunnerSource, /scripts\/url-rules\.js/);
+  for (const token of ['__FB_TOOL_TAB_IDS_JSON__', '__FB_TOOL_CANDIDATES_JSON__', '__FB_TOOL_CHECKPOINT_JSON__', '__FB_TOOL_RULES_JSON__']) {
+    assert.ok(linkRunnerSource.includes(token), token);
+  }
+});
+
+function linkState(overrides = {}) {
+  return {
+    url: 'https://www.facebook.com/reel/1760781692287194',
+    observedAt: '2026-12-20T00:00:00.000Z',
+    documentReady: 'complete',
+    reelId: '1760781692287194',
+    pageId: '61597064895559',
+    pageName: 'Espinal Echevarriaky',
+    expectedReelId: '1760781692287194',
+    expectedPageId: '61597064895559',
+    identityMismatch: false,
+    reelIdentityMismatch: false,
+    pageIdentityMismatch: false,
+    unavailableMessage: '',
+    pageUnavailableMessage: '',
+    accessBlockMessage: '',
+    checkpointMessage: '',
+    commentControl: {found: true, loaded: true, count: 257, countText: '257', text: '257', ariaLabel: 'Bình luận, 257 bình luận'},
+    commentPanel: {
+      open: true, loaded: true, loading: false, busy: false, emptyState: false, articleCount: 0, comments: [],
+      hasMoreComments: false, moreControlText: '', moreLoaded: null, moreTotal: null, sortControlText: ''
+    },
+    ...overrides
+  };
+}
+function linkComment(overrides = {}) {
+  return {
+    index: 0,
+    id: '1523524863206852',
+    commentId: '1523524863206852',
+    authorName: 'Espinal Echevarriaky',
+    authorId: '61597064895559',
+    authorProfileUrl: 'https://www.facebook.com/profile.php?id=61597064895559&comment_id=Y29tbWVudDox',
+    authorLinkTexts: ['Espinal Echevarriaky'],
+    hasAuthorBadge: true,
+    text: 'NEXT PART 2 https://l.facebook.com/l.php?u=https://thelefamily.thenineagency.com/stories/part-2',
+    anchors: ['https://l.facebook.com/l.php?u=https%3A%2F%2Fthelefamily.thenineagency.com%2Fstories%2Fpart-2'],
+    hasSeeMore: false,
+    seeMoreLabel: '',
+    ariaLabel: 'Bình luận dưới tên Espinal Echevarriaky vào 2 ngày trước',
+    ...overrides
+  };
+}
+const referenceCandidate = {
+  pageId: '61597064895559',
+  pageName: 'Espinal Echevarriaky',
+  pageUrl: 'https://www.facebook.com/profile.php?id=61597064895559',
+  reelId: '1760781692287194',
+  reelUrl: 'https://www.facebook.com/reel/1760781692287194'
+};
+const linkTestRules = {
+  linkMaxWorkers: 2, maxPageWorkers: 2, uiPollIntervalMs: 10, commentRenderTimeoutMs: 250,
+  linkActionPauseMs: 300, linkBlockBackoffMs: 0, linkRunnerBatchReels: 8
+};
+
+function parseScriptArgs(script, marker) {
+  const start = script.lastIndexOf(marker);
+  assert.ok(start >= 0, 'missing ' + marker);
+  const from = start + marker.length;
+  const end = script.indexOf(');\n})()', from);
+  assert.ok(end > from, 'missing script end for ' + marker);
+  return JSON.parse(script.slice(from, end));
+}
+function createLinkMock({statesByReel, findResponses = {}, tabs = ['tab-fb']}) {
+  const calls = [];
+  const counters = new Map();
+  const browser = {
+    wait: async params => {
+      calls.push({method: 'wait', ...params});
+      return {met: true};
+    },
+    navigate: async params => {
+      calls.push({method: 'navigate', ...params});
+      return {id: params.tabID, url: params.url, title: 'Facebook', loading: false, canGoBack: true, canGoForward: false, generation: 1};
+    },
+    find: async params => {
+      calls.push({method: 'find', ...params});
+      const response = typeof findResponses === 'function' ? findResponses(params) : findResponses[params.query];
+      return response || {content: '', truncated: false};
+    },
+    click: async params => {
+      calls.push({method: 'click', ...params});
+      return {id: params.tabID};
+    },
+    evaluate: async ({tabID, script}) => {
+      if (script.includes('pageCommentLinkDecision(')) {
+        const args = parseScriptArgs(script, 'return pageCommentLinkDecision(');
+        calls.push({method: 'decision', tabID, args});
+        return {value: pageCommentLinkDecision(args)};
+      }
+      if (script.includes('readActiveReel(')) {
+        const args = parseScriptArgs(script, 'return readActiveReel(');
+        const key = tabID + ':' + args.reelId;
+        const fixture = statesByReel[key] ?? statesByReel[args.reelId];
+        assert.ok(fixture, 'missing reader fixture for ' + key);
+        const list = Array.isArray(fixture) ? fixture : [fixture];
+        const count = counters.get(key) || 0;
+        counters.set(key, count + 1);
+        const next = list[Math.min(count, list.length - 1)];
+        calls.push({method: 'read', tabID, args, sequence: count});
+        return {value: typeof next === 'function' ? next(args, count) : next};
+      }
+      throw new Error('Unexpected evaluate script');
+    }
+  };
+  return {browser, calls, counters};
+}
+function loadLinkRunner(values) {
+  let code = linkRunnerSource;
+  const replacements = {
+    TAB_IDS_JSON: values.tabs || ['tab-fb'],
+    CANDIDATES_JSON: values.candidates,
+    CHECKPOINT_JSON: values.checkpoint ?? null,
+    RULES_JSON: values.rules || linkTestRules
+  };
+  for (const [token, value] of Object.entries(replacements)) code = code.split('__FB_TOOL_' + token + '__').join(JSON.stringify(value));
+  assert.doesNotMatch(code, /__FB_TOOL_[A-Z_]+__/);
+  return new (Object.getPrototypeOf(async function () {}).constructor)('tools', 'fetch', code);
+}
+async function runLinkRunner(values, mock) {
+  const fetchCalls = [];
+  const fakeFetch = async url => {
+    fetchCalls.push(url);
+    if (url.includes('link-code-reader.js')) return {ok: true, status: 200, text: async () => linkReaderSource};
+    if (url.includes('url-rules.js')) return {ok: true, status: 200, text: async () => urlRulesSourceForRunner};
+    return {ok: false, status: 404, text: async () => ''};
+  };
+  const out = await loadLinkRunner(values)({browser: mock.browser}, fakeFetch);
+  return {out, fetchCalls};
+}
+
+test('link Code Mode runner resolves the reference Page comment immediately with packaged reader and URL rules', async () => {
+  const comment = linkComment();
+  const state = linkState({commentPanel: {
+    open: true, loaded: true, loading: false, busy: false, emptyState: false, articleCount: 1, comments: [comment],
+    hasMoreComments: true, moreControlText: 'Xem thêm bình luận', moreLoaded: 1, moreTotal: 2, sortControlText: ''
+  }});
+  const mock = createLinkMock({statesByReel: {'1760781692287194': state}});
+  const {out, fetchCalls} = await runLinkRunner({candidates: [referenceCandidate]}, mock);
+  assert.equal(out.ok, true);
+  assert.equal(out.stopped, null);
+  assert.equal(out.results.length, 1);
+  assert.equal(out.results[0].result, 'linked');
+  assert.equal(out.results[0].method, 'visible');
+  assert.equal(out.results[0].commentId, '1523524863206852');
+  assert.equal(out.results[0].batchCount, 1);
+  assert.equal(out.results[0].commentsScanned, 1);
+  assert.equal(out.summary.workerCount, 1);
+  assert.equal(out.summary.linkedThisCall, 1);
+  assert.equal(out.summary.hasMore, false);
+  assert.equal(out.checkpoint.schema, 'fb_tool_link_checkpoint');
+  assert.equal(out.checkpoint.command, '/auto-update-link');
+  assert.equal(out.checkpoint.resolved.length, 1);
+  assert.match(fetchCalls[0], /raw\.githubusercontent\.com.*assets\/link-code-reader\.js/);
+  assert.ok(fetchCalls.some(url => url.includes('scripts/url-rules.js')));
+  const waitIndex = mock.calls.findIndex(call => call.method === 'wait' && call.delayMs === 300);
+  const navigateIndex = mock.calls.findIndex(call => call.method === 'navigate');
+  assert.ok(waitIndex >= 0 && navigateIndex > waitIndex);
+  assert.equal(mock.calls.some(call => call.method === 'click' || call.method === 'find'), false);
+});
+
+test('link Code Mode runner expands a qualified See more comment once and resolves linked', async () => {
+  const first = linkState({commentPanel: {
+    open: true, loaded: true, loading: false, busy: false, emptyState: false, articleCount: 1,
+    comments: [linkComment({text: 'Read the hidden part', anchors: [], hasSeeMore: true, seeMoreLabel: 'Xem thêm'})],
+    hasMoreComments: false, moreControlText: '', moreLoaded: null, moreTotal: null, sortControlText: ''
+  }});
+  const second = linkState({commentPanel: {
+    open: true, loaded: true, loading: false, busy: false, emptyState: false, articleCount: 1,
+    comments: [linkComment({text: 'Read the hidden part https://example.com/story', anchors: ['https://example.com/story'], hasSeeMore: false, seeMoreLabel: ''})],
+    hasMoreComments: false, moreControlText: '', moreLoaded: null, moreTotal: null, sortControlText: ''
+  }});
+  const mock = createLinkMock({
+    statesByReel: {'1760781692287194': [first, first, second]},
+    findResponses: {'Xem thêm': {content: '@e77 [button] "Xem thêm" in heading "Bình luận"\n', truncated: false}}
+  });
+  const {out} = await runLinkRunner({candidates: [referenceCandidate]}, mock);
+  assert.equal(out.ok, true);
+  assert.equal(out.results[0].result, 'linked');
+  assert.equal(out.results[0].method, 'expanded');
+  assert.equal(out.results[0].expandedCount, 1);
+  const clicks = mock.calls.filter(call => call.method === 'click');
+  assert.equal(clicks.length, 1);
+  assert.equal(clicks[0].ref, 'e77');
+  assert.equal(mock.calls.filter(call => call.method === 'navigate').length, 1);
+});
+
+test('link Code Mode runner handles explicit zero comments, page unavailable, and access blocks safely', async () => {
+  const zeroState = linkState({
+    commentControl: {found: true, loaded: true, count: 0, countText: '0', text: '', ariaLabel: 'Bình luận'},
+    commentPanel: {open: false, loaded: false, loading: false, busy: false, emptyState: false, articleCount: 0, comments: [], hasMoreComments: false, moreControlText: '', moreLoaded: null, moreTotal: null, sortControlText: ''}
+  });
+  const zeroMock = createLinkMock({statesByReel: {'1760781692287194': zeroState}});
+  const zero = await runLinkRunner({candidates: [referenceCandidate]}, zeroMock);
+  assert.equal(zero.out.ok, true);
+  assert.equal(zero.out.results[0].result, 'preserved');
+  assert.equal(zero.out.results[0].method, 'zero-comments');
+  assert.equal(zeroMock.calls.filter(call => call.method === 'read').length, 2);
+  assert.equal(zeroMock.calls.some(call => call.method === 'click' || call.method === 'find'), false);
+
+  const unavailable = linkState({unavailableMessage: 'Bạn hiện không xem được nội dung này'});
+  const unavailableMock = createLinkMock({statesByReel: {'1760781692287194': unavailable}});
+  const skipped = await runLinkRunner({candidates: [referenceCandidate]}, unavailableMock);
+  assert.equal(skipped.out.ok, true);
+  assert.deepEqual(skipped.out.results, []);
+  assert.equal(skipped.out.pageErrors.length, 1);
+  assert.equal(skipped.out.pageErrors[0].command, '/auto-update-link');
+  assert.equal(skipped.out.pageErrors[0].pageId, '61597064895559');
+  assert.equal(skipped.out.pageErrors[0].reelId, '1760781692287194');
+  assert.equal(skipped.out.pageErrors[0].message, 'Bạn hiện không xem được nội dung này');
+  assert.equal(skipped.out.checkpoint.blockedPages.length, 1);
+  assert.equal(skipped.out.summary.hasMore, false);
+  assert.equal(skipped.out.summary.skippedPageCount, 1);
+
+  const blockState = linkState({accessBlockMessage: 'Bạn tạm thời bị chặn'});
+  const blockMock = createLinkMock({statesByReel: {'1760781692287194': blockState}});
+  const blocked = await runLinkRunner({candidates: [referenceCandidate]}, blockMock);
+  assert.equal(blocked.out.ok, false);
+  assert.equal(blocked.out.stopped.code, 'ACCESS_BLOCK');
+  assert.deepEqual(blocked.out.results, []);
+  assert.equal(blocked.out.checkpoint.resolved.length, 0);
+  assert.equal(blocked.out.summary.pendingCount, 1);
+  assert.equal(blocked.out.summary.hasMore, true);
+});
+
+test('link Code Mode runner bounds each call and resumes from checkpoint without rescanning', async () => {
+  const comments = [
+    linkComment({id: '1', commentId: '1', authorId: '61597064895559', authorName: 'Espinal Echevarriaky'}),
+    linkComment({id: '2', commentId: '2', authorId: '61597064895559', authorName: 'Espinal Echevarriaky'})
+  ];
+  const candidates = [
+    referenceCandidate,
+    {...referenceCandidate, reelId: '1760781692287195', reelUrl: 'https://www.facebook.com/reel/1760781692287195'}
+  ];
+  const stateFor = (reelId, index) => linkState({
+    reelId,
+    expectedReelId: reelId,
+    url: 'https://www.facebook.com/reel/' + reelId,
+    commentPanel: {open: true, loaded: true, loading: false, busy: false, emptyState: false, articleCount: 1, comments: [comments[index]], hasMoreComments: false, moreControlText: '', moreLoaded: null, moreTotal: null, sortControlText: ''}
+  });
+  const mock1 = createLinkMock({statesByReel: {
+    '1760781692287194': stateFor('1760781692287194', 0),
+    '1760781692287195': stateFor('1760781692287195', 1)
+  }});
+  const first = await runLinkRunner({candidates, rules: {...linkTestRules, linkRunnerBatchReels: 1}}, mock1);
+  assert.equal(first.out.ok, true);
+  assert.equal(first.out.results.length, 1);
+  assert.equal(first.out.results[0].reelId, '1760781692287194');
+  assert.equal(first.out.summary.hasMore, true);
+  assert.equal(first.out.summary.pendingCount, 1);
+  assert.equal(first.out.checkpoint.resolved.length, 1);
+  assert.equal(mock1.calls.filter(call => call.method === 'navigate').length, 1);
+
+  const mock2 = createLinkMock({statesByReel: {
+    '1760781692287194': stateFor('1760781692287194', 0),
+    '1760781692287195': stateFor('1760781692287195', 1)
+  }});
+  const second = await runLinkRunner({candidates, checkpoint: first.out.checkpoint, rules: {...linkTestRules, linkRunnerBatchReels: 1}}, mock2);
+  assert.equal(second.out.ok, true);
+  assert.equal(second.out.results.length, 1);
+  assert.equal(second.out.results[0].reelId, '1760781692287195');
+  assert.equal(second.out.checkpoint.resolved.length, 2);
+  assert.equal(second.out.summary.hasMore, false);
+  assert.equal(second.out.summary.pendingCount, 0);
+  assert.equal(mock2.calls.some(call => call.method === 'read' && call.args.reelId === '1760781692287194'), false);
+  assert.equal(mock2.calls.filter(call => call.method === 'navigate').length, 1);
 });

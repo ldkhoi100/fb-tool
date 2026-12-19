@@ -124,6 +124,22 @@ test('stats Code Mode runner assets are packaged and referenced for every stats 
   assert.match(reader, /function parseFacebookReelCount\(value\)/);
 });
 
+test('link Code Mode runner assets are packaged and referenced for auto-update-link', () => {
+  const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const skill = read('SKILL.md'), auto = read('slash/auto-update-link.md'), direct = read('references/direct-dom-reading.md');
+  const guide = read('references/link-code-mode-runner.md');
+  const runner = read('assets/link-code-runner.js'), reader = read('assets/link-code-reader.js');
+  for (const text of [skill, auto, direct]) assert.match(text, /link-code-mode-runner\.md/);
+  for (const token of ['__FB_TOOL_TAB_IDS_JSON__', '__FB_TOOL_CANDIDATES_JSON__', '__FB_TOOL_CHECKPOINT_JSON__', '__FB_TOOL_RULES_JSON__']) {
+    assert.ok(runner.includes(token));
+    assert.ok(guide.includes(token));
+  }
+  assert.match(runner, /assets\/link-code-reader\.js/);
+  assert.match(runner, /scripts\/url-rules\.js/);
+  assert.match(reader, /function readActiveReel\(args\)/);
+  assert.match(guide, /linkRunnerBatchReels/);
+});
+
 test('measurement and link-scan commands always stay in the OpenCode browser', () => {
   const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   const skill = read('SKILL.md');

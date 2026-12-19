@@ -2,7 +2,7 @@
 
 OpenCode skill for measuring Facebook Fanpage Reels and publishing OnePublish stories.
 
-Version 1.107.
+Version 1.108.
 
 ## Install
 
@@ -28,7 +28,7 @@ Then supply profile data once per conversation: `/set-username` and `/setting` (
 | `/set-username: USERNAME` | Register or rename the active profile. |
 | `/setting: apiweb: ..., excel: ..., keyproxy: ..., folder_video: ..., sheet_webhook: ..., sheet_secret: ...` | Store settings (fixed tabs `Story`/`Via`; `sheet_secret: auto` generates one secret + `apps-script-webhook.gs`). |
 | `/stats-fanpage` | Measure Followers and Views for supplied Page links or stored scope; optional modes `active-status` (Pages with `Via.Status = Đang làm` from `excel`, ignoring supplied links) and `auto-link` (publish stories for ☣️ Reels after measurement). Multiple modes may be combined and run in order. Code Mode uses the packaged runner/reader (`references/stats-code-mode-runner.md`). |
-| `/auto-update-link` | Update Linked markers for stored ☣️ Reels. |
+| `/auto-update-link` | Update Linked markers for stored ☣️ Reels using the packaged Code Mode link runner/reader (`references/link-code-mode-runner.md`); URL rules reject file names/abbreviations and unwrap Facebook link wrappers locally. |
 | `/tool-mate: mode: link-reel` | Comment stored `FULL TITLE` on eligible ☣️ Reels via MateLogin; update Linked once. |
 | `/tool-mate: mode: post-reel` | Create Reels from eligible Sheet `Via`/`Story` + `folder_video` via MateLogin; set Status `Đang làm` via Apps Script webhook + gviz verification. |
 | `/tool-mate: mode: reup-reel` | Reupload an existing Page Reel for each eligible `Via.Status = Đang làm` row (matched Story + relative-matched profile): Business Suite Published posts → newest Reel, hoặc quay lại Reel gốc cuối danh sách nếu Reel mới nhất đã mất >25% thời lượng gốc → cắt đầu 0,10–0,80s / đuôi 0,30–2,50s tính từ toàn timeline → crop 0,05–0,20 inch (bấm Dọc – Cắt thủ công ngay, nếu sau 2s chưa có khung crop thì thử Original → Dọc – Cắt thủ công tối đa 5 lần) → điền caption Part 1 đầy đủ từ `Story.Title Facebook` vào ô `Tạo phụ đề cho thước phim.` (không cắt dưới 2500 ký tự) → publish Reels only. Tasks grouped by Via; finish all Pages on one Via's profile, then next profile. Multiple `/tool-mate` modes may be combined and run in order. |

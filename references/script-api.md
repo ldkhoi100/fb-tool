@@ -37,6 +37,7 @@ Run with `node scripts/<name> ARGS` from the skill directory.
 - `stats-active-pages.js`: `normalizeStatus`, `extractActiveStatusPages`, `loadActiveStatusPages`.
 - `stats-pacing.js`: `createStatsActionPacer`, `createStatsTabPacer`, `createStatsPacerController`.
 - `url-rules.js`: `clean`, `canonicalize`, `extractTextCandidates`, `isQualifying`, `collectQualifyingUrls`, `pageCommentLinkDecision`.
+- Packaged Code Mode readers/runners live under `assets/`: `stats-code-reader.js` (`readStatsGrid`, `parseFacebookReelCount`), `stats-code-runner.js`, `link-code-reader.js` (`readActiveReel`), `link-code-runner.js`. See `references/stats-code-mode-runner.md` and `references/link-code-mode-runner.md`.
 - `snapshot-journal.js`: `createSnapshotJournal`, `readJournal`, `summarize`.
 - `state-files.js`: `jsonStateBasePath`, `versionBasePath`, `versionedPath`, `readLatestState`, `readPreparedState`.
 - `render-dashboard.js`: `buildHtml`, `buildVerifiedHtml`, `verifyHtmlState`.
