@@ -97,11 +97,18 @@ const downloadBatch = async payload => {
   let found = null;
   for (let attempt = 0; attempt < 20 && !found; attempt += 1) {
     const list = await tools.browser.files.list({tabID: TAB_ID});
-    found = ((list && list.files) || []).find(file => file && file.name === filename) || null;
+    const candidate = ((list && list.files) || []).find(file => file && file.name === filename) || null;
+    found = candidate && (!candidate.state || candidate.state === 'completed') ? candidate : null;
     if (!found) await tools.browser.wait({tabID: TAB_ID, delayMs: 250});
   }
-  if (!found) throw new Error('Downloaded batch file not found: ' + filename);
-  const got = await tools.browser.files.get({tabID: TAB_ID, fileID: found.id});
+  if (!found) throw new Error('Downloaded batch file not found or not completed: ' + filename);
+  let got = null;
+  let getError = null;
+  for (let attempt = 0; attempt < 5 && !got; attempt += 1) {
+    try { got = await tools.browser.files.get({tabID: TAB_ID, fileID: found.id}); }
+    catch (error) { getError = error; await tools.browser.wait({tabID: TAB_ID, delayMs: 250}); }
+  }
+  if (!got) throw getError || new Error('Could not read completed batch file: ' + filename);
   const files = (got && got.files) || [];
   const file = files.find(item => item && item.id === found.id) || files.find(item => item && item.path);
   const path = (file && file.path) || (got && got.path) || '';

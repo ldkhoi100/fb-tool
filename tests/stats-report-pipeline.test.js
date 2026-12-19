@@ -304,6 +304,7 @@ function loadRunnerTemplate(values) {
 function codeModeGridBrowser(byPage) {
   const calls = [];
   const downloads = [];
+  let listCalls = 0;
   const browser = {
     wait: async params => {
       calls.push({method:'wait', ...params});
@@ -331,7 +332,7 @@ function codeModeGridBrowser(byPage) {
       return {value: next};
     },
     files: {
-      list: async () => ({files: downloads.map((download, index) => ({id:'file-' + index, name:download.filename, bytes:JSON.stringify(download.payload).length}))}),
+      list: async () => { listCalls += 1; return {files: downloads.map((download, index) => ({id:'file-' + index, name:download.filename, bytes:JSON.stringify(download.payload).length, state:listCalls === 1 ? 'pending' : 'completed'}))}; },
       get: async ({fileID}) => {
         const index = Number(String(fileID).split('-')[1]);
         const download = downloads[index];
