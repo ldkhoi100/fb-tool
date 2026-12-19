@@ -14,10 +14,7 @@ const validTime = value => typeof value === 'string' && Number.isFinite(Date.par
 const signed = value => value === 0 ? '0' : `${value > 0 ? '+' : '-'}${compact(Math.abs(value))}`;
 const pageId = page => String(typeof page === 'string' ? page : page?.pageId || '');
 
-function createStatsReportBuilder({previous, scope, mode}) {
-  if (mode !== undefined && mode !== 'check-name') throw new Error('Unknown stats mode');
-  const checkNames = mode === 'check-name';
-  let verifiedNames = 0, updatedNames = 0;
+function createStatsReportBuilder({previous, scope}) {
   validateState(previous);
   validateStatsScope(scope);
   const source = copy(previous), input = copy(scope), records = new Map();
@@ -40,28 +37,9 @@ function createStatsReportBuilder({previous, scope, mode}) {
     const observedAt = times.sort((a, b) => Date.parse(b) - Date.parse(a))[0] || (validTime(result.observedAt) ? result.observedAt : input.checkedAt);
     const old = source.baselines.full?.pages[id];
     const oldCurrent = source.current?.pages[id];
-    let name;
-    if (checkNames) {
-      const previousName = oldCurrent?.name || source.statsScope?.pages[id]?.name || identity.name || '';
-      name = previousName;
-      if (result.kind === 'committed') {
-        const check = result.nameCheck;
-        if (check?.pageId !== id || !['verified', 'unverified', 'unavailable'].includes(check.kind)) {
-          throw new Error('Missing or invalid check-name result for Page ' + id);
-        }
-        const confirmedName = typeof check.name === 'string' ? check.name.trim() : '';
-        if (check.kind === 'verified' && check.observedPageId === id && confirmedName) {
-          name = confirmedName;
-          verifiedNames++;
-          if (name !== previousName) updatedNames++;
-        }
-      }
-      identity.name = name;
-    } else {
-      const observedName = typeof result.pageName === 'string' ? result.pageName.trim() : '';
-      if (observedName) identity.name = observedName;
-      name = observedName || result.page?.name || identity.name || oldCurrent?.name || '';
-    }
+    const observedName = typeof result.pageName === 'string' ? result.pageName.trim() : '';
+    if (observedName) identity.name = observedName;
+    const name = observedName || result.page?.name || identity.name || oldCurrent?.name || '';
     const issue = {command: '/stats-fanpage', pageId: id, pageName: name, pageUrl: identity.url, reelId: null, reelUrl: null, checkedAt: observedAt};
     if (result.kind === 'skipped') {
       records.set(id, {error: {...issue, message: result.message}});
@@ -155,15 +133,12 @@ function createStatsReportBuilder({previous, scope, mode}) {
     if (validate) validateState(sealState(candidate));
     return candidate;
   }
-  const nameCheckSummary = () => checkNames
-    ? `Tên Fanpage: xác minh ${verifiedNames}/${input.pageOrder.length}, cập nhật ${updatedNames}, chưa xác minh ${input.pageOrder.length - verifiedNames}.`
-    : '';
-  return {accept, build, nameCheckSummary};
+  return {accept, build};
 }
 
 function createStatsReportPipeline({previous, scope, journal, batchPages = RULES.statsBatchPages}) {
   if (!Number.isInteger(batchPages) || batchPages < 1 || batchPages > RULES.statsBatchPages) throw new Error('Invalid stats batch size');
-  const builder = createStatsReportBuilder({previous, scope, mode: journal.mode});
+  const builder = createStatsReportBuilder({previous, scope});
   for (const result of journal.checkpoint.results) builder.accept(result);
   let processing = Promise.resolve(), failure;
   const pending = [];
@@ -187,7 +162,6 @@ function createStatsReportPipeline({previous, scope, journal, batchPages = RULES
       if (pending.length >= batchPages) flush();
     },
     flush,
-    nameCheckSummary: builder.nameCheckSummary,
     get unsavedPages() { return pending.length; },
     async build() { flush(); await processing; if (failure) throw failure; return builder.build(); }
   };
@@ -225,7 +199,7 @@ if (require.main === module) {
     const previous = JSON.parse(fs.readFileSync(previousPath === '-' ? path.join(__dirname, '../assets/facebook-stats-data-template.json') : previousPath, 'utf8'));
     if (metadata.command !== '/stats-fanpage' || metadata.sourceRunId !== (previous.integrity?.runId || 'initial')) throw new Error('Stats journal/source mismatch');
     const scope = {checkedAt: metadata.checkedAt, pageOrder: metadata.scope, pages: metadata.pages};
-    const builder = createStatsReportBuilder({previous, scope, mode: metadata.mode});
+    const builder = createStatsReportBuilder({previous, scope});
     for (const result of checkpoint.results) builder.accept(result);
     const candidate = builder.build({validate: false}); // The finalizer validates the sealed report.
     const candidateHash = calculatePayloadHash(candidate);
@@ -246,8 +220,6 @@ if (require.main === module) {
     } else fs.writeFileSync(candidatePath, candidateText, {flag: 'wx'});
     const output = finalizeState({candidate, statePath: stateBase, htmlPath: htmlBase, command: '/stats-fanpage',
       expectedSourceRunId: previous.integrity?.runId || null});
-    const nameCheckSummary = builder.nameCheckSummary();
-    if (nameCheckSummary) output.nameCheckSummary = nameCheckSummary;
     fs.writeFileSync(receiptPath, JSON.stringify({candidateHash, output}), {flag: 'wx'});
     process.stdout.write(JSON.stringify(output) + '\n');
   } catch (error) { console.error(error.message); process.exitCode = 1; }

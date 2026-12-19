@@ -94,6 +94,19 @@ test('only the current slash workflows remain active', () => {
   assert.equal(skill.includes('/stats-view'), false); assert.equal(skill.includes('/update-link'), false);
 });
 
+test('stats-fanpage exposes active-status and multi-mode ordering without check-name', () => {
+  const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const skill = read('SKILL.md'), stats = read('slash/stats-fanpage.md'), tool = read('slash/tool-mate.md');
+  const help = read('slash/help.md'), command = read('commands/stats-fanpage.md'), profiles = read('references/profiles.md');
+  for (const text of [skill, stats, tool, help, command, profiles]) assert.doesNotMatch(text, /check-name/);
+  for (const text of [skill, stats, help, command, profiles]) assert.match(text, /active-status/);
+  assert.match(skill, /Multiple modes/);
+  assert.match(stats, /Multiple modes/i);
+  assert.match(stats, /Ignore all separately supplied Page links/i);
+  assert.match(tool, /Multiple modes may appear in one invocation/i);
+  assert.match(help, /Nhiều mode/);
+});
+
 test('measurement and link-scan commands always stay in the OpenCode browser', () => {
   const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   const skill = read('SKILL.md');
@@ -793,35 +806,4 @@ test('profile settings accept partial validated values and stay on the site', ()
   const slash = fs.readFileSync(path.join(__dirname, '..', 'slash', 'setting.md'), 'utf8');
   assert.match(slash, /settings CONVERSATION/);
   assert.match(slash, /never print/i);
-});
-
-test('bundled name reader requires scoped identity evidence and rejects a stale header or title', async () => {
-  const vm = require('node:vm');
-  const {buildBrowserScanner} = require('../scripts/build-browser-scanner');
-  const {readConfirmedPageName} = await import('data:text/javascript;base64,' + Buffer.from(buildBrowserScanner()).toString('base64'));
-  const pageId = '302';
-  const profileUrl = id => 'https://www.facebook.com/profile.php?id=' + id;
-  const visible = element => ({getClientRects: () => [1], ...element});
-  const selectors = {header: '#profile', heading: 'h1', selfLink: '.identity', unavailable: '.unavailable'};
-  const evaluate = (fixture = {}) => {
-    const heading = visible({innerText: fixture.name ?? 'Bếp Việt'});
-    const header = visible({querySelectorAll: selector => selector === 'h1' ? [heading] : fixture.headerId ? [visible({href: profileUrl(fixture.headerId)})] : []});
-    const document = {
-      querySelectorAll: selector => selector === '.unavailable' ? (fixture.unavailable ? [visible({})] : []) : [header],
-      querySelector: selector => ({
-        'meta[property="og:url"]': fixture.ogId ? {content: profileUrl(fixture.ogId)} : null,
-        'meta[property="og:title"]': {content: fixture.ogTitle ?? 'Bếp Việt | Facebook'},
-      })[selector],
-    };
-    const globals = {document, location: new URL(profileUrl(fixture.liveId || pageId)), URL, getComputedStyle: () => ({visibility: 'visible'}), args: {pageId, selectors}};
-    return JSON.parse(JSON.stringify(vm.runInNewContext('(' + readConfirmedPageName.toString() + ')(args)', globals)));
-  };
-  assert.deepEqual(evaluate({ogId: pageId}), {pageId, observedPageId: pageId, kind: 'verified', name: 'Bếp Việt'});
-  assert.equal(evaluate({headerId: pageId}).kind, 'verified');
-  assert.equal(evaluate().kind, 'unverified');
-  assert.equal(evaluate({ogId: '301'}).kind, 'unverified');
-  assert.equal(evaluate({ogId: pageId, headerId: '301'}).kind, 'unverified');
-  assert.equal(evaluate({ogId: pageId, name: 'Tên Page trước'}).kind, 'unverified');
-  assert.equal(evaluate({ogId: pageId, name: 'Facebook'}).kind, 'unverified');
-  assert.equal(evaluate({ogId: pageId, unavailable: true}).kind, 'unavailable');
 });

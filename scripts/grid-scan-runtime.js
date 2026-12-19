@@ -93,16 +93,7 @@ function createGridScanner({rules, selectCards, snapshotAction, now}) {
   }
 
   async function scanGridPage(adapter, page, resume) {
-    if (adapter.completeStatsPage) {
-      const result = await scanStatsPage(adapter, page);
-      if (result.kind === 'committed' && adapter.readStatsPageName) {
-        const started = clock();
-        result.nameCheck = await adapter.readStatsPageName(page);
-        result.timing.nameCheckMs = clock() - started;
-        result.timing.totalMs += result.timing.nameCheckMs;
-      }
-      return result;
-    }
+    if (adapter.completeStatsPage) return await scanStatsPage(adapter, page);
     const started = clock();
     const captured = new Map(resume?.cards || []);
     let followers = resume?.followers ?? null;

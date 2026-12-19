@@ -11,6 +11,7 @@ const {finalizeState} = require('../scripts/finalize-state');
 const {sealState, validateState, baselineFromCurrent, toDashboard} = require('../scripts/state-lib');
 const {verifyHtmlState} = require('../scripts/render-dashboard');
 const {statsScopeFromInput} = require('../scripts/page-grid-rules');
+const {extractActiveStatusPages, loadActiveStatusPages} = require('../scripts/stats-active-pages');
 const at = '2026-11-09T10:00:00.000Z', later = '2026-11-09T11:00:00.000Z';
 const empty = () => JSON.parse(fs.readFileSync(path.join(__dirname, '../assets/facebook-stats-data-template.json'), 'utf8'));
 const scope = () => statsScopeFromInput(later, ['101', '202'].map(id => ({pageId: id, name: `Page ${id}`, url: `https://www.facebook.com/profile.php?id=${id}`})));
@@ -251,50 +252,41 @@ test('failed batch persistence retains exact snapshots for save retry', async ()
   assert.equal(candidate.current.rawTotals.totalViews, 2000300);
 });
 
-test('check-name publishes a full stats report with verified names and a fresh Views history point', async t => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'stats-with-checked-names-'));
-  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
-  const seed = prior();
-  for (const pageId of seed.current.pageOrder) {
-    seed.current.pages[pageId].name = 'Tên trùng cũ';
-    seed.statsScope.pages[pageId].name = 'Tên trùng cũ';
-  }
-  const previous = sealState(seed);
-  const statScope = scope();
-  const metadata = {runKey: 'names-fixture', command: '/stats-fanpage', mode: 'check-name', sourceRunId: previous.integrity.runId,
-    scope: statScope.pageOrder, checkedAt: statScope.checkedAt, pages: statScope.pages};
-  const journalPath = path.join(directory, 'names.jsonl');
-  const statePath = path.join(directory, 'fb_stats_data.json');
-  fs.writeFileSync(statePath, JSON.stringify(previous));
-  fs.writeFileSync(path.join(directory, 'profile-source.json'), JSON.stringify({baseRun: previous.integrity.runId}));
 
-  const pipeline = createStatsReportPipeline({previous, scope: statScope, journal: createSnapshotJournal(journalPath, metadata)});
-  pipeline.onSnapshot({...snapshot('101', 1001200), pageName: 'Tên chưa xác minh',
-    nameCheck: {kind: 'verified', pageId: '101', observedPageId: '101', name: 'Tên Page 101 đúng'}});
-  pipeline.onSnapshot({...snapshot('202', 1000900), pageName: 'Tên từ Page khác',
-    nameCheck: {kind: 'unverified', pageId: '202'}});
-  const inProcess = await pipeline.build();
-  assert.equal(inProcess.current.rawTotals.totalViews, 2002100);
-  assert.match(pipeline.nameCheckSummary(), /xác minh 1\/2, cập nhật 1/);
 
-  const resumed = createStatsReportPipeline({
-    previous, scope: statScope, journal: createSnapshotJournal(journalPath, metadata),
-  });
-  assert.deepEqual(await resumed.build(), inProcess);
-  assert.equal(resumed.nameCheckSummary(), pipeline.nameCheckSummary());
-
-  const script = path.join(__dirname, '../scripts/stats-report-pipeline.js');
-  const output = JSON.parse(execFileSync(process.execPath, [script, journalPath, statePath, statePath], {encoding: 'utf8'}));
-  const saved = validateState(JSON.parse(fs.readFileSync(output.deliveryPaths.statePath, 'utf8')));
-  assert.deepEqual(saved.current.pageOrder, ['101', '202']);
-  assert.equal(saved.current.rawTotals.totalViews, 2002100);
-  assert.equal(saved.current.rawTotals.reelCount, 2);
-  assert.equal(saved.current.pages['101'].followers.raw, 100);
-  assert.equal(saved.current.pages['101'].reels['10199'].linked, '✅');
-  assert.equal(saved.current.pages['101'].name, 'Tên Page 101 đúng');
-  assert.equal(saved.statsScope.pages['101'].name, 'Tên Page 101 đúng');
-  assert.equal(saved.current.pages['202'].name, 'Tên trùng cũ');
-  assert.equal(saved.current.meta.trendPageName, 'Tên Page 101 đúng');
-  assert.equal(saved.history.full[0].totalViews, 2000000);
-  assert.equal(output.nameCheckSummary, pipeline.nameCheckSummary());
+test('stats active-status reads Via rows with Status Dang lam, deduplicates Pages, and ignores invalid rows', async () => {
+  const csv = [
+    'STT,Status,Id Story,Id page,Name page,Link page,Via,Note',
+    '53,Đang làm,210,101,Page A,https://www.facebook.com/profile.php?id=101,Via A,',
+    '54,Chưa làm,211,202,Page B,https://www.facebook.com/profile.php?id=202,Via A,',
+    '55,đang làm,212,101,Page A duplicate,,Via A,',
+    '56,DANG LAM,213,,Page C,https://www.facebook.com/profile.php?id=303,Via A,',
+    '57, Đang làm ,214,404,Page D,https://www.facebook.com/PageD/,Via A,',
+    '58,Đang làm,215,,Missing Id,,Via A,',
+  ].join('\n');
+  const extracted = extractActiveStatusPages([
+    {STT:'53', Status:'Đang làm', 'Id page':'101', 'Name page':'Page A', 'Link page':'https://www.facebook.com/profile.php?id=101'},
+  ]);
+  assert.deepEqual(extracted.pages, [{pageId:'101', name:'Page A', url:'https://www.facebook.com/profile.php?id=101'}]);
+  const loaded = await loadActiveStatusPages('-', {viaCsvText: csv});
+  assert.equal(loaded.ok, true);
+  assert.equal(loaded.sheet, 'Via');
+  assert.equal(loaded.activeRows, 5);
+  assert.equal(loaded.duplicateRows, 1);
+  assert.deepEqual(loaded.pages, [
+    {pageId:'101', name:'Page A', url:'https://www.facebook.com/profile.php?id=101'},
+    {pageId:'303', name:'Page C', url:'https://www.facebook.com/profile.php?id=303'},
+    {pageId:'404', name:'Page D', url:'https://www.facebook.com/PageD/'},
+  ]);
+  assert.deepEqual(loaded.skipped.map(item => ({row:item.row, reason:item.reason})), [{row:7, reason:'missing_page_id'}]);
+  await assert.rejects(() => loadActiveStatusPages('-', {viaCsvText:'STT,Status\n1,Đang làm\n'}), /missing required columns/);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stats-active-status-'));
+  try {
+    const csvPath = path.join(dir, 'via.csv');
+    fs.writeFileSync(csvPath, csv);
+    const output = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, '../scripts/stats-active-pages.js'), '-', '--via-csv', csvPath, '--json'], {encoding:'utf8'}));
+    assert.equal(output.pageCount, 3);
+    assert.deepEqual(output.pages.map(page => page.pageId), ['101', '303', '404']);
+    assert.equal(output.skipped.length, 1);
+  } finally { fs.rmSync(dir, {recursive:true, force:true}); }
 });

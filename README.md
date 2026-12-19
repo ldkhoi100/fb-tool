@@ -2,7 +2,7 @@
 
 OpenCode skill for measuring Facebook Fanpage Reels and publishing OnePublish stories.
 
-Version 1.94.
+Version 1.95.
 
 ## Install
 
@@ -27,10 +27,10 @@ Then supply profile data once per conversation: `/set-username` and `/setting` (
 |---|---|
 | `/set-username: USERNAME` | Register or rename the active profile. |
 | `/setting: apiweb: ..., excel: ..., keyproxy: ..., folder_video: ..., sheet_webhook: ..., sheet_secret: ...` | Store settings (fixed tabs `Story`/`Via`; `sheet_secret: auto` generates one secret + `apps-script-webhook.gs`). |
-| `/stats-fanpage` | Measure Followers and Views; optional `mode: check-name`, `mode: auto-link`. |
+| `/stats-fanpage` | Measure Followers and Views for supplied Page links or stored scope; optional modes `active-status` (Pages with `Via.Status = Đang làm` from `excel`, ignoring supplied links) and `auto-link` (publish stories for ☣️ Reels after measurement). Multiple modes may be combined and run in order. |
 | `/auto-update-link` | Update Linked markers for stored ☣️ Reels. |
 | `/tool-mate: mode: link-reel` | Comment stored `FULL TITLE` on eligible ☣️ Reels via MateLogin; update Linked once. |
-| `/tool-mate: mode: post-reel` | Create Reels from eligible Sheet `Via`/`Story` + `folder_video` via MateLogin; set Status `Đang làm` via Apps Script webhook + gviz verification. |
+| `/tool-mate: mode: post-reel` | Create Reels from eligible Sheet `Via`/`Story` + `folder_video` via MateLogin; set Status `Đang làm` via Apps Script webhook + gviz verification. Multiple `/tool-mate` modes may be combined and run in order. |
 | `/link-profile` | Link another chat to an existing profile. |
 | `/help` | Print the Vietnamese quick-reference table. |
 

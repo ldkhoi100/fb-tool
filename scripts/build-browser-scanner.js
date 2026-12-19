@@ -6,10 +6,9 @@ const {selectGridCards} = require('./page-grid-rules');
 const {createGridScanner} = require('./grid-scan-runtime');
 const {createStatsActionPacer, createStatsTabPacer, createStatsPacerController} = require('./stats-pacing');
 const adapters = require('./grid-browser-adapter');
-const {readConfirmedPageName} = require('./read-page-name');
 
 function buildBrowserScanner() {
-  const factories = [gridSnapshotAction, selectGridCards, createGridScanner, createStatsActionPacer, createStatsTabPacer, createStatsPacerController, readConfirmedPageName, ...Object.values(adapters)];
+  const factories = [gridSnapshotAction, selectGridCards, createGridScanner, createStatsActionPacer, createStatsTabPacer, createStatsPacerController, ...Object.values(adapters)];
   // Build an orchestration module from the same functions used by Node. The
   // scan helpers use these config names. No source string is sent to the DOM.
   return [
@@ -17,7 +16,7 @@ function buildBrowserScanner() {
     'const RULES = rules;',
     ...factories.map(factory => Function.prototype.toString.call(factory)),
     'const {scanGridPage, runGridQueue} = createGridScanner({rules, selectCards: selectGridCards, snapshotAction: gridSnapshotAction});',
-    `export {rules, createGridScanner, scanGridPage, runGridQueue, createStatsActionPacer, createStatsTabPacer, createStatsPacerController, readConfirmedPageName, ${Object.keys(adapters).join(', ')}};`,
+    `export {rules, createGridScanner, scanGridPage, runGridQueue, createStatsActionPacer, createStatsTabPacer, createStatsPacerController, ${Object.keys(adapters).join(', ')}};`,
     ''
   ].join('\n\n');
 }

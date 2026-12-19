@@ -6,6 +6,8 @@ Implemented modes:
 - `mode: reup-reel` — not defined; report and stop (requires non-empty `folder_video`).
 - Missing/other mode — report and stop.
 
+Multiple modes may appear in one invocation: execute each mode's full workflow sequentially in the order written (e.g. `mode: link-reel mode: post-reel`). If any mode is `reup-reel` or unknown, report the error and stop remaining modes.
+
 Both modes use the MateLogin profile CDP session for Facebook actions.
 
 Read stored `/setting`: `excel`, optional `keyproxy`, `folder_video` (`post-reel`/`reup-reel`), `sheet_webhook` + `sheet_secret` (`post-reel`). Workbook tabs are fixed `Story` and `Via` (no `sheet` setting). Never hardcode or print secrets/profile notes. Read sheets via HTTPS CSV/gviz or logged-in browser tab; never Google Drive MCP. Apply [matelogin-proxy.md](../references/matelogin-proxy.md) and [profiles.md](../references/profiles.md) before opening a profile. `post-reel` writes `Via.Status` only via the Apps Script webhook, never browser DOM. Setup/template: [apps-script-sheet-webhook.md](../references/apps-script-sheet-webhook.md).

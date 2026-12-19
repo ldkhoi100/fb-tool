@@ -1,8 +1,8 @@
 # /stats-fanpage
 
-Use the normal measurement workflow for every stats run. With `/stats-fanpage: mode: check-name`, also apply [Check-name mode](#check-name-mode).
+Use the normal measurement workflow for every stats run. Supported modes: `mode: active-status` and `mode: auto-link`; multiple modes may be supplied in one invocation and are processed in the listed order (one stats measurement; `active-status` selects its Page scope, post-action modes such as `auto-link` run after it).
 
-Always run this command — including `mode: check-name` and `mode: auto-link` — in the OpenCode browser using its browser tools. Never substitute MateLogin/CDP, another browser, headless fetches or synthesized/mocked snapshots for the Facebook measurement.
+Always run this command — including `mode: active-status` and `mode: auto-link` — in the OpenCode browser using its browser tools. Never substitute MateLogin/CDP, another browser, headless fetches or synthesized/mocked snapshots for the Facebook measurement.
 
 Apply `../references/unavailable-content.md` first for confirmed unavailable-content panels on any Page or Reel; skip the entire Page and still finalize an error-bearing report.
 
@@ -12,11 +12,18 @@ Read Page names, Followers and Views from the Reels tab for each supplied Facebo
 
 Before browsing, build `statsScope` with `statsScopeFromInput(checkedAt, canonicalInputPages)` from `scripts/page-grid-rules.js`; each input has pageId, name (empty if unknown), and url. Include the entire deduplicated input in original order, even Pages that later show unavailable content. Save it only with this finalized measurement, passing `/stats-fanpage` as the finalizer command. Unresolved failed runs must not replace it.
 
+## Modes and multiple modes
+
+- Parse every `mode:` token in written order; report and stop on an unsupported mode. `active-status` selects the Page scope for the measurement; post-action modes run after measurement in listed order.
+- **`mode: active-status`:** load Pages from the active profile's stored `excel` setting with `node scripts/stats-active-pages.js CONVERSATION --json`. Select unique rows of fixed tab `Via` whose `Status` is `Đang làm` (trimmed, accent/case-insensitive), preserving sheet order. Page identity comes from the numeric ID in `Link page` (fallback `Id page`); URL comes from `Link page` (fallback `https://www.facebook.com/profile.php?id=<Id page>`). Ignore all separately supplied Page links and the stored stats scope. Report any `skipped` rows. If `pageCount` is 0, report and stop without opening Facebook.
+- **`mode: auto-link`:** after measurement/finalization, apply [Auto-link publishing](../references/auto-link-publishing.md) for `☣️` Reels.
+- **Multiple modes in one invocation:** perform one stats measurement. `active-status` supplies its Page scope whenever present (links are ignored regardless of mode position); after measurement, run post-action modes such as `auto-link` in listed order.
+
 ## Measurement
 
 Apply `../references/stats-pipeline.md` before the first Page. Prepare the existing runtime and report builder once; retain their state across chunks. Connect one durable snapshot writer and the local comparison queue before dispatch. Keep report processing outside the browser pacer and worker lease; use the bundled builder instead of writing a command-specific report script.
 
-Canonicalize and deduplicate the supplied Page/profile links, preserving input order. Read and apply the `/stats-fanpage` complete-Page override in references/grid-readiness.md as the sole measurement/worker contract. Use `createStatsPacedGridAdapter` with the required `waitForStatsGrid` and bundled scanner. Collect at most the configured first natural unique Reel cards; commit only when each has a full ID and valid Views. Keep the worker on its Page while loading, freeze complete cards and wait only for unresolved fields. Apply `../references/browser-tabs.md`; reuse the retained available browser pool.
+Canonicalize and deduplicate the selected Page/profile inputs (from `active-status`, or otherwise supplied/stored links), preserving input order. Read and apply the `/stats-fanpage` complete-Page override in references/grid-readiness.md as the sole measurement/worker contract. Use `createStatsPacedGridAdapter` with the required `waitForStatsGrid` and bundled scanner. Collect at most the configured first natural unique Reel cards; commit only when each has a full ID and valid Views. Keep the worker on its Page while loading, freeze complete cards and wait only for unresolved fields. Apply `../references/browser-tabs.md`; reuse the retained available browser pool.
 
 Apply the `/stats-fanpage`-only action pause in `references/grid-readiness.md`: give each tab its own `statsActionPauseMs` lane sharing one stop controller, so up to `maxPageWorkers` navigations can overlap. Await the tab's pause before each retry, reload and next Page/Reel navigation on that tab. Use its `createStatsPacedGridAdapter` wrapper over the shared direct adapter. Do not let a tab start two actions at once or exceed the worker ceiling. Read Views from the Page grid; this rule does not authorize opening individual Reels for measurement. Do not apply this pause policy to `/auto-update-link`.
 
@@ -53,13 +60,3 @@ The mode uses the stored `/setting` values of the active profile (`apiweb`, `exc
 When `publish` reports a glued `CHAPTER`, repair that document tab with the returned `repair.steps`, verify the export, and re-run the command yourself; never ask the user to fix the document.
 
 When `sheetWrite.mode === "apps-script"`, do not open the spreadsheet tab or write `Link Mới` via DOM; report verified `linkWritten` results and any `sheetWrite.errors` untouched. In browser fallback mode, close the document tab and the Facebook Reel tabs of a Reel once its link is written and verified, and keep the spreadsheet tab open. Attach the auto-link summary to the normal stats `chatSummary`; it must list, per linked Reel, the Reel id, Fanpage name, STT, story id, part-2 URL and the verification result.
-
-## Check-name mode
-
-Use `/stats-fanpage: mode: check-name` for normal stats with additional Fanpage name verification. Apply the same Page selection, Reels readiness, Followers, Views, history, batch checkpoint and publication rules. Accept supplied Page links below the command. Otherwise use the stats scope already saved on the active profile.
-
-Set `mode: 'check-name'` in the normal stats journal metadata. Configure each `createStatsPacedGridAdapter` with `nameCheckSelectors: {reels, profile}`. The required `reels` selectors describe the target Page header and name heading on the Reels tab. The optional `profile` selectors allow one paced verification on the canonical Page profile if the Reels header is inconclusive. Each set takes a grounded `header`, relative `heading`, and optionally the header's own `selfLink` and selectors for an official `unavailable` or `accessBlock` panel. Do not use broad body links, Reel authors, suggestions, or unscoped headings.
-
-The bundled scanner finishes the normal measurement first and runs the additional `readConfirmedPageName` check on that worker before persisting its completed snapshot. The reader verifies the name against numeric Page identity and rejects conflicting evidence. Save the returned `nameCheck` together with the same Page's measured cards. Technical issues with the name read or a name that cannot be verified preserve the prior name for that ID or the supplied name if this is a new Page. Keep the completed measurement. Apply normal unavailable and recovery rules to the measurement. Independent verification can confirm the same name on different Pages.
-
-The builder applies verified names to `current.pages`, `statsScope.pages`, and the usual report summary labels before finalizing. Publish the fresh full report once, including when all names are unchanged. After the usual `chatSummary`, show the pipeline's `nameCheckSummary` with verified, updated and unverified counts.

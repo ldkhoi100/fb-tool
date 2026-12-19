@@ -13,6 +13,7 @@ Run with `node scripts/<name> ARGS` from the skill directory.
 | `doctor.js` | `CONVERSATION [--stt <STT>] [--expect-ip <IP>] [--force] [--deep] [--json]` | Read-only preflight, writes `doctor-state.json`. |
 | `snapshot-journal.js` | `JOURNAL` (append `{metadata, results}` from stdin) · `JOURNAL --read` | Scan journal append/read. |
 | `stats-report-pipeline.js` | `JOURNAL PREVIOUS_STATE_OR_DASH STATE_BASE_JSON [HTML_BASE]` | Builds the stats candidate and runs the single finalizer. |
+| `stats-active-pages.js` | `CONVERSATION [--via-csv FILE] [--json]` | Reads the profile's fixed `Via` sheet (`excel` setting) and returns unique Pages with `Status = Đang làm` in sheet order for `/stats-fanpage: mode: active-status`; ignores supplied Page links. |
 | `finalize-state.js` | `CANDIDATE_JSON STATE_BASE_JSON [OUTPUT_BASE_HTML] [COMMAND]` | Validates, seals, writes, prints summary and paths. `COMMAND` is `/stats-fanpage`, `/auto-update-link` or `/tool-mate`. |
 | `validate-state.js` | `PATH_TO_JSON` | Validates one state file. |
 | `render-dashboard.js` | `STATE_OR_REPORT_JSON OUTPUT_HTML` | Renders the dashboard HTML. |
@@ -33,12 +34,12 @@ Run with `node scripts/<name> ARGS` from the skill directory.
 - `grid-browser-adapter.js`: `parseFacebookReelCount`, `createDirectDomReader`, `createDirectGridAdapter`, `createStatsPacedGridAdapter`.
 - `grid-scan-runtime.js`: `createGridScanner`, `scanGridPage`, `runGridQueue`.
 - `stats-report-pipeline.js`: `createStatsReportBuilder`, `createStatsReportPipeline`.
+- `stats-active-pages.js`: `normalizeStatus`, `extractActiveStatusPages`, `loadActiveStatusPages`.
 - `stats-pacing.js`: `createStatsActionPacer`, `createStatsTabPacer`, `createStatsPacerController`.
 - `url-rules.js`: `clean`, `canonicalize`, `extractTextCandidates`, `isQualifying`, `collectQualifyingUrls`, `pageCommentLinkDecision`.
 - `snapshot-journal.js`: `createSnapshotJournal`, `readJournal`, `summarize`.
 - `state-files.js`: `jsonStateBasePath`, `versionBasePath`, `versionedPath`, `readLatestState`, `readPreparedState`.
 - `render-dashboard.js`: `buildHtml`, `buildVerifiedHtml`, `verifyHtmlState`.
-- `read-page-name.js`: `readConfirmedPageName`.
 - `build-browser-scanner.js`: `buildBrowserScanner`.
 - `finalize-state.js`: `finalizeState`, `writeNewFile`.
 - `profile-sync.js`: `profileStatus`, `setUsername`, `prepare`, `publish`, `requestChatLink`, `approveChatLink`, `completeChatLink`, `updateSettings`, `parseSettingsChanges`, `parseSettingsChangesWithMeta`, `generateSheetSecret`, `appsScriptTemplateForSecret`, `validSheetWebhookUrl`, `recipientId`, `recipientFingerprint`.
@@ -54,7 +55,7 @@ Run with `node scripts/<name> ARGS` from the skill directory.
 
 ## Behaviour that callers rely on
 
-- `createStatsPacedGridAdapter({pacer, waitForStatsGrid, nameCheckSelectors, ...adapterOptions})` wraps `createDirectGridAdapter`; it rejects a missing pacer or wait function.
+- `createStatsPacedGridAdapter({pacer, waitForStatsGrid, ...adapterOptions})` wraps `createDirectGridAdapter`; it rejects a missing pacer or wait function.
 - `runGridQueue(pages, workers, options)` accepts `onCommit`, `onCheckpoint`, `checkpoint`, `holdWorkerForCommit`; `onCommit` may be async and is drained before the worker is reused unless `holdWorkerForCommit` is set.
 - `createDirectGridAdapter({tab, rules, readGrid, readArgs})` requires `readGrid` to be a function (source strings are rejected) and exposes `readDom(reader, args)`.
 - `finalize-state.js` only accepts `/stats-fanpage`, `/auto-update-link` and `/tool-mate` as the command argument.

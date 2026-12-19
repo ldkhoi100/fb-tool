@@ -1,7 +1,5 @@
 'use strict';
 
-const {readConfirmedPageName} = require('./read-page-name');
-
 // Facebook Vietnamese Reel-card input only; dashboard output uses K/M/B/T.
 // Keep self-contained so the exact function can also be loaded in browser orchestration.
 function parseFacebookReelCount(value) {
@@ -80,48 +78,14 @@ function createDirectGridAdapter({tab, rules, readGrid, readArgs = {}, navigateP
 }
 
 // Opt-in wrapper: the plain adapter and /auto-update-link paths are unchanged.
-function createStatsPacedGridAdapter({pacer, waitForStatsGrid, nameCheckSelectors, ...options}) {
+function createStatsPacedGridAdapter({pacer, waitForStatsGrid, ...options}) {
   if (typeof pacer?.run !== 'function' || typeof pacer.stop !== 'function' || typeof pacer.assertActive !== 'function') throw new Error('Share the stats action pacer across workers');
   if (typeof waitForStatsGrid !== 'function') throw new Error('Supply a bounded condition wait for unresolved stats fields');
-  if (nameCheckSelectors !== undefined) {
-    const grounded = selectors => selectors?.header && selectors?.heading;
-    if (!grounded(nameCheckSelectors?.reels)
-        || (nameCheckSelectors.profile && !grounded(nameCheckSelectors.profile))) {
-      throw new Error('Pass grounded profile-header and name selectors for check-name');
-    }
-  }
   const navigate = options.navigatePage || (target => options.tab.goto(target.url));
   // Readiness waits belong to this worker, never inside the shared action lock.
   const base = createDirectGridAdapter({...options, waitForUnresolvedGrid: undefined,
     navigatePage: target => pacer.run(() => navigate(target))});
-  async function readStatsPageName(page) {
-    const pageId = String(typeof page === 'string' ? page : page.pageId);
-    const read = async selectors => {
-      const result = await pacer.run(() => base.readDom(readConfirmedPageName, {pageId, selectors}));
-      if (result?.kind === 'blocked') {
-        const error = Object.assign(new Error(result.reason), {accessBlocked: true});
-        pacer.stop(error);
-        throw error;
-      }
-      if (result?.pageId !== pageId || !['verified', 'unverified', 'unavailable'].includes(result.kind)) {
-        throw new Error('Invalid Page name check result');
-      }
-      return result;
-    };
-    try {
-      const initial = await read(nameCheckSelectors.reels);
-      if (initial.kind !== 'unverified' || !nameCheckSelectors.profile) return initial;
-      const url = 'https://www.facebook.com/profile.php?id=' + pageId;
-      await pacer.run(() => navigate({pageId, url}));
-      return await read(nameCheckSelectors.profile);
-    } catch (error) {
-      pacer.assertActive();
-      if (error.operationUnsettled || error.accessBlocked) throw error;
-      return {pageId, kind: 'unverified', reason: String(error.message || error)};
-    }
-  }
   return {...base, completeStatsPage: true,
-    ...(nameCheckSelectors && {readStatsPageName}),
     stopStatsRun: error => pacer.stop(error),
     waitForStatsGrid: (page, request) => waitForStatsGrid(page, request),
     read(page, request) {

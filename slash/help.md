@@ -10,8 +10,8 @@ Show the fb-tool quick reference. Start the timer as usual, print the three tabl
 | `/set-username` | Đăng ký username mới hoặc đổi tên profile của chat; dữ liệu đi theo tên mới. Tên viết liền, chữ thường a–z và số | `/set-username fanpage01` |
 | `/setting` | Lưu cấu hình của profile: `apiweb` (token OnePublish), `excel` (link Google Sheets; luôn dùng 2 tab cố định `Story` và `Via`), `keyproxy` (khóa CloudSale, dùng khi mở profile MateLogin gặp proxy chết để đổi IP gốc), `folder_video` (thư mục lưu video trên máy, tuỳ chọn; bắt buộc để dùng `/tool-mate: mode: post-reel` và `mode: reup-reel`), `sheet_webhook` (URL Apps Script Web App `/exec`, trường riêng; ghi `Status` tab `Via` cho `post-reel` và `Link Mới` tab `Story` cho `auto-link`) và `sheet_secret` (secret trùng `SECRET` trong Apps Script, trường riêng; nhập `auto` để hệ thống tự tạo và trả về một lần để copy). Gõ `/setting` rồi Enter sẽ mở form nhập từng trường kèm mô tả ngắn | `/setting` |
 | `/link-profile` | Liên kết chat hoặc phiên OpenCode khác vào profile đang có (chủ profile duyệt) | `/link-profile fanpage01 opencode:SESSION_ID` |
-| `/stats-fanpage` | Đo Views Reel và Followers; dán link Page bên dưới hoặc để trống dùng danh sách đã lưu | `/stats-fanpage https://www.facebook.com/...` |
-| `/stats-fanpage mode: check-name` | Như trên, kèm rà đúng tên Fanpage theo Page ID | `/stats-fanpage mode: check-name` |
+| `/stats-fanpage` | Đo Views Reel và Followers; dán link Page bên dưới hoặc để trống dùng danh sách đã lưu; có thể kết hợp nhiều mode | `/stats-fanpage https://www.facebook.com/...` |
+| `/stats-fanpage mode: active-status` | Thống kê các Page có `Status = Đang làm` trong tab `Via` của Google Sheets (`excel`); bỏ qua link Page gửi kèm | `/stats-fanpage mode: active-status` |
 | `/stats-fanpage mode: auto-link` | Thống kê xong tự tạo ảnh + đăng truyện cho Reel ☣️ và ghi link phần 2 vào cột `Link Mới` | `/stats-fanpage mode: auto-link` |
 | `/auto-update-link` | Rà các Reel ☣️ đã lưu, tìm link do Page đăng và đổi sang ✅. Không đo lại Views | `/auto-update-link` |
 | `/tool-mate: mode: link-reel` | Bình luận nội dung `FULL TITLE` cho từng Reel ☣️ theo Sheet `Via`/`Story` bằng profile MateLogin, rồi cập nhật báo cáo ☣️ → ✅ một lần cuối | `/tool-mate: mode: link-reel` |
@@ -31,6 +31,7 @@ Show the fb-tool quick reference. Start the timer as usual, print the three tabl
 | Quy tắc | Chi tiết |
 |---|---|
 | Gõ lệnh | Gõ `/` để chọn lệnh; tham số ghi cách ra sau tên lệnh |
+| Nhiều mode | Ghi nhiều `mode:` trong 1 lần dùng; các mode chạy lần lượt theo thứ tự, mode không hỗ trợ báo lỗi và dừng |
 | Trình duyệt | `/stats-fanpage` (mọi mode) và `/auto-update-link` luôn chạy trong OpenCode browser; không thay bằng MateLogin/CDP hay dữ liệu tự tạo |
 | Không ghi đè | Khi gắn link chỉ ghi cột `Link Mới` (K); không sửa `Title Facebook` hay cột khác |
 | Lưu trữ | Profile và `/setting` lưu trên fbtool.site; mỗi chat OpenCode có binding riêng |

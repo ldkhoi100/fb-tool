@@ -9,7 +9,7 @@ Apply this exception to `/stats-fanpage` and `/auto-update-link`, including each
 
 ## Detect and skip
 
-Apply the same measurement rules when `/stats-fanpage` uses `mode: check-name`. If a Page becomes unavailable only during the supplementary name read after its measurement was completed, keep that measurement and mark its name unverified.
+Apply the same measurement rules when `/stats-fanpage` uses any scope supplied by a mode.
 
 - Require the actual Facebook unavailable-content panel for the active Page/Reel, with “Bạn hiện không xem được nội dung này”, “Nội dung này hiện không hiển thị” or Facebook's equivalent “This content isn't available right now”. An occurrence in user-authored content does not qualify. A spinner, blank grid, HTTP failure, timeout, missing identity, or slow load alone follows persistent recovery in `retry-policy.md`.
 - On that explicit panel, immediately mark the entire canonical Page skipped for this run. Do not reload, retry, defer it to recovery, or inspect its remaining Reels. Stop other workers assigned to the same Page and suppress further assignments for it; let those workers continue with other Pages. Even when the message appears on only one Reel, skip its owning Page.

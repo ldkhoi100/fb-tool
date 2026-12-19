@@ -6,11 +6,11 @@ Apply only to `/stats-fanpage`. Use `statsBatchPages` from rules for a 40-Page s
 
 Read the selected profile’s source pinned by `profiles.md` into `previous`. Use the empty bundled template only if the profile returned no report. Read rules once. Canonicalize the original Page scope with `statsScopeFromInput`; keep input order, initial UTC `checkedAt`, names and URLs. Load the existing scanner, direct reader, paced adapters, journal and `stats-report-pipeline.js` once. Ground selectors and the semantic readiness callback before starting. Reuse them across transport chunks; do not inspect scripts or rebuild report logic after scanning.
 
-Create journal metadata `{runKey, command: '/stats-fanpage', sourceRunId, scope, checkedAt, pages}`. `scope` is the original Page-ID array and `pages` is its `{name, url}` map; `sourceRunId` is `previous.integrity.runId` or `initial` for the empty template. For a stats run with name checks, also set `mode: 'check-name'` and keep that mode on resume. Bind the run to this source. If a different finalized report appears during the run, reconcile the source before finalization instead of mixing versions.
+Create journal metadata `{runKey, command: '/stats-fanpage', sourceRunId, scope, checkedAt, pages}`. `scope` is the original Page-ID array and `pages` is its `{name, url}` map; `sourceRunId` is `previous.integrity.runId` or `initial` for the empty template. Bind the run to this source. If a different finalized report appears during the run, reconcile the source before finalization instead of mixing versions.
 
 The helper consumes trusted results from the bundled scanner, not arbitrary DOM data: `short-grid` means the scanner has checked explicit list-end evidence. `short-grid-unconfirmed` means the scanner immediately saved 1–4 readable Reels from a confirmed visible grid without list-end evidence. Keep their measured Views and prior verified baseline. Record one concise run-level coverage status in the existing report metadata. Keep these Pages out of `runErrors` and leave unseen Reels out of departed lists. Reserve `runErrors` for actual access failures. Include these observations in the aggregate delta between runs over the same measured Page scope. Keep their measured totals in the chart history. A skip must carry its `reason: 'unavailable'`. Keep the scanner as the authority for those UI checks. Never synthesize these outcomes to satisfy the builder.
 
-Keep the scanner's optional `pageName` in each transferred/journaled result. With `mode: check-name`, retain each committed Page's `nameCheck` and use its independently verified name or the prior one. The builder prefers that verified name and saves it in both `current.pages` and `statsScope.pages` while keeping IDs, URLs, and scope order. When the reader omits it, use the input or previous report's known name for that Page ID.
+Keep the scanner's optional `pageName` in each transferred/journaled result. The builder saves the observed Page name in both `current.pages` and `statsScope.pages` while keeping IDs, URLs, and scope order. When the reader omits it, use the input or previous report's known name for that Page ID.
 
 ## Process alongside the two browser workers
 
@@ -56,7 +56,7 @@ When a supported persistent local process is available, keep the prepared builde
 
 ## Complete in one fixed transaction
 
-For the in-process path, drain `pipeline.build()`, serialize its returned candidate once and call `finalize-state.js` once under `state-and-output.md`. Do not append history manually: the finalizer already handles it. The finalizer derives the summary from the validated JSON. For `check-name`, append the line from `pipeline.nameCheckSummary()`.
+For the in-process path, drain `pipeline.build()`, serialize its returned candidate once and call `finalize-state.js` once under `state-and-output.md`. Do not append history manually: the finalizer already handles it. The finalizer derives the summary from the validated JSON.
 
 For separate browser/local runtimes, execute exactly one prepared command:
 
@@ -64,7 +64,7 @@ For separate browser/local runtimes, execute exactly one prepared command:
 node scripts/stats-report-pipeline.js JOURNAL PREVIOUS_STATE_OR_DASH fb_stats_data.json
 ```
 
-Append `fb_stats_html.html` only for an explicit HTML request. Pass the pinned source path or `-` for an empty baseline. The helper validates journal/source identity and terminal coverage, delegates to the finalizer once, and returns `chatSummary` and `deliveryPaths`. When present, show the separate `nameCheckSummary` line. Use them directly under `state-and-output.md`.
+Append `fb_stats_html.html` only for an explicit HTML request. Pass the pinned source path or `-` for an empty baseline. The helper validates journal/source identity and terminal coverage, delegates to the finalizer once, and returns `chatSummary` and `deliveryPaths`. Use them directly under `state-and-output.md`.
 
 Keep the output base in the active run directory. Retry the same run after an output failure using its journal and candidate. A completed delivery receipt reuses the verified JSON without another finalizer call. A retry with an explicit HTML request can derive the matching dashboard from that JSON. A newly requested measurement needs a new runKey and journal.
 
