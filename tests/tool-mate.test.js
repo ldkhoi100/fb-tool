@@ -499,8 +499,9 @@ test('tool-mate UI automation supports both Vietnamese and English Facebook inte
     'Manual Cropping', 'Cắt thủ công', 'Cắt khung thủ công', 'Chỉnh sửa thủ công',
     'Publish video', 'Xuất bản video', 'Review and publish', 'Xem lại và xuất bản',
     'Publish reels', 'Đăng thước phim', 'Xuất bản thước phim', 'publish reels', 'dang thuoc phim', 'xuat ban thuoc phim',
-    'Confirm editor exit', 'Exit editor', 'Xác nhận thoát', 'Thoát trình chỉnh sửa',
+    'Confirm editor exit', 'Exit editor', 'Xác nhận thoát',
     'Choose your clip using the transcript', 'bản ghi lời thoại',
+    'Tạo video', 'Đăng video', 'Đăng thước phim', 'Thoát(?: công cụ| trình)? chỉnh sửa', 'Mở menu thả xuống', 'bản chép lời',
     'editor_closed', 'Timed out waiting for create reel panel to close after posting',
   ];
   for (const token of required) assert.ok(source.includes(token), 'missing bilingual UI token: ' + token);

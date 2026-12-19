@@ -1921,7 +1921,7 @@ function reupResultSummary(result, plan = {}) {
 async function runReupFlow(tasks, port, options = {}) {
   const initial = {taskCount: (tasks || []).length, results: [], errors: [], noReels: [], stopped: null, completedAt: null, jsDialogs: []};
   if (!tasks || !tasks.length) return initial;
-  const {client, target, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape, assertNotCheckpoint} = await createPageDriver(port, options.tabUrlPart || '');
+  const {client, target, evaluate, waitFor, clickMatch, locator, pressEscape, assertNotCheckpoint} = await createPageDriver(port, options.tabUrlPart || '');
   const VIS = `const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; };`;
   const jsDialogs = [];
   client.on('Page.javascriptDialogOpening', params => {
@@ -1937,6 +1937,13 @@ async function runReupFlow(tasks, port, options = {}) {
   };
   const round1 = value => Math.round(value * 10) / 10;
   const round2 = value => Math.round(value * 100) / 100;
+  const clickPoint = async (x, y) => {
+    await client.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y, button: 'none'});
+    await sleep(45);
+    await client.call('Input.dispatchMouseEvent', {type: 'mousePressed', x, y, button: 'left', clickCount: 1, buttons: 1});
+    await sleep(45);
+    await client.call('Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button: 'left', clickCount: 1, buttons: 0});
+  };
 
   const assertPageSafe = async step => {
     const info = await evaluate(`({url: location.href, text: (document.body && document.body.innerText || '').slice(0, 5000)})`);
@@ -1973,7 +1980,7 @@ async function runReupFlow(tasks, port, options = {}) {
 
   const dismissTutorial = async () => {
     const hit = await evaluate(`(() => { ${VIS}
-      const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Choose your clip using the transcript|Chọn (?:đoạn )?clip|bản ghi lời thoại/i.test(d.innerText || ''));
+      const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Choose your clip using the transcript|Chọn (?:đoạn )?clip|bản ghi lời thoại|bản chép lời/i.test(d.innerText || ''));
       if (!dlg) return {ok: false};
       const b = [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).find(e => /^(?:Next|Tiếp)$/i.test((e.innerText || e.textContent || '').trim()));
       if (!b) return {ok: false};
@@ -2089,33 +2096,63 @@ async function runReupFlow(tasks, port, options = {}) {
   };
 
   const closeReupEditor = async () => {
+    const dialogPattern = `/Create video|Tạo video|Tạo thước phim|Tạo Reel|Publish video|Xuất bản video|Đăng video|Đăng thước phim|Xuất bản thước phim|Review and publish|Xem lại và xuất bản|Đăng video|Đăng thước phim|Xuất bản thước phim|Review and publish|Xem lại và xuất bản/i`;
     try {
-      const open = await evaluate(`(() => { ${VIS} return [...document.querySelectorAll('[role="dialog"]')].filter(visible).some(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel|Publish video|Xuất bản video/i.test(d.innerText || '')); })()`);
-      if (!open) return;
-      const closeBtn = await evaluate(`(() => { ${VIS}
-        const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel|Publish video|Xuất bản video/i.test(d.innerText || ''));
+      const anyOpenExpr = `(() => { ${VIS} return [...document.querySelectorAll('[role="dialog"]')].filter(visible).some(d => ${dialogPattern}.test(d.innerText || '')); })()`;
+      if (!(await evaluate(anyOpenExpr))) return;
+      const closeExpr = `(() => { ${VIS}
+        const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => ${dialogPattern}.test(d.innerText || ''));
         if (!dlg) return {ok: false};
         const b = [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).find(e => /^(?:Close|Đóng)(?:\\s|$)/i.test((e.innerText || e.textContent || '').trim()));
         if (!b) return {ok: false};
         const r = b.getBoundingClientRect();
         return {ok: true, x: r.x + r.width / 2, y: r.y + r.height / 2};
-      })()`);
-      if (closeBtn.ok) await clickPoint(closeBtn.x, closeBtn.y);
-      await sleep(500);
-      const confirm = await evaluate(`(() => { ${VIS}
-        const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Confirm editor exit|exit the editor|Xác nhận thoát|thoát trình chỉnh sửa|Bạn có chắc.*thoát/i.test(d.innerText || ''));
+      })()`;
+      const closeBtn = await evaluate(closeExpr);
+      if (closeBtn.ok) {
+        await clickPoint(closeBtn.x, closeBtn.y);
+        await sleep(450);
+        if (await evaluate(anyOpenExpr)) {
+          // Real mouse can miss controls clipped at the viewport edge (narrow window / high DPI); DOM click fallback.
+          await evaluate(`(() => { ${VIS}
+            const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => ${dialogPattern}.test(d.innerText || ''));
+            if (!dlg) return false;
+            const b = [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).find(e => /^(?:Close|Đóng)(?:\\s|$)/i.test((e.innerText || e.textContent || '').trim()));
+            if (!b) return false;
+            b.click();
+            return true;
+          })()`);
+          await sleep(450);
+        }
+      }
+      const confirmExpr = `(() => { ${VIS}
+        const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Confirm editor exit|exit the editor|Xác nhận thoát|thoát (?:công cụ|trình) chỉnh sửa|Bạn có chắc.*thoát/i.test(d.innerText || ''));
         if (!dlg) return {ok: false};
-        const b = [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).find(e => /^(?:Exit editor|Thoát trình chỉnh sửa|Thoát|Rời khỏi)$/i.test((e.innerText || e.textContent || '').trim()));
-        if (!b) return {ok: false};
+        const b = [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).find(e => /^(?:Exit editor|Thoát(?: công cụ| trình)? chỉnh sửa|Thoát|Rời khỏi)$/i.test((e.innerText || e.textContent || '').trim()));
+        if (!b) return {ok: false, text: (dlg.innerText || '').slice(0, 200)};
         const r = b.getBoundingClientRect();
         return {ok: true, x: r.x + r.width / 2, y: r.y + r.height / 2};
-      })()`);
+      })()`;
+      const confirm = await evaluate(confirmExpr);
       if (confirm.ok) {
         await clickPoint(confirm.x, confirm.y);
-        await sleep(700);
+        await sleep(600);
+        const confirmStill = await evaluate(`(() => { ${VIS} return [...document.querySelectorAll('[role="dialog"]')].filter(visible).some(d => /Xác nhận thoát|Confirm editor exit|exit the editor/i.test(d.innerText || '')); })()`);
+        if (confirmStill) {
+          await evaluate(`(() => { ${VIS}
+            const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Confirm editor exit|exit the editor|Xác nhận thoát|thoát (?:công cụ|trình) chỉnh sửa|Bạn có chắc.*thoát/i.test(d.innerText || ''));
+            if (!dlg) return false;
+            const b = [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).find(e => /^(?:Exit editor|Thoát(?: công cụ| trình)? chỉnh sửa|Thoát|Rời khỏi)$/i.test((e.innerText || e.textContent || '').trim()));
+            if (!b) return false;
+            b.click();
+            return true;
+          })()`);
+          await sleep(600);
+        }
+      } else {
+        debug('closeReupEditor confirm not found', confirm);
       }
-      const still = await evaluate(`(() => { ${VIS} return [...document.querySelectorAll('[role="dialog"]')].filter(visible).some(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel|Publish video|Xuất bản video/i.test(d.innerText || '')); })()`);
-      if (still) {
+      if (await evaluate(anyOpenExpr)) {
         await pressEscape().catch(() => {});
         await sleep(300);
       }
@@ -2145,7 +2182,7 @@ async function runReupFlow(tasks, port, options = {}) {
   const readPublishState = () => evaluate(`(() => { ${VIS}
     const clean = value => String(value == null ? '' : value).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[đĐ]/g, 'd').replace(/\\s+/g, ' ').trim().toLowerCase();
     const dlgs = [...document.querySelectorAll('[role="dialog"]')].filter(visible);
-    const dlg = dlgs.find(d => /Publish video|Xuất bản video|Review and publish|Xem lại và xuất bản|Publish reels|Publish both|Đăng thước phim|Xuất bản thước phim|Đăng cả hai/i.test(d.innerText || ''));
+    const dlg = dlgs.find(d => /Publish video|Xuất bản video|Đăng video|Review and publish|Xem lại và xuất bản|Publish reels|Publish both|Đăng thước phim|Xuất bản thước phim|Đăng cả hai/i.test(d.innerText || ''));
     if (!dlg) return {ok: false, reason: 'no_dialog'};
     const boxes = [...dlg.querySelectorAll('input[type="checkbox"]')].filter(visible).filter(e => e.getAttribute('role') !== 'switch').map((e, i) => {
       const r = e.getBoundingClientRect();
@@ -2177,7 +2214,7 @@ async function runReupFlow(tasks, port, options = {}) {
       const rows = [...document.querySelectorAll('[role="row"]')];
       const row = rows.find(r => [...r.querySelectorAll('input[type="checkbox"][aria-label]')].some(cb => (cb.getAttribute('aria-label') || '').includes(id)) || [...r.querySelectorAll('[data-surface]')].some(el => (el.getAttribute('data-surface') || '').includes(id)));
       if (!row) return {ok: false, reason: 'row_not_found'};
-      const btn = [...row.querySelectorAll('[role="button"],button')].filter(visible).find(e => e.getAttribute('aria-haspopup') === 'menu') || [...row.querySelectorAll('[role="button"],button')].filter(visible).find(e => /Open Dropdown|Mở danh sách|Mở hộp thoại/i.test(((e.innerText || '') + ' ' + (e.getAttribute('aria-label') || '')).trim()));
+      const btn = [...row.querySelectorAll('[role="button"],button')].filter(visible).find(e => e.getAttribute('aria-haspopup') === 'menu') || [...row.querySelectorAll('[role="button"],button')].filter(visible).find(e => /Open Dropdown|Mở menu thả xuống|Mở danh sách|Mở hộp thoại/i.test(((e.innerText || '') + ' ' + (e.getAttribute('aria-label') || '')).trim()));
       if (!btn) return {ok: false, reason: 'menu_button_not_found'};
       btn.scrollIntoView({block: 'center', inline: 'center'});
       const r = btn.getBoundingClientRect();
@@ -2224,7 +2261,10 @@ async function runReupFlow(tasks, port, options = {}) {
       if (!els.length) return {ok: false};
       const el = els[els.length - 1];
       const r = el.getBoundingClientRect();
-      return {ok: true, x: r.x + r.width / 2, y: r.y + r.height / 2, text: (el.innerText || '').trim()};
+      const x = r.x + r.width / 2, y = r.y + r.height / 2;
+      const hit = document.elementFromPoint(x, y);
+      if (!(hit && (hit === el || el.contains(hit) || hit.contains(el)))) return {ok: false, reason: 'not_hittable'};
+      return {ok: true, x, y, text: (el.innerText || '').trim()};
     })()`;
     let subItem = null;
     try {
@@ -2234,6 +2274,10 @@ async function runReupFlow(tasks, port, options = {}) {
       await clickPoint(createItem.x, createItem.y);
       subItem = await waitStage('Create reel submenu after click', submenuExpr, 5000, 'REUP_CREATE_REEL_MISSING', 120);
     }
+    await sleep(120);
+    const freshSub = await evaluate(submenuExpr);
+    if (freshSub && freshSub.ok) subItem = freshSub;
+    debug('subItem', task.pageName, subItem);
     await clickPoint(subItem.x, subItem.y);
 
     let editorReady = false;
@@ -2355,7 +2399,10 @@ async function runReupFlow(tasks, port, options = {}) {
       const el = els[0];
       const r = el.getBoundingClientRect();
       if (!(r.width > 0 && r.height > 0)) return {ok: false};
-      return {ok: true, x: r.x + r.width / 2, y: r.y + r.height / 2, text: (el.innerText || '').trim().slice(0, 80)};
+      const x = r.x + r.width / 2, y = r.y + r.height / 2;
+      const hit = document.elementFromPoint(x, y);
+      if (!(hit && (hit === el || el.contains(hit) || hit.contains(el)))) return {ok: false, reason: 'not_hittable'};
+      return {ok: true, x, y, text: (el.innerText || '').trim().slice(0, 80)};
     })()`;
     const cropStateExpr = `(() => { ${VIS}
       const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
@@ -2372,7 +2419,24 @@ async function runReupFlow(tasks, port, options = {}) {
         const manualOption = await waitStage('layout manual cropping option', manualOptionExpr, attempt === 1 ? 20000 : 5000, 'REUP_LAYOUT_NOT_READY', 150);
         debug('manualOption attempt', attempt, task.pageName, manualOption);
         await sleep(250);
-        await clickPoint(manualOption.x, manualOption.y);
+        const freshOption = await evaluate(manualOptionExpr);
+        if (freshOption && freshOption.ok) { manualOption.x = freshOption.x; manualOption.y = freshOption.y; }
+        debug('manualOption fresh', attempt, task.pageName, freshOption && {ok: freshOption.ok, x: freshOption.x, y: freshOption.y, reason: freshOption.reason});
+        const domOptionClick = await evaluate(`(() => { ${VIS}
+          const clean = value => String(value == null ? '' : value).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[đĐ]/g, 'd').replace(/\\s+/g, ' ').trim().toLowerCase();
+          const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
+          if (!dlg) return {ok: false, reason: 'no_dialog'};
+          const all = [...dlg.querySelectorAll('*')].filter(visible);
+          let els = all.filter(e => { const t = (e.innerText || '').trim(); return t && t.length < 140 && /Manual Cropping|Cắt thủ công|Cắt khung thủ công|Chỉnh sửa thủ công/i.test(t); });
+          if (!els.length) els = all.filter(e => { const t = (e.innerText || '').trim(); return t && t.length < 140 && /9\\s*[:x]\\s*16/i.test(t) && !/auto|tự động/i.test(clean(t)); });
+          els.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
+          const el = els[0];
+          if (!el) return {ok: false, reason: 'option_missing'};
+          el.scrollIntoView({block: 'center', inline: 'center'});
+          el.click();
+          return {ok: true, text: (el.innerText || '').trim().slice(0, 80)};
+        })()`);
+        debug('manualOption dom click', attempt, task.pageName, domOptionClick);
         await sleep(350);
         const deadline = Date.now() + (attempt === 1 ? 12000 : 5000);
         let lastCropState = null;
@@ -2534,7 +2598,7 @@ async function runReupFlow(tasks, port, options = {}) {
     while (Date.now() < closeDeadline) {
       await sleep(250);
       const info = await evaluate(`(() => { ${VIS}
-        const dlgs = [...document.querySelectorAll('[role="dialog"]')].filter(visible).filter(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel|Publish video|Xuất bản video/i.test(d.innerText || ''));
+        const dlgs = [...document.querySelectorAll('[role="dialog"]')].filter(visible).filter(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel|Publish video|Xuất bản video|Đăng video|Đăng thước phim|Xuất bản thước phim|Review and publish|Xem lại và xuất bản/i.test(d.innerText || ''));
         const alerts = [...document.querySelectorAll('[role="alert"],[role="dialog"]')].filter(visible).map(e => (e.innerText || '').replace(/\\s+/g, ' ').trim()).filter(Boolean);
         const errorMatch = /(?:Unable to (?:post|publish|create)|Couldn't (?:post|publish|create)|Something went wrong|Failed to (?:post|publish)|Không thể (?:đăng|xuất bản)|Đã xảy ra lỗi|Vui lòng thử lại|Không đăng được|Lỗi khi đăng)[^\\n]{0,160}/i.exec(alerts.join(' '));
         return {open: dlgs.length > 0, url: location.href, errorText: errorMatch ? String(errorMatch[0]).trim().slice(0, 220) : '', body: (document.body && document.body.innerText || '').slice(0, 800)};
