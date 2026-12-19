@@ -245,11 +245,10 @@ async function loadSettings(profile, key) {
   const apiweb = settings.apiweb || settings.api;
   if (!apiweb) throw new Error('Missing apiweb setting');
   if (!sheetId) throw new Error('Missing or invalid excel setting');
-  if (!settings.sheet) throw new Error('Missing sheet setting');
   return {
     token: apiweb,
     sheetId: sheetId[1],
-    sheetName: settings.sheet,
+    sheetName: 'Story',
     sheetWebhook: typeof settings.sheet_webhook === 'string' ? settings.sheet_webhook.trim() : '',
     sheetSecret: typeof settings.sheet_secret === 'string' ? settings.sheet_secret.trim() : '',
     updatedAt: settings.updatedAt || null,

@@ -2,7 +2,7 @@
 
 Một Apps Script duy nhất phục vụ 2 mode:
 - `mode: post-reel`: đổi cột `Status` (B) của tab `Via` thành `Đang làm`.
-- `/stats-fanpage mode: auto-link`: ghi URL phần 2 vào cột `Link Mới` (K) của tab Story (tên tab lấy từ `/setting` `sheet`).
+- `/stats-fanpage mode: auto-link`: ghi URL phần 2 vào cột `Link Mới` (K) của tab `Story` cố định.
 
 Skill gọi HTTPS POST từ Node tới webhook đã lưu trong `/setting`; không ghi Google Sheet bằng DOM nữa.
 
@@ -117,7 +117,7 @@ Lỗi thường gặp:
 - `Missing sheet_webhook setting` / `Missing sheet_secret setting`: chưa lưu `/setting` hoặc backend fbtool.site chưa có 2 field mới.
 - `sheet_webhook must be an https://script.google.com/macros/s/.../exec...`: URL sai, thiếu `/exec` hoặc còn query string.
 - `rejected sheet_secret (unauthorized)`: `sheet_secret` không khớp `SECRET` trong Apps Script (hoặc chưa cập nhật deployment bản mới).
-- `could not open the requested sheet tab` / `sheet_not_found`: thiếu tab `Via` hoặc tab Story cấu hình sai.
+- `could not open the requested sheet tab` / `sheet_not_found`: thiếu tab `Via` hoặc tab `Story` (tên 2 tab cố định, không cấu hình trong `/setting`).
 - `returned non-JSON response`: chưa chọn quyền truy cập **Anyone**, chưa cấp quyền hoặc URL không phải bản deploy `/exec`.
 
 ## 3. Hợp đồng dữ liệu
@@ -164,5 +164,5 @@ An toàn: script tự tìm dòng theo **STT ở cột A**, không phụ thuộc 
 
 - `post-plan` kiểm tra có đủ `sheet_webhook` + `sheet_secret`, gọi `ping` tab `Via`; thiếu/sai → báo và dừng trước khi mở profile.
 - `post CONVERSATION RUN_DIR --cdp-port PORT --via VIA`: sau khi các page của Via đăng xong, gửi các kết quả thành công qua webhook (`action: "update"`), kiểm tra từng STT rồi đọc lại gviz xác nhận `Status = Đang làm`; kết quả đã xác minh vào `result.sheetUpdates`; lỗi vào `sheetErrors` và hiển thị `⚠️ Đã đăng · Lỗi Status: ...`.
-- `auto-link-publish.js publish`: nếu đã cấu hình `sheet_webhook` + `sheet_secret`, sau khi đăng truyện sẽ gọi webhook `action: "update_links"` với `sheet = settings.sheet` (tab Story), verify lại cột K bằng gviz; output có `sheetWrite.mode = "apps-script"` và từng result có `linkWritten`. Khi đó agent **không** mở Google Sheet để ghi `Link Mới` bằng DOM; nếu webhook chưa cấu hình, output có `sheetWrite.mode = "browser-dom"` và agent dùng quy trình ghi link bằng trình duyệt như cũ.
+- `auto-link-publish.js publish`: nếu đã cấu hình `sheet_webhook` + `sheet_secret`, sau khi đăng truyện sẽ gọi webhook `action: "update_links"` với `sheet = "Story"` (tab cố định), verify lại cột K bằng gviz; output có `sheetWrite.mode = "apps-script"` và từng result có `linkWritten`. Khi đó agent **không** mở Google Sheet để ghi `Link Mới` bằng DOM; nếu webhook chưa cấu hình, output có `sheetWrite.mode = "browser-dom"` và agent dùng quy trình ghi link bằng trình duyệt như cũ.
 - Lỗi webhook (`unauthorized`, `sheet_not_found`, `status_mismatch`, `link_present`, lỗi mạng, verify fail) được ghi rõ trong kết quả; không tự sửa bù bằng DOM và không ghi đè dữ liệu người dùng đã sửa.

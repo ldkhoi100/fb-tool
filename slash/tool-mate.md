@@ -7,7 +7,7 @@
 - `mode: reup-reel` — workflow is not defined yet; report and stop. It requires a non-empty stored `folder_video`, like `post-reel`.
 - Missing/other mode: report and stop.
 
-Read the stored `/setting` values (`excel`, `sheet`, optional `keyproxy`, `folder_video` for `post-reel`/`reup-reel`, and `sheet_webhook` + `sheet_secret` for `post-reel`); never hardcode or print secrets/profile notes. Read sheets over HTTPS CSV/gviz or the logged-in browser tab; never use the Google Drive MCP. Apply `../references/matelogin-proxy.md` and `../references/profiles.md` before opening a profile. `post-reel` writes `Via.Status` only through the Apps Script webhook, never by browser DOM.
+Read the stored `/setting` values (`excel`, optional `keyproxy`, `folder_video` for `post-reel`/`reup-reel`, and `sheet_webhook` + `sheet_secret` for `post-reel`); the spreadsheet uses fixed tabs `Story` and `Via` (there is no `sheet` setting). Never hardcode or print secrets/profile notes. Read sheets over HTTPS CSV/gviz or the logged-in browser tab; never use the Google Drive MCP. Apply `../references/matelogin-proxy.md` and `../references/profiles.md` before opening a profile. `post-reel` writes `Via.Status` only through the Apps Script webhook, never by browser DOM.
 
 ## Result notification (all modes)
 
@@ -31,7 +31,7 @@ node scripts/tool-mate.js sheet-ping CONVERSATION [--json]
 node scripts/tool-mate.js post CONVERSATION RUN_DIR --cdp-port PORT --via VIA [--tab-url PART] [--json]
 ```
 
-- `post-plan`: checks `folder_video` (missing/invalid → error before any profile work) and requires `sheet_webhook` + `sheet_secret`; scans video files, loads the **whole** `Via` sheet and the **whole** configured `Story` sheet in parallel while pinging the Apps Script webhook (`action: "ping"`), builds eligible tasks with ready shortened descriptions, and writes `tool-mate-post-plan.json` (`tasks`, `groups`, `errors`, `skipped`, `stats`, `webhook`). Pass `--profiles-json FILE` containing the `list_profiles` result (`items` array) to attach the relative-match MateLogin profile to each Via and drop unmatched/ambiguous Vias into `skipped`. `taskCount: 0` → report and stop; never check proxy or open a profile.
+- `post-plan`: checks `folder_video` (missing/invalid → error before any profile work) and requires `sheet_webhook` + `sheet_secret`; scans video files, loads the **whole** `Via` sheet and the **whole** fixed `Story` sheet in parallel while pinging the Apps Script webhook (`action: "ping"`), builds eligible tasks with ready shortened descriptions, and writes `tool-mate-post-plan.json` (`tasks`, `groups`, `errors`, `skipped`, `stats`, `webhook`). Pass `--profiles-json FILE` containing the `list_profiles` result (`items` array) to attach the relative-match MateLogin profile to each Via and drop unmatched/ambiguous Vias into `skipped`. `taskCount: 0` → report and stop; never check proxy or open a profile.
 - `sheet-ping`: read-only webhook preflight; loads revealed settings internally and calls Apps Script `ping`, printing `Webhook OK` or the exact configuration/auth error without printing the secret. Use it after setting up/rotating the Apps Script deployment.
 - `post`: runs one Via's pages sequentially on the already-open MateLogin profile CDP port, then for only confirmed successes calls the Apps Script webhook (`action: "update"`, batch per Via) to change `Status` to `Đang làm`, verifies each updated STT with fresh gviz, writes/merges `tool-mate-post-result.json` (`results`, `sheetUpdates` verified, `sheetUpdateResults`, `sheetErrors`), prints the compact table summary and exits 2 when `stopped` is set. It never stops or opens profiles itself. Per-page errors are recorded and the script continues unless the same error occurs a second time, a checkpoint appears, an uncertain-after-click timeout appears, or all tasks finish. Setup/template: [apps-script-sheet-webhook.md](../references/apps-script-sheet-webhook.md).
 
@@ -42,7 +42,7 @@ For `link-reel` details, see below. `plan`/`comment`/`finalize` behavior is unch
 ### Inputs and matching
 
 - **Via tab:** `STT`, `Status`, `Id Story`, `Id page`, `Name page`, `Link page`, `Via`, `Note`.
-- **Story tab** (configured `sheet`): `STT`, `Story mẫu`, `Title`, `Full story`, `Title Facebook`, `Prompt Video 30s`, `Prompt image`, `Noted`, `Video 20s`, `Video 21s`, `Link Mới` (K), `FULL TITLE`, `Column 13`.
+- **Story tab** (fixed name `Story`): `STT`, `Story mẫu`, `Title`, `Full story`, `Title Facebook`, `Prompt Video 30s`, `Prompt image`, `Noted`, `Video 20s`, `Video 21s`, `Link Mới` (K), `FULL TITLE`, `Column 13`.
 - Read `FULL TITLE` as displayed text, never its formula. Never write any spreadsheet cell in `link-reel`; never write `Title Facebook`.
 - Candidates are stored report Reels marked `☣️` only. Match Page name to `Via.Name page` after trim, case-insensitively; require exactly one Via row (multiple → error, leave its Reels `☣️`). Match `Via.Id Story` ↔ `Story.STT` by trimmed text, never row position.
 - Eligible: Via name non-empty, Story exists, `Link Mới` non-empty. Missing Story or empty `FULL TITLE` → error; empty `Link Mới` → skip (no comment). All eligible `☣️` Reels of one Page receive the same `FULL TITLE`.
@@ -74,7 +74,7 @@ For `link-reel` details, see below. `plan`/`comment`/`finalize` behavior is unch
 ### Prerequisites and eligibility
 
 1. Start the wall-clock timer (`node scripts/elapsed.js start CONVERSATION_DIRECTORY`). Resolve `CONVERSATION_DIRECTORY` with `conversation-dir.js`.
-2. Require stored `excel`, `sheet`, `folder_video` (non-empty readable directory), `sheet_webhook` (Apps Script Web App `/exec` URL) and `sheet_secret`. If `folder_video` is missing/empty/invalid → report and stop **before opening any browser/MateLogin profile**. Missing `excel`/`sheet`/webhook settings or sheet read errors likewise stop.
+2. Require stored `excel`, `folder_video` (non-empty readable directory), `sheet_webhook` (Apps Script Web App `/exec` URL) and `sheet_secret`. If `folder_video` is missing/empty/invalid → report and stop **before opening any browser/MateLogin profile**. Missing `excel`/webhook settings or sheet read errors likewise stop. Tabs are fixed `Story` and `Via`.
 3. Read the **whole** `Via` sheet and the **whole** `Story` tab (`select A,E` all rows) — never fetch only the `Id Story` rows from Via; `post-plan` fetches both in parallel. Never use Google Drive MCP.
 4. A Via row is eligible only when **all** are true:
    - `Status` is `Chưa làm` (trim; compare accent/case-insensitively).

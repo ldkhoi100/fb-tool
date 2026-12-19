@@ -2,7 +2,7 @@
 
 Use for `/stats-fanpage: mode: auto-link`. Run the normal measurement first, then publish stories for Reels marked `☣️`. Reels without `☣️` are ignored; when no Reel carries `☣️`, finish with the normal stats report.
 
-Settings come from the active profile's `/setting` values on fbtool.site: `apiweb` (story token), `excel` (Google Sheets link) and `sheet` (**Excel tab name**, for example `StoryNew`). When `sheet_webhook` + `sheet_secret` are also configured, the same Apps Script Web App used by `post-reel` writes the `Link Mới` column through `action: "update_links"`; if they are absent, the agent keeps the browser UI write fallback below. Never hardcode settings and never keep them only in chat memory. See [apps-script-sheet-webhook.md](apps-script-sheet-webhook.md).
+Settings come from the active profile's `/setting` values on fbtool.site: `apiweb` (story token) and `excel` (Google Sheets link). The spreadsheet always uses fixed tabs `Story` (stories) and `Via` (status); there is no `sheet` setting. When `sheet_webhook` + `sheet_secret` are also configured, the same Apps Script Web App used by `post-reel` writes the `Link Mới` column through `action: "update_links"`; if they are absent, the agent keeps the browser UI write fallback below. Never hardcode settings and never keep them only in chat memory. See [apps-script-sheet-webhook.md](apps-script-sheet-webhook.md).
 
 ## Bundled script
 
@@ -36,7 +36,7 @@ It is read-only and costs no credits: it checks Node, the profile binding, the w
 A fresh conversation has no memory of earlier runs, so verify these once and stop with a clear message when one is missing:
 
 1. Active profile and `profile-binding.json` exist in the conversation directory (`scripts/profile-sync.js status CONVERSATION`).
-2. `/setting` returns `apiweb`, `excel` and `sheet`. The Excel link and the sheet tab name must be present; `sheet` is the tab name, not a number.
+2. `/setting` returns `apiweb` and `excel`. The Excel link must be present; the spreadsheet uses fixed tabs `Story` and `Via` (there is no `sheet` setting).
 3. The image key exists: `POST /api/image.php` answering `409 image_key_missing` means the operator must save the Argolink key in the dashboard (**Cấu hình API**).
 4. The spreadsheet and the document tabs are readable. The bundled script fetches them over HTTPS, so link-shared files work directly. For private files, export them from the logged-in browser tab and pass `--sheet-csv` / `--doc-dir`.
 5. Smoke test once: `match` a known caption, then `publish <stt> --dry-run`. The dry run prints the part titles and never calls the image provider or publishes.
@@ -131,7 +131,7 @@ Keep the returned story id and parts. Take the part with `number: 2` for the lin
 
 ### Preferred: shared Apps Script webhook (`sheetWrite.mode === "apps-script"`)
 
-When `sheet_webhook` + `sheet_secret` are configured, `publish` already called the shared Apps Script with `action: "update_links"` and `sheet = settings.sheet`, passing `stt` + `link = partUrl` for every `status: "published"` result. The Apps Script finds the row by **STT in column A**, writes only column K (`Link Mới`) when the cell is currently empty, and returns `link_present` without overwriting a manual value. The script then verifies each written STT with a fresh gviz query and records `output.sheetWrite = {mode: "apps-script", ok, results, errors}` plus `linkWritten: true/false` and `linkWriteCode/linkWriteError` on each result.
+When `sheet_webhook` + `sheet_secret` are configured, `publish` already called the shared Apps Script with `action: "update_links"` and fixed `sheet = "Story"`, passing `stt` + `link = partUrl` for every `status: "published"` result. The Apps Script finds the row by **STT in column A**, writes only column K (`Link Mới`) when the cell is currently empty, and returns `link_present` without overwriting a manual value. The script then verifies each written STT with a fresh gviz query and records `output.sheetWrite = {mode: "apps-script", ok, results, errors}` plus `linkWritten: true/false` and `linkWriteCode/linkWriteError` on each result.
 
 - When `sheetWrite.mode === "apps-script"`, **do not open the spreadsheet tab and do not write `Link Mới` via DOM**. Report `linkWritten: true` results as verified; report any `sheetWrite.errors` (`link_present`, `row_not_found`, `invalid_link`, `unauthorized`, `verify_failed`, network) for the matching STT and keep the existing/manual cell untouched.
 - Close the document tab and Facebook Reel tabs of each Reel as required; no spreadsheet tab is needed for webhook mode.
@@ -174,7 +174,7 @@ The browser fallback run creates one spreadsheet tab, one document tab per repai
 
 | Status | Action |
 |---|---|
-| `row_not_found` | The STT is missing from the configured sheet tab; check `sheet` in `/setting`. |
+| `row_not_found` | The STT is missing from the fixed `Story` tab; check the `excel` link in `/setting`. |
 | `skipped_link_present` | Already linked; continue with the next Reel. |
 | `doc_link_invalid` | `Full story` lacks the document id or `tab=` value; fix the row. |
 | `no_chapters` | The tab has no `CHAPTER`/`PART` heading; check the tab id. |
@@ -182,7 +182,7 @@ The browser fallback run creates one spreadsheet tab, one document tab per repai
 | `image_failed` | Check `image_key_missing`, the provider IP allowlist, and the key quota. |
 | `publish_failed` | The one retry already ran; report the HTTP status and stop. |
 | `LINK_UPDATE_LINK_PRESENT` | `Link Mới` already has a manual value; webhook left it unchanged — report it. |
-| `LINK_UPDATE_ROW_NOT_FOUND` | STT missing in configured Story tab; check `sheet`. |
+| `LINK_UPDATE_ROW_NOT_FOUND` | STT missing in fixed `Story` tab. |
 | `LINK_UPDATE_VERIFY_FAILED` | Cell K did not match the published URL on gviz verification; report it. |
 | `LINK_UPDATE_UNAUTHORIZED` | `sheet_secret` mismatch; update deployment / `/setting`. |
 

@@ -8,7 +8,6 @@ Store or update the profile configuration on fbtool.site: story-publishing setti
 |---|---|---|
 | `apiweb` | Token OnePublish để đăng truyện tự động | Secret input; required for `auto-link` |
 | `excel` | Link Google Sheets chứa dữ liệu truyện (`https://docs.google.com/spreadsheets/d/...`) | Text input |
-| `sheet` | Tên tab chứa truyện trong Sheet (ví dụ `Story`) | Text input |
 | `keyproxy` | Khóa CloudSale để đổi IP khi proxy MateLogin chết (tuỳ chọn) | Secret input; optional |
 | `folder_video` | Thư mục video trên máy, ví dụ `C:\Users\Admin\Downloads\Video\axcel\not_done` (tuỳ chọn) | Absolute path; required for `post-reel`/`reup-reel` |
 | `sheet_webhook` | URL Apps Script Web App kết thúc bằng `/exec` để ghi `Status` tab `Via` (`post-reel`) và `Link Mới` tab Story (`auto-link`) | Text input; separate field |
@@ -16,16 +15,18 @@ Store or update the profile configuration on fbtool.site: story-publishing setti
 
 `sheet_webhook` and `sheet_secret` are **two independent fields**: always collect, display and save them as separate fields (never merge them into one input, one question or one combined value). Every field of `/setting` gets its own short description from the table above.
 
+There is **no `sheet` setting**: the spreadsheet always uses the fixed tabs `Story` (stories) and `Via` (status rows); never ask for or write a tab-name field.
+
 ## Input
 
 ```text
-/setting: apiweb: <token>, excel: <Google-Sheets URL>, sheet: <tab name>, keyproxy: <CloudSale key>, folder_video: <folder path>, sheet_webhook: <Apps Script /exec URL>, sheet_secret: <SECRET|auto>
+/setting: apiweb: <token>, excel: <Google-Sheets URL>, keyproxy: <CloudSale key>, folder_video: <folder path>, sheet_webhook: <Apps Script /exec URL>, sheet_secret: <SECRET|auto>
 ```
 
 - Any subset may be sent; omitted fields keep their stored value.
 - `sheet_webhook` is only the URL; `sheet_secret` is a separate field and accepts either a manual secret (8-512 printable characters) or the literal `auto` (case-insensitive) to generate one automatically.
 - Send an empty value (`apiweb:`) to clear a field.
-- Split values on the next `apiweb:` / `excel:` / `sheet:` / `keyproxy:` / `folder_video:` / `sheet_webhook:` / `sheet_secret:` label, not on commas, so a URL, sheet name or Windows path may contain commas or spaces.
+- Split values on the next `apiweb:` / `excel:` / `keyproxy:` / `folder_video:` / `sheet_webhook:` / `sheet_secret:` label, not on commas, so a URL or Windows path may contain commas or spaces.
 
 ## Answer form first
 
@@ -33,7 +34,6 @@ When `/setting` is sent **without values** (a bare `/setting`), or with only som
 
 - `apiweb` — secret/password input, never echoed back; short description above.
 - `excel` — text input for the Google Sheets link; short description above.
-- `sheet` — text input for the tab name; short description above.
 - `keyproxy` — secret/password input (optional); short description above.
 - `folder_video` — text input for the absolute local video folder (optional); short description above.
 - `sheet_webhook` — **its own** text input for the Apps Script Web App URL ending `/exec` (writes `Via` `Status` for `post-reel` and Story `Link Mới` for `auto-link`); short description above.
@@ -44,11 +44,11 @@ For text/secret fields, keep the question short and rely on the description; inc
 ## Flow
 
 1. Apply `../references/profiles.md`; the conversation must already have a bound profile with an owner or linked key.
-2. Collect missing values with the separate-field form above; show current masked values in the opening message. Validate before calling: `apiweb`, `keyproxy` and manual `sheet_secret` are 8-512 printable characters; `excel` starts `https://docs.google.com/spreadsheets/d/`; `sheet` 1-100 characters; `folder_video` up to 1024 printable characters; `sheet_webhook` is `https://script.google.com/macros/s/.../exec` (or `/a/macros/<domain>/s/.../exec`). `sheet_secret` may be `auto`.
+2. Collect missing values with the separate-field form above; show current masked values in the opening message. Validate before calling: `apiweb`, `keyproxy` and manual `sheet_secret` are 8-512 printable characters; `excel` starts `https://docs.google.com/spreadsheets/d/`; `folder_video` up to 1024 printable characters; `sheet_webhook` is `https://script.google.com/macros/s/.../exec` (or `/a/macros/<domain>/s/.../exec`). `sheet_secret` may be `auto`. Do not include a `sheet` field.
 3. Save through the site, never a local file:
 
    ```sh
-   node scripts/profile-sync.js settings CONVERSATION '{"apiweb":"TOKEN","excel":"URL","sheet":"NAME","keyproxy":"CLOUDSALE_KEY","folder_video":"PATH_TO_FOLDER","sheet_webhook":"WEBHOOK_URL","sheet_secret":"SECRET_OR_auto"}'
+   node scripts/profile-sync.js settings CONVERSATION '{"apiweb":"TOKEN","excel":"URL","keyproxy":"CLOUDSALE_KEY","folder_video":"PATH_TO_FOLDER","sheet_webhook":"WEBHOOK_URL","sheet_secret":"SECRET_OR_auto"}'
    ```
 
    Include only the fields the user supplied. Use `{}` to read the current values. JSON-escape backslashes in a Windows `folder_video` path (`C:\\Users\\...`). `sheet_webhook` and `sheet_secret` stay separate JSON fields.

@@ -1345,8 +1345,7 @@ async function loadSettingsForPlan(conversation) {
   const excel = settings?.excel || '';
   const match = GOOGLE_SHEET.exec(excel);
   if (!match) throw new Error('Missing or invalid excel setting');
-  if (!settings.sheet) throw new Error('Missing sheet setting');
-  return {sheetId: match[1], sheetName: settings.sheet};
+  return {sheetId: match[1], sheetName: 'Story'};
 }
 
 async function fetchSheetCsv(sheetId, sheetName) {
@@ -1507,7 +1506,6 @@ async function planPostReel({conversation, runDir, viaCsv = null, storyCsv = nul
   const {profile, settings} = await updateSettings(conversation, '{}', {reveal: true});
   const sheetMatch = GOOGLE_SHEET.exec(settings?.excel || '');
   if (!sheetMatch) throw new Error('Missing or invalid excel setting');
-  if (!trimmed(settings?.sheet)) throw new Error('Missing sheet setting');
   const folder = trimmed(settings?.folder_video);
   if (!folder) throw new Error('Missing folder_video setting; save it with /setting: folder_video: <path> before using /tool-mate: mode: post-reel');
   requireSheetWebhookSettings(settings);
@@ -1516,7 +1514,7 @@ async function planPostReel({conversation, runDir, viaCsv = null, storyCsv = nul
   const storyTextInput = storyCsv ? fs.readFileSync(path.resolve(storyCsv), 'utf8') : null;
   const [viaText, storyText, ping] = await Promise.all([
     viaTextInput != null ? Promise.resolve(viaTextInput) : fetchSheetCsvFresh(sheetMatch[1], 'Via'),
-    storyTextInput != null ? Promise.resolve(storyTextInput) : fetchSheetCsvFresh(sheetMatch[1], trimmed(settings.sheet), 'select A,E'),
+    storyTextInput != null ? Promise.resolve(storyTextInput) : fetchSheetCsvFresh(sheetMatch[1], 'Story', 'select A,E'),
     pingSheetWebhook(settings),
   ]);
   const viaRows = parseViaCsvRows(viaText);
@@ -1544,7 +1542,7 @@ async function planPostReel({conversation, runDir, viaCsv = null, storyCsv = nul
     profile,
     folder,
     sheetId: sheetMatch[1],
-    storySheet: trimmed(settings.sheet),
+    storySheet: 'Story',
     profilesMatched: !!profiles,
     webhook: {ok: true, sheet: ping.sheet, rows: ping.rows},
     tasks: built.tasks,

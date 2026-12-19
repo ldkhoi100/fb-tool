@@ -161,8 +161,7 @@ async function main() {
     const missing = [];
     if (!apiweb) missing.push('apiweb');
     if (!sheetMatch) missing.push('excel');
-    if (!value.sheet) missing.push('sheet');
-    add('Settings', missing.length ? 'fail' : 'ok', missing.length ? 'Thiếu: ' + missing.join(', ') : 'apiweb ' + maskSecret(apiweb) + ' · sheet "' + value.sheet + '" · keyproxy ' + (value.keyproxy ? maskSecret(value.keyproxy) : 'chưa đặt (tuỳ chọn)'), settings.ms);
+    add('Settings', missing.length ? 'fail' : 'ok', missing.length ? 'Thiếu: ' + missing.join(', ') : 'apiweb ' + maskSecret(apiweb) + ' · sheet "Story" (cố định) · keyproxy ' + (value.keyproxy ? maskSecret(value.keyproxy) : 'chưa đặt (tuỳ chọn)'), settings.ms);
   }
   const settingsUpdatedAt = settings.ok ? (settings.value.updatedAt || null) : null;
   const sheetMatch = settings.ok ? GOOGLE_SHEET.exec(settings.value.excel || '') : null;
@@ -180,7 +179,7 @@ async function main() {
   let sampleRow = null;
   if (sheetMatch && settings.ok) {
     const sheetId = sheetMatch[1];
-    const sheetName = settings.value.sheet;
+    const sheetName = 'Story';
     const count = await time(async () => {
       const csv = await requestCsv('https://docs.google.com/spreadsheets/d/' + sheetId + '/gviz/tq?tqx=out:csv&sheet=' + encodeURIComponent(sheetName) + '&tq=' + encodeURIComponent('select count(A)') + '&cb=' + Date.now());
       const rows = parseCsv(csv);

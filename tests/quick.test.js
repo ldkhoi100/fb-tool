@@ -750,9 +750,9 @@ test('profile settings accept partial validated values and stay on the site', ()
   const {parseSettingsChanges} = require('../scripts/profile-sync');
   assert.deepEqual(parseSettingsChanges('{"apiweb":"  1|abcDEF123456  "}'), {apiweb: '1|abcDEF123456'});
   assert.deepEqual(parseSettingsChanges('{"api":"1|abcDEF123456"}'), {apiweb: '1|abcDEF123456'});
-  assert.deepEqual(parseSettingsChanges('{"excel":"https://docs.google.com/spreadsheets/d/x/edit","sheet":"201"}'),
-    {excel: 'https://docs.google.com/spreadsheets/d/x/edit', sheet: '201'});
-  assert.deepEqual(parseSettingsChanges('{"sheet":""}'), {sheet: ''});
+  assert.deepEqual(parseSettingsChanges('{"excel":"https://docs.google.com/spreadsheets/d/x/edit"}'),
+    {excel: 'https://docs.google.com/spreadsheets/d/x/edit'});
+  assert.throws(() => parseSettingsChanges('{"sheet":"Story"}'), /Unknown setting/);
   assert.deepEqual(parseSettingsChanges('{}'), {});
   assert.throws(() => parseSettingsChanges('{"other":"x"}'), /Unknown setting/);
   assert.throws(() => parseSettingsChanges('{"apiweb":123}'), /must be a string/);

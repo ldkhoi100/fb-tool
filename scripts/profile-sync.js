@@ -238,7 +238,7 @@ async function completeChatLink(conversation) {
   return {status: 'profile_linked', profile};
 }
 
-const SETTING_FIELDS = new Set(['apiweb', 'excel', 'sheet', 'keyproxy', 'folder_video', 'sheet_webhook', 'sheet_secret']);
+const SETTING_FIELDS = new Set(['apiweb', 'excel', 'keyproxy', 'folder_video', 'sheet_webhook', 'sheet_secret']);
 const SHEET_WEBHOOK_PATTERN = /^https:\/\/script\.google\.com\/(?:a\/macros\/[A-Za-z0-9._-]+\/|macros\/)s\/[A-Za-z0-9_-]+\/exec$/;
 function validSheetWebhookUrl(value) {
   const text = typeof value === 'string' ? value.trim() : '';
@@ -273,7 +273,6 @@ function parseSettingsChangesWithMeta(input) {
     if (field === 'sheet_secret' && text && (text.length < 8 || text.length > 512 || /[\x00-\x1F\x7F]/.test(text))) throw new Error('sheet_secret must be 8-512 printable characters.');
     if (field === 'sheet_webhook' && text && !validSheetWebhookUrl(text)) throw new Error('sheet_webhook must be an https://script.google.com/macros/s/.../exec Apps Script Web App URL.');
     if (field === 'excel' && text && !/^https:\/\/docs\.google\.com\/spreadsheets\/d\//.test(text)) throw new Error('Excel must be an https://docs.google.com/spreadsheets/d/... link.');
-    if (field === 'sheet' && text.length > 100) throw new Error('Sheet name must be at most 100 characters.');
     if (field === 'folder_video' && text && (text.length > 1024 || /[\x00-\x1F\x7F]/.test(text))) throw new Error('folder_video must be 1-1024 printable characters.');
     changes[field] = text;
   }

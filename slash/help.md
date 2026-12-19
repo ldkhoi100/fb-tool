@@ -8,7 +8,7 @@ Show the fb-tool quick reference. Start the timer as usual, print the three tabl
 |---|---|---|
 | `/help` | Hiện bảng hướng dẫn này | `/help` |
 | `/set-username` | Đăng ký username mới hoặc đổi tên profile của chat; dữ liệu đi theo tên mới. Tên viết liền, chữ thường a–z và số | `/set-username fanpage01` |
-| `/setting` | Lưu cấu hình của profile: `apiweb` (token OnePublish), `excel` (link Google Sheets), `sheet` (tên tab Excel), `keyproxy` (khóa CloudSale, dùng khi mở profile MateLogin gặp proxy chết để đổi IP gốc), `folder_video` (thư mục lưu video trên máy, tuỳ chọn; bắt buộc để dùng `/tool-mate: mode: post-reel` và `mode: reup-reel`), `sheet_webhook` (URL Apps Script Web App `/exec`, trường riêng; ghi `Status` tab `Via` cho `post-reel` và `Link Mới` tab Story cho `auto-link`) và `sheet_secret` (secret trùng `SECRET` trong Apps Script, trường riêng; nhập `auto` để hệ thống tự tạo và trả về một lần để copy). Gõ `/setting` rồi Enter sẽ mở form nhập từng trường kèm mô tả ngắn | `/setting` |
+| `/setting` | Lưu cấu hình của profile: `apiweb` (token OnePublish), `excel` (link Google Sheets; luôn dùng 2 tab cố định `Story` và `Via`), `keyproxy` (khóa CloudSale, dùng khi mở profile MateLogin gặp proxy chết để đổi IP gốc), `folder_video` (thư mục lưu video trên máy, tuỳ chọn; bắt buộc để dùng `/tool-mate: mode: post-reel` và `mode: reup-reel`), `sheet_webhook` (URL Apps Script Web App `/exec`, trường riêng; ghi `Status` tab `Via` cho `post-reel` và `Link Mới` tab `Story` cho `auto-link`) và `sheet_secret` (secret trùng `SECRET` trong Apps Script, trường riêng; nhập `auto` để hệ thống tự tạo và trả về một lần để copy). Gõ `/setting` rồi Enter sẽ mở form nhập từng trường kèm mô tả ngắn | `/setting` |
 | `/link-profile` | Liên kết chat hoặc phiên OpenCode khác vào profile đang có (chủ profile duyệt) | `/link-profile fanpage01 opencode:SESSION_ID` |
 | `/stats-fanpage` | Đo Views Reel và Followers; dán link Page bên dưới hoặc để trống dùng danh sách đã lưu | `/stats-fanpage https://www.facebook.com/...` |
 | `/stats-fanpage mode: check-name` | Như trên, kèm rà đúng tên Fanpage theo Page ID | `/stats-fanpage mode: check-name` |
@@ -21,8 +21,9 @@ Show the fb-tool quick reference. Start the timer as usual, print the three tabl
 
 | Cần | Ở đâu |
 |---|---|
-| `apiweb`, `excel`, `sheet` | `/setting` |
-| Đăng nhập Google trên trình duyệt OpenCode | Tab Google Sheets mở được và có quyền sửa |
+| `apiweb`, `excel` (tab cố định `Story`/`Via`) | `/setting` |
+| `sheet_webhook`, `sheet_secret` (tuỳ chọn — nếu có sẽ ghi `Link Mới` qua Apps Script, không cần Google Sheet UI) | `/setting` |
+| Đăng nhập Google trên trình duyệt OpenCode | Tab Google Sheets mở được và có quyền sửa (chỉ cần khi không dùng webhook) |
 | Khóa ảnh Argolink | Dashboard fbtool.site → icon `f` → **Cấu hình API** → **Image Seedream 5.5** |
 
 ## Quy tắc chung
