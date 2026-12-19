@@ -12,6 +12,7 @@ const GOOGLE_SHEET = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9
 const DOC_LINK = /\/document\/d\/([A-Za-z0-9_-]+)/;
 const DOC_TAB = /[?&]tab=([^&#]+)/;
 const CHAPTER = /^(PART|CHAPTER)\s*(\d+)\s*[:.\-\u2013]?\s*(.*)$/i;
+const IMAGE_JOB_TIMEOUT_MS = 60000;
 
 const ENTITIES = {amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ldquo: '\u201C', rdquo: '\u201D', lsquo: '\u2018', rsquo: '\u2019', mdash: '\u2014', ndash: '\u2013', hellip: '\u2026'};
 
@@ -405,7 +406,7 @@ async function imageJobState(profile, key, job) {
   return result.status === 200 ? result.body : {state: 'unknown', status: result.status};
 }
 
-async function awaitImageJob(profile, key, job, timeoutMs = 180000) {
+async function awaitImageJob(profile, key, job, timeoutMs = IMAGE_JOB_TIMEOUT_MS) {
   const started = Date.now();
   for (;;) {
     const state = await imageJobState(profile, key, job);
@@ -420,7 +421,11 @@ async function awaitImageJob(profile, key, job, timeoutMs = 180000) {
       error.noRetry = true;
       throw error;
     }
-    if (Date.now() - started > timeoutMs) throw new Error('Image job timed out');
+    if (Date.now() - started > timeoutMs) {
+      const error = new Error('Image job timed out after ' + Math.round(timeoutMs / 1000) + 's');
+      error.code = 'IMAGE_JOB_TIMEOUT';
+      throw error;
+    }
     await new Promise(resolve => setTimeout(resolve, 2000));
   }
 }
@@ -453,6 +458,13 @@ function writeImageCache(context) {
   } catch {
     /* cache is best effort */
   }
+}
+
+function rememberImageJob(context, stt, promptHash, jobId) {
+  if (!jobId || !context || !context.imageCache) return false;
+  context.imageCache[String(stt)] = {promptHash, job: jobId, at: new Date().toISOString()};
+  writeImageCache(context);
+  return true;
 }
 
 async function publishStory(token, story, content, imageUrl) {
@@ -523,10 +535,7 @@ async function publishOne(context, stt) {
   timings.doc = Number(((Date.now() - started) / 1000).toFixed(1));
   const parsed = parseDocument(html);
   if (parsed.glued.length) {
-    if (jobId) {
-      context.imageCache[String(stt)] = {promptHash, job: jobId, at: new Date().toISOString()};
-      writeImageCache(context);
-    }
+    if (jobId) rememberImageJob(context, stt, promptHash, jobId);
     return {
       stt,
       status: 'doc_chapter_fix_required',
@@ -565,7 +574,10 @@ async function publishOne(context, stt) {
         jobId = await startImageJob(context.profile, context.key, prompt);
       }
       imageUrl = await awaitImageJob(context.profile, context.key, jobId);
-    } catch (error) { return {stt, status: 'image_failed', detail: error.message}; }
+    } catch (error) {
+      if (error.code === 'IMAGE_JOB_TIMEOUT') rememberImageJob(context, stt, promptHash, jobId);
+      return {stt, status: 'image_failed', detail: error.message, ...(jobId ? {imageJob: jobId} : {})};
+    }
     timings.image = Number(((Date.now() - jobStartedAt) / 1000).toFixed(1));
   }
   let story;
@@ -703,4 +715,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = {parseCsv, csvToObjects, normalize, stripChapterPrefixes, matchViaPage, parseDocument, buildContent, hashPrompt, imageCachePath, readImageCache, buildLinkUpdatePayload, verifyLinksViaGviz, writeLinksViaWebhook};
+module.exports = {parseCsv, csvToObjects, normalize, stripChapterPrefixes, matchViaPage, parseDocument, buildContent, hashPrompt, imageCachePath, readImageCache, rememberImageJob, IMAGE_JOB_TIMEOUT_MS, buildLinkUpdatePayload, verifyLinksViaGviz, writeLinksViaWebhook};

@@ -21,6 +21,8 @@ const {
   hashPrompt,
   imageCachePath,
   readImageCache,
+  rememberImageJob,
+  IMAGE_JOB_TIMEOUT_MS,
   buildLinkUpdatePayload,
   writeLinksViaWebhook,
 } = require('../scripts/auto-link-publish');
@@ -123,6 +125,21 @@ test('prompt hash is stable and separates different prompts', () => {
   assert.equal(hashPrompt('same prompt'), hashPrompt('same prompt'));
   assert.notEqual(hashPrompt('prompt a'), hashPrompt('prompt b'));
   assert.match(hashPrompt('x'), /^[0-9a-f]{32}$/);
+});
+
+test('image timeout is 60s and timed-out job id is cached for the next publish check', () => {
+  assert.equal(IMAGE_JOB_TIMEOUT_MS, 60000);
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-image-timeout-cache-'));
+  try {
+    const context = {cachePath: imageCachePath(directory), imageCache: {}};
+    assert.equal(rememberImageJob(context, '228', 'prompt-hash-228', 'job-timeout-228'), true);
+    const saved = readImageCache(directory);
+    assert.equal(saved['228'].promptHash, 'prompt-hash-228');
+    assert.equal(saved['228'].job, 'job-timeout-228');
+    assert.equal(Number.isFinite(Date.parse(saved['228'].at)), true);
+  } finally {
+    fs.rmSync(directory, {recursive: true, force: true});
+  }
 });
 
 test('image cache reads saved entries and tolerates a missing file', () => {

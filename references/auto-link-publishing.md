@@ -20,6 +20,7 @@ node scripts/auto-link-publish.js publish CONVERSATION <STT[,STT...]> [--json FI
 - Pass `--doc-dir DIR` to read `<stt>.html` from that directory instead of downloading the document, for a document that is not link-shared. Export the tab in the browser first and save the HTML with the STT as the file name.
 - `--dry-run` validates the document and prints the part titles, paragraph count and content size without generating an image or publishing. Use it to confirm a repaired tab before the real run.
 - The script starts an asynchronous image job as soon as the row is read and keeps working on the document while the provider renders. The job id is stored in `auto-link-image-cache.json` in the conversation directory, keyed by STT and a hash of the `Prompt image` value.
+- The client waits up to **60 seconds** for the image job. On timeout it records `image_failed` with `imageJob` and saves the pending `job` id in `auto-link-image-cache.json`; the next `publish` checks that job first and reuses its URL if ready instead of creating a new job.
 - When the document needs a repair, the job keeps rendering on the server while you repair the tab. The next `publish` run finds the finished job and publishes without waiting for an image, so the repair time overlaps the render instead of adding to it.
 - `imageJob` appears in the `doc_chapter_fix_required` result. Keep the cache file between runs.
 - Add `--validate-first` to check the document before spending an image. Use it when a document is likely to need repair; otherwise keep the default parallel order for speed.
@@ -189,7 +190,7 @@ The browser fallback run creates one spreadsheet tab, one document tab per repai
 | `doc_link_invalid` | `Full story` lacks the document id or `tab=` value; fix the row. |
 | `no_chapters` | The tab has no `CHAPTER`/`PART` heading; check the tab id. |
 | `doc_chapter_fix_required` | Repair with `repair.steps`, verify the export, run `publish` again. |
-| `image_failed` | Check `image_key_missing`, the provider IP allowlist, and the key quota. |
+| `image_failed` | Image job timed out (60s) or failed; the timed-out `job` id is cached for the next `publish` to recheck. Check `image_key_missing`, provider IP allowlist, and key quota. |
 | `publish_failed` | The one retry already ran; report the HTTP status and stop. |
 | `LINK_UPDATE_LINK_PRESENT` | `Link Mới` already has a manual value; webhook left it unchanged — report it. |
 | `LINK_UPDATE_ROW_NOT_FOUND` | STT missing in fixed `Story` tab. |
