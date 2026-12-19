@@ -8,14 +8,14 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 
-const {maskSecret, missingColumns} = require('../scripts/doctor');
+const {maskSecret, missingColumns, missingViaColumns} = require('../scripts/doctor');
 
 const {
   parseCsv,
   csvToObjects,
-  stripPartPrefix,
-  prefixScore,
-  matchCaption,
+  normalize,
+  stripChapterPrefixes,
+  matchViaPage,
   parseDocument,
   buildContent,
   hashPrompt,
@@ -25,23 +25,6 @@ const {
   writeLinksViaWebhook,
 } = require('../scripts/auto-link-publish');
 
-const rows = [
-  {
-    STT: '204',
-    'Title Facebook': 'PART 1:\n\nMy daughter-in-law called me \u201Cthe maid\u201D in the lobby of a luxury Florida resort, and my own son laughed. I was seventy-two years old.',
-    Title: 'My Daughter-in-Law Called Me \u201Cthe Maid\u201D at My Own Resort',
-    'Story mẫu': '',
-    'Link Mới': '',
-  },
-  {
-    STT: '306',
-    'Title Facebook': 'PART 1\n\nMy daughter-in-law called me \u201Cthe maid\u201D in the middle of a luxury Florida resort lobby.\n\nThen my own son laughed.',
-    Title: 'My Daughter-in-Law Called Me the Maid at My Own Luxury Resort',
-    'Story mẫu': '',
-    'Link Mới': 'https://storyify.example/part-2-x',
-  },
-];
-
 test('csv parser keeps quoted commas and quotes', () => {
   const parsed = parseCsv('"STT","Title"\n"204","A, B ""quoted"""\n');
   assert.equal(parsed[1][1], 'A, B "quoted"');
@@ -50,36 +33,30 @@ test('csv parser keeps quoted commas and quotes', () => {
   assert.equal(objects[0]['Link Mới'], '');
 });
 
-test('part prefix is stripped with and without punctuation', () => {
-  assert.equal(stripPartPrefix('PART 1\n\nText').trim(), 'Text');
-  assert.equal(stripPartPrefix('PART 2: Text').trim(), 'Text');
-  assert.equal(stripPartPrefix('PART 3 - Text').trim(), 'Text');
-  assert.equal(stripPartPrefix('No prefix'), 'No prefix');
-});
-
-test('prefix score counts leading words only', () => {
-  assert.equal(prefixScore(['a', 'b', 'c'], 'a b c d'), 3);
-  assert.equal(prefixScore(['a', 'b', 'c'], 'x a b c'), 0);
-});
-
-test('caption matches the row that shares the leading words', () => {
-  const result = matchCaption(rows, 'My daughter-in-law called me \u201Cthe maid\u201D in the lobby of a luxury Florida resort, and my own son laughed.');
-  assert.equal(result.matched, true);
-  assert.equal(result.best.stt, '204');
-  assert.equal(result.required, 15);
-  assert.equal(result.candidates.length, 1, 'a mid-sentence match must not be accepted');
-});
-
-test('caption shorter than fifteen words must match completely', () => {
-  const short = matchCaption(rows, 'My daughter-in-law called me the maid');
-  assert.equal(short.matched, true);
-  assert.equal(short.best.stt, '204');
-  assert.equal(short.required, 8);
-});
-
-test('unrelated caption does not match', () => {
-  const result = matchCaption(rows, 'A completely different story about a yacht and a summer storm');
-  assert.equal(result.matched, false);
+test('Via Page lookup uses normalized Name page and returns Id Story as Story STT', () => {
+  const viaRows = [
+    {STT: '53', Status: 'Đang làm', 'Id Story': '210', 'Name page': 'Michael Joan', Via: 'Nicole Mendez'},
+    {STT: '54', Status: 'Đang làm', 'Id Story': '228', 'Name page': 'Nash Patricia', Via: 'Nicole Mendez'},
+    {STT: '55', Status: 'Chưa làm', 'Id Story': '', 'Name page': 'Empty Story Page', Via: 'Nicole Mendez'},
+    {STT: '56', Status: 'Đang làm', 'Id Story': '230', 'Name page': 'Dup Page', Via: 'Nicole Mendez'},
+    {STT: '57', Status: 'Đang làm', 'Id Story': '231', 'Name page': 'Dup Page', Via: 'Nicole Mendez'},
+    {STT: '58', Status: 'Đang làm', 'Id Story': 'abc', 'Name page': 'Bad Story Page', Via: 'Nicole Mendez'},
+  ];
+  assert.equal(normalize('  Nash Patricia  '), 'nash patricia');
+  assert.equal(normalize('Đặng Thị Mỹ'), 'dang thi my');
+  const matched = matchViaPage(viaRows, '  nash patricia ');
+  assert.equal(matched.matched, true);
+  assert.equal(matched.stt, '228');
+  assert.equal(matched.idStory, '228');
+  assert.equal(matched.viaRow, 3);
+  assert.equal(matched.viaStt, '54');
+  assert.equal(matched.status, 'Đang làm');
+  assert.equal(matched.via, 'Nicole Mendez');
+  assert.equal(matchViaPage(viaRows, 'Missing Page').reason, 'page_not_found');
+  assert.equal(matchViaPage(viaRows, ' ').reason, 'empty_page_name');
+  assert.equal(matchViaPage(viaRows, 'Empty Story Page').reason, 'missing_id_story');
+  assert.equal(matchViaPage(viaRows, 'Dup Page').reason, 'multiple_via_rows');
+  assert.equal(matchViaPage(viaRows, 'Bad Story Page').reason, 'invalid_id_story');
 });
 
 test('clean document yields one part per chapter', () => {
@@ -136,8 +113,10 @@ test('built content never repeats the PART prefix', () => {
 test('doctor masks secrets and reports missing sheet columns', () => {
   assert.equal(maskSecret('1|abcdefghijklmnop'), '1|ab' + '*'.repeat(10) + 'mnop');
   assert.equal(maskSecret('short'), '*****');
-  assert.deepEqual(missingColumns(['STT', 'Title', 'Full story', 'Title Facebook', 'Prompt image', 'Link Mới']), []);
-  assert.deepEqual(missingColumns(['STT', 'Title']), ['Full story', 'Title Facebook', 'Prompt image', 'Link Mới']);
+  assert.deepEqual(missingColumns(['STT', 'Title', 'Full story', 'Prompt image', 'Link Mới']), []);
+  assert.deepEqual(missingColumns(['STT', 'Title']), ['Full story', 'Prompt image', 'Link Mới']);
+  assert.deepEqual(missingViaColumns(['STT', 'Status', 'Id Story', 'Name page', 'Via']), []);
+  assert.deepEqual(missingViaColumns(['STT', 'Name page']), ['Status', 'Id Story', 'Via']);
 });
 
 test('prompt hash is stable and separates different prompts', () => {

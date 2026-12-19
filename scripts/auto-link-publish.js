@@ -71,12 +71,9 @@ function normalize(value) {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
-}
-
-function stripPartPrefix(value) {
-  return String(value || '').replace(/^\s*(?:part|phan)\s*\d+\s*[:.\-\u2013]?\s*/i, '');
 }
 
 function stripChapterPrefixes(value) {
@@ -89,47 +86,27 @@ function stripChapterPrefixes(value) {
   return text;
 }
 
-function words(value) {
-  return normalize(value).split(' ').filter(Boolean);
-}
-
-function prefixScore(captionWords, candidateText) {
-  const candidate = words(candidateText);
-  let score = 0;
-  while (score < captionWords.length && score < candidate.length && captionWords[score] === candidate[score]) score += 1;
-  return score;
-}
-
-function matchCaption(rows, caption) {
-  const captionWords = words(caption);
-  if (!captionWords.length) return {matched: false, reason: 'empty_caption'};
-  const required = Math.min(15, captionWords.length);
-  const fields = [
-    {key: 'Title Facebook', transform: stripPartPrefix},
-    {key: 'Title', transform: value => value},
-    {key: 'Story mẫu', transform: value => value},
-  ];
-  for (const field of fields) {
-    const hits = [];
-    rows.forEach((row, index) => {
-      const score = prefixScore(captionWords, field.transform(row[field.key] || ''));
-      if (score >= required) {
-        hits.push({
-          stt: String(row.STT || '').trim(),
-          row: index + 2,
-          score,
-          field: field.key,
-          linkMoi: String(row['Link Mới'] || '').trim(),
-          title: String(row.Title || '').slice(0, 120),
-        });
-      }
+function matchViaPage(viaRows, pageName) {
+  const target = normalize(pageName);
+  if (!target) return {matched: false, reason: 'empty_page_name'};
+  const hits = [];
+  (viaRows || []).forEach((row, index) => {
+    if (normalize(row && row['Name page']) !== target) return;
+    hits.push({
+      viaRow: index + 2,
+      viaStt: String(row && row.STT || '').trim(),
+      status: String(row && row.Status || '').trim(),
+      pageName: String(row && row['Name page'] || '').trim(),
+      idStory: String(row && row['Id Story'] == null ? '' : row['Id Story']).trim(),
+      via: String(row && row.Via || '').trim(),
     });
-    if (hits.length) {
-      hits.sort((a, b) => b.score - a.score || a.row - b.row);
-      return {matched: true, required, best: hits[0], candidates: hits.slice(0, 5)};
-    }
-  }
-  return {matched: false, required};
+  });
+  if (!hits.length) return {matched: false, reason: 'page_not_found', pageName: String(pageName == null ? '' : pageName).trim()};
+  if (hits.length > 1) return {matched: false, reason: 'multiple_via_rows', pageName: hits[0].pageName, candidates: hits.slice(0, 5)};
+  const hit = hits[0];
+  if (!hit.idStory) return {matched: false, reason: 'missing_id_story', pageName: hit.pageName, viaRow: hit.viaRow, viaStt: hit.viaStt, via: hit.via};
+  if (!/^\d+$/.test(hit.idStory)) return {matched: false, reason: 'invalid_id_story', pageName: hit.pageName, viaRow: hit.viaRow, viaStt: hit.viaStt, idStory: hit.idStory};
+  return {matched: true, pageName: hit.pageName, stt: hit.idStory, idStory: hit.idStory, viaRow: hit.viaRow, viaStt: hit.viaStt, status: hit.status, via: hit.via};
 }
 
 function parseDocument(html) {
@@ -618,11 +595,12 @@ async function publishOne(context, stt) {
 }
 
 function parseArgs(argv) {
-  const args = {mode: argv[0], conversation: argv[1], value: argv[2], concurrency: 3, sheetCsv: null, json: null, dryRun: false, validateFirst: false, docDir: null};
+  const args = {mode: argv[0], conversation: argv[1], value: argv[2], concurrency: 3, sheetCsv: null, viaCsv: null, json: null, dryRun: false, validateFirst: false, docDir: null};
   for (let i = 3; i < argv.length; i++) {
     const token = argv[i];
     if (token === '--concurrency') args.concurrency = Math.max(1, Math.min(3, Number(argv[++i]) || 3));
     else if (token === '--sheet-csv') args.sheetCsv = argv[++i];
+    else if (token === '--via-csv') args.viaCsv = argv[++i];
     else if (token === '--json') args.json = argv[++i];
     else if (token === '--dry-run') args.dryRun = true;
     else if (token === '--validate-first') args.validateFirst = true;
@@ -634,16 +612,16 @@ function parseArgs(argv) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args.mode || !args.conversation || !args.value) {
-    throw new Error('Usage: auto-link-publish.js <match|publish> CONVERSATION "<caption|STT,STT>" [--concurrency N] [--sheet-csv FILE] [--json FILE]');
+    throw new Error('Usage: auto-link-publish.js <match|publish> CONVERSATION "<page name|STT,STT>" [--concurrency N] [--sheet-csv FILE] [--via-csv FILE] [--json FILE]');
   }
   const binding = readBinding(args.conversation);
   const settings = await loadSettings(binding.profile, binding.key);
 
   if (args.mode === 'match') {
-    const rows = args.sheetCsv
-      ? csvToObjects(fs.readFileSync(args.sheetCsv, 'utf8'))
-      : await sheetQuery(settings.sheetId, settings.sheetName, 'select A,B,C,E,K');
-    const result = matchCaption(rows, args.value);
+    const viaRows = args.viaCsv
+      ? csvToObjects(fs.readFileSync(args.viaCsv, 'utf8'))
+      : await sheetQuery(settings.sheetId, 'Via', 'select A,B,C,E,G');
+    const result = matchViaPage(viaRows, args.value);
     console.log(JSON.stringify({profile: binding.profile, ...result}, null, 2));
     return;
   }
@@ -725,4 +703,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = {parseCsv, csvToObjects, normalize, stripPartPrefix, stripChapterPrefixes, prefixScore, matchCaption, parseDocument, buildContent, hashPrompt, imageCachePath, readImageCache, buildLinkUpdatePayload, verifyLinksViaGviz, writeLinksViaWebhook};
+module.exports = {parseCsv, csvToObjects, normalize, stripChapterPrefixes, matchViaPage, parseDocument, buildContent, hashPrompt, imageCachePath, readImageCache, buildLinkUpdatePayload, verifyLinksViaGviz, writeLinksViaWebhook};

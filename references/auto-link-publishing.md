@@ -7,15 +7,16 @@ Settings come from the active profile's `/setting` values on fbtool.site: `apiwe
 ## Bundled script
 
 ```powershell
-node scripts/auto-link-publish.js match CONVERSATION "<reel caption>"
+node scripts/auto-link-publish.js match CONVERSATION "<page name>" [--via-csv FILE]
 node scripts/auto-link-publish.js publish CONVERSATION <STT[,STT...]> [--json FILE] [--concurrency 3] [--sheet-csv FILE] [--doc-dir DIR] [--dry-run] [--validate-first]
 ```
 
-- `match` loads columns `A,B,C,E,K`, applies the matching rules below and prints `matched`, `best` (`stt`, `row`, `score`, `field`, `linkMoi`) and up to five `candidates`. Use it instead of re-implementing the comparison.
+- `match` loads the fixed `Via` tab columns `A,B,C,E,G` (`STT`, `Status`, `Id Story`, `Name page`, `Via`), resolves the supplied Page name by `Via.Name page` (normalized; see below), and prints `matched`, `pageName`, `stt`/`idStory`, `viaRow`, `viaStt`, `status`, `via` or the failure `reason` (`empty_page_name`, `page_not_found`, `multiple_via_rows`, `missing_id_story`, `invalid_id_story`). It never searches `Story.Title Facebook`, `Title`, `Story mẫu` or a Reel caption. Use it instead of re-implementing the lookup.
 - `publish` loads the stored settings, reads each row (`A,C,D,G,K`), exports the document tab, validates the CHAPTER paragraphs, builds the content, generates the image, publishes the story and prints `partUrl` per STT. It requests up to three images concurrently. When `sheet_webhook` + `sheet_secret` are configured, it then sends one batch `action: "update_links"` to the shared Apps Script Web App (`sheet = settings.sheet`, `links = [{stt, link: partUrl}]`), verifies column K via gviz, and adds `sheetWrite` (`mode: "apps-script"`) + `linkWritten` per result; when they are not configured it sets `sheetWrite.mode: "browser-dom"` and leaves the link write to the agent.
 - The script returns `doc_chapter_fix_required` with the glued headings. Repair that tab as described below, then run `publish` again for the same STT.
 - The script never repairs documents, never opens or closes browser tabs and never uses browser DOM; in Apps Script mode it writes `Link Mới` only through the webhook. The agent handles browser-UI fallback when `sheetWrite.mode === "browser-dom"`.
-- Pass `--sheet-csv FILE` when the spreadsheet is not link-shared: save the CSV exported from the logged-in browser tab first.
+- Pass `--via-csv FILE` with `match` when the `Via` tab is not link-shared; export the tab from the logged-in browser and save its CSV.
+- Pass `--sheet-csv FILE` when the `Story` tab is not link-shared: save the CSV exported from the logged-in browser tab first.
 - Pass `--doc-dir DIR` to read `<stt>.html` from that directory instead of downloading the document, for a document that is not link-shared. Export the tab in the browser first and save the HTML with the STT as the file name.
 - `--dry-run` validates the document and prints the part titles, paragraph count and content size without generating an image or publishing. Use it to confirm a repaired tab before the real run.
 - The script starts an asynchronous image job as soon as the row is read and keeps working on the document while the provider renders. The job id is stored in `auto-link-image-cache.json` in the conversation directory, keyed by STT and a hash of the `Prompt image` value.
@@ -31,7 +32,7 @@ Run the bundled doctor once per conversation before the first real run:
 node scripts/doctor.js CONVERSATION [--stt <STT>] [--expect-ip <IP>] [--force] [--deep]
 ```
 
-It is read-only and costs no credits: it checks Node, the profile binding, the website (version, capabilities, outbound IP), `/setting`, the story token, the sheet tab and its columns, one sample document (parts and glued headings), the saved image key and the cache directory. The sample is the first row whose `Link Mới` is still empty, so it always comes from the configured sheet; `--stt` only overrides it with an STT that exists in that sheet. Warnings are acceptable; a failure means auto-link cannot run yet. It writes `doctor-state.json` and is skipped for six hours unless `--force`. `--deep` additionally generates one real image (~$0.01) to prove the provider and the async job path.
+It is read-only and costs no credits: it checks Node, the profile binding, the website (version, capabilities, outbound IP), `/setting`, the story token, the fixed `Story` and `Via` tabs/columns, one sample document (parts and glued headings), the saved image key and the cache directory. The sample is the first row whose `Link Mới` is still empty, so it always comes from the configured sheet; `--stt` only overrides it with an STT that exists in that sheet. Warnings are acceptable; a failure means auto-link cannot run yet. It writes `doctor-state.json` and is skipped for six hours unless `--force`. `--deep` additionally generates one real image (~$0.01) to prove the provider and the async job path.
 
 A fresh conversation has no memory of earlier runs, so verify these once and stop with a clear message when one is missing:
 
@@ -39,29 +40,33 @@ A fresh conversation has no memory of earlier runs, so verify these once and sto
 2. `/setting` returns `apiweb` and `excel`. The Excel link must be present; the spreadsheet uses fixed tabs `Story` and `Via` (there is no `sheet` setting).
 3. The image key exists: `POST /api/image.php` answering `409 image_key_missing` means the operator must save the Argolink key in the dashboard (**Cấu hình API**).
 4. The spreadsheet and the document tabs are readable. The bundled script fetches them over HTTPS, so link-shared files work directly. For private files, export them from the logged-in browser tab and pass `--sheet-csv` / `--doc-dir`.
-5. Smoke test once: `match` a known caption, then `publish <stt> --dry-run`. The dry run prints the part titles and never calls the image provider or publishes.
+5. Smoke test once: `match` a known Page name from `Via.Name page`, then `publish <Id Story> --dry-run`. The dry run prints the part titles and never calls the image provider or publishes.
 
-## Matching a Reel to a sheet row
+## Resolving a Reel Page to a Story row
 
-1. Open the Reel and read its caption. If Facebook shows a translation control (`Ẩn bản dịch` / `See original`), switch to the original caption before reading.
-2. Normalize: lowercase, strip diacritics, replace every non `[a-z0-9]` run with one space, trim.
-3. In the sheet, strip a leading `PART n` / `PART n:` prefix from `Title Facebook` before comparing.
-4. Compare only the **beginning** of the text: count consecutive matching words from the first word. A row that matches later in the sentence is not a match.
-5. Required score is `min(15, captionWordCount)`. A caption shorter than 15 words must match completely.
-6. Try columns in this order: `Title Facebook`, then `Title`, then `Story mẫu`.
-7. When several rows reach the score, take the longest prefix match. Ties keep the lowest sheet row.
-8. No row reaches the score: skip this Reel and continue with the next `☣️` Reel.
+For every Reel marked `☣️`, use its verified Page name from the stats report:
 
-The sheet layout is fixed: `STT`, `Story mẫu`, `Title`, `Full story`, `Title Facebook`, `Prompt Video 30s`, `Prompt image`, `Noted`, `Video 20s`, `Video 21s`, `Link Mới`, `FULL TITLE`, `Column 13`. Read and write only `Link Mới` (column K). Never write any other column, in particular never `Title Facebook`.
+1. Do **not** open the Reel to read its caption and do **not** search `Title Facebook`, `Title` or `Story mẫu`.
+2. Query the fixed `Via` tab columns `A,B,C,E,G` (`STT`, `Status`, `Id Story`, `Name page`, `Via`), or run `match CONVERSATION "<page name>"`.
+3. Normalize `Name page` and the target Page name: lowercase, strip diacritics (`đ→d`), replace non `[a-z0-9]` runs with one space, trim. Match the whole normalized name, not a substring.
+4. Require exactly one `Via` row whose normalized `Name page` matches. Read its `Id Story`.
+5. If that row has a non-empty numeric `Id Story`, use it unchanged as the `STT` (column A) for the row in the fixed `Story` tab. Pass that STT to `publish`; `publish` then reads the `Story` row (`A,C,D,G,K`) and writes only `Link Mới` (column K).
+6. If the Page is missing from `Via`, multiple `Via` rows share the name, or the matching row has no valid `Id Story`, skip that Reel and record the reason (`page_not_found`, `multiple_via_rows`, `missing_id_story`, `invalid_id_story`). Never fall back to caption/`Title Facebook` matching.
+
+Fixed sheet layouts:
+
+- `Via`: `STT`, `Status`, `Id Story`, `Id page`, `Name page`, `Link page`, `Via`, `Note`. Read only.
+- `Story`: `STT`, `Story mẫu`, `Title`, `Full story`, `Title Facebook`, `Prompt Video 30s`, `Prompt image`, `Noted`, `Video 20s`, `Video 21s`, `Link Mới`, `FULL TITLE`, `Column 13`. Read only `A,C,D,G,K` for the resolved STT; write only `Link Mới` (K). Never write another column, in particular never `Title Facebook`.
 
 ## Skip conditions
 
 - `Link Mới` already holds a link: skip the Reel without publishing and continue with the next `☣️` Reel.
 - Reel has no `☣️`: skip without reading the sheet.
+- Page has no matching `Via` row, multiple `Via` rows, or no valid `Id Story`: skip and record the lookup reason; never search `Title Facebook` as a fallback.
 
 ## Read the sheet
 
-Query only the columns needed, for example `tq=select A,C,D,E,G,K where A = 204` for one STT, or `select A,C,D,E,G,K` once per run for matching. Never download the full sheet: the unused text columns make it many times larger. Read `Full story` to get both the document id and the `tab=` id.
+Query only the columns needed: `Via` via `select A,B,C,E,G`, and one `Story` row via `select A,C,D,G,K where A = <Id Story>`. Never download the full `Story` tab. Read `Full story` to get both the document id and the `tab=` id.
 
 ## Model the document
 
@@ -174,7 +179,12 @@ The browser fallback run creates one spreadsheet tab, one document tab per repai
 
 | Status | Action |
 |---|---|
-| `row_not_found` | The STT is missing from the fixed `Story` tab; check the `excel` link in `/setting`. |
+| `row_not_found` | The STT (`Via.Id Story`) is missing from the fixed `Story` tab; check the `excel` link in `/setting`. |
+| `empty_page_name` | The stats Page name is empty; use a verified Page name. |
+| `page_not_found` | No `Via` row has that `Name page`. |
+| `multiple_via_rows` | More than one `Via` row has that `Name page`; resolve the duplicate before publishing. |
+| `missing_id_story` | The matching `Via` row has an empty `Id Story`. |
+| `invalid_id_story` | The matching `Via.Id Story` is not a numeric Story STT. |
 | `skipped_link_present` | Already linked; continue with the next Reel. |
 | `doc_link_invalid` | `Full story` lacks the document id or `tab=` value; fix the row. |
 | `no_chapters` | The tab has no `CHAPTER`/`PART` heading; check the tab id. |
@@ -188,4 +198,4 @@ The browser fallback run creates one spreadsheet tab, one document tab per repai
 
 ## Final summary
 
-Keep the normal `/stats-fanpage` summary and append, per Reel that received a link: Reel id, Fanpage name, matched STT, story id, part-2 URL and the verification result. List skipped Reels with the reason (`no ☣️`, `no matching row`, `link already present`, or the failing step).
+Keep the normal `/stats-fanpage` summary and append, per Reel that received a link: Reel id, Fanpage name, resolved Via row/`Id Story` STT, story id, part-2 URL and the verification result. List skipped Reels with the reason (`no ☣️`, `page_not_found`, `multiple_via_rows`, `missing_id_story`, `invalid_id_story`, `link already present`, or the failing step).

@@ -11,7 +11,8 @@ const PROFILE_KEY = /^[0-9a-f]{64}$/;
 const GOOGLE_SHEET = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)/;
 const DOC_LINK = /\/document\/d\/([A-Za-z0-9_-]+)/;
 const DOC_TAB = /[?&]tab=([^&#]+)/;
-const REQUIRED_COLUMNS = ['STT', 'Title', 'Full story', 'Title Facebook', 'Prompt image', 'Link Mới'];
+const REQUIRED_COLUMNS = ['STT', 'Title', 'Full story', 'Prompt image', 'Link Mới'];
+const VIA_REQUIRED_COLUMNS = ['STT', 'Status', 'Id Story', 'Name page', 'Via'];
 const STAMP_NAME = 'doctor-state.json';
 
 function maskSecret(value) {
@@ -22,6 +23,10 @@ function maskSecret(value) {
 
 function missingColumns(header) {
   return REQUIRED_COLUMNS.filter(name => !header.includes(name));
+}
+
+function missingViaColumns(header) {
+  return VIA_REQUIRED_COLUMNS.filter(name => !header.includes(name));
 }
 
 function parseCsv(text) {
@@ -161,7 +166,7 @@ async function main() {
     const missing = [];
     if (!apiweb) missing.push('apiweb');
     if (!sheetMatch) missing.push('excel');
-    add('Settings', missing.length ? 'fail' : 'ok', missing.length ? 'Thiếu: ' + missing.join(', ') : 'apiweb ' + maskSecret(apiweb) + ' · sheet "Story" (cố định) · keyproxy ' + (value.keyproxy ? maskSecret(value.keyproxy) : 'chưa đặt (tuỳ chọn)'), settings.ms);
+    add('Settings', missing.length ? 'fail' : 'ok', missing.length ? 'Thiếu: ' + missing.join(', ') : 'apiweb ' + maskSecret(apiweb) + ' · sheet "Story"/"Via" (cố định) · keyproxy ' + (value.keyproxy ? maskSecret(value.keyproxy) : 'chưa đặt (tuỳ chọn)'), settings.ms);
   }
   const settingsUpdatedAt = settings.ok ? (settings.value.updatedAt || null) : null;
   const sheetMatch = settings.ok ? GOOGLE_SHEET.exec(settings.value.excel || '') : null;
@@ -191,12 +196,12 @@ async function main() {
     if (count.ok) {
       const sample = await time(async () => {
         const query = args.stt
-          ? 'select A,C,D,E,G,K where A = ' + Number(args.stt)
-          : 'select A,C,D,E,G,K limit 50';
+          ? 'select A,C,D,G,K where A = ' + Number(args.stt)
+          : 'select A,C,D,G,K limit 50';
         const csv = await requestCsv('https://docs.google.com/spreadsheets/d/' + sheetId + '/gviz/tq?tqx=out:csv&sheet=' + encodeURIComponent(sheetName) + '&tq=' + encodeURIComponent(query) + '&cb=' + Date.now());
         const rows = parseCsv(csv);
         const data = rows.slice(1).filter(row => String(row[0] || '').trim() !== '');
-        const pending = data.find(row => String(row[5] || '').trim() === '');
+        const pending = data.find(row => String(row[4] || '').trim() === '');
         return {header: rows[0].map(value => value.trim()), row: (args.stt ? data[0] : pending || data[0]) || null, pending: Boolean(pending)};
       });
       if (!sample.ok) add('Sheet columns', 'fail', 'Không đọc hàng mẫu: ' + sample.error.message, sample.ms);
@@ -205,6 +210,16 @@ async function main() {
         add('Sheet columns', missing.length ? 'warn' : 'ok', missing.length ? 'Thiếu cột: ' + missing.join(', ') : 'đủ cột bắt buộc', sample.ms);
         sampleRow = sample.value.row;
       }
+    }
+    const viaHeader = await time(async () => {
+      const csv = await requestCsv('https://docs.google.com/spreadsheets/d/' + sheetId + '/gviz/tq?tqx=out:csv&sheet=Via&tq=' + encodeURIComponent('select A,B,C,E,G limit 1') + '&cb=' + Date.now());
+      const rows = parseCsv(csv);
+      return (rows[0] || []).map(value => value.trim());
+    });
+    if (!viaHeader.ok) add('Sheet Via columns', 'fail', 'Không đọc tab "Via": ' + viaHeader.error.message, viaHeader.ms);
+    else {
+      const missingVia = missingViaColumns(viaHeader.value);
+      add('Sheet Via columns', missingVia.length ? 'warn' : 'ok', missingVia.length ? 'Thiếu cột: ' + missingVia.join(', ') : 'đủ cột bắt buộc', viaHeader.ms);
     }
   }
 
@@ -308,7 +323,7 @@ function finish(args, checks, started, stamp) {
   return {ok: failures === 0, failures, warnings, seconds, checks};
 }
 
-module.exports = {maskSecret, missingColumns, parseCsv};
+module.exports = {maskSecret, missingColumns, missingViaColumns, parseCsv};
 
 if (require.main === module) {
   main().catch(error => {

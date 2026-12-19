@@ -12,7 +12,7 @@ Show the fb-tool quick reference. Start the timer as usual, print the three tabl
 | `/link-profile` | Liên kết chat hoặc phiên OpenCode khác vào profile đang có (chủ profile duyệt) | `/link-profile fanpage01 opencode:SESSION_ID` |
 | `/stats-fanpage` | Đo Views Reel và Followers; dán link Page bên dưới hoặc để trống dùng danh sách đã lưu; có thể kết hợp nhiều mode | `/stats-fanpage https://www.facebook.com/...` |
 | `/stats-fanpage mode: active-status` | Thống kê các Page có `Status = Đang làm` trong tab `Via` của Google Sheets (`excel`); bỏ qua link Page gửi kèm | `/stats-fanpage mode: active-status` |
-| `/stats-fanpage mode: auto-link` | Thống kê xong tự tạo ảnh + đăng truyện cho Reel ☣️ và ghi link phần 2 vào cột `Link Mới` | `/stats-fanpage mode: auto-link` |
+| `/stats-fanpage mode: auto-link` | Thống kê xong tự tạo ảnh + đăng truyện cho Reel ☣️: tra Page theo cột `Name page` ở tab `Via`, lấy `Id Story` làm STT ở tab `Story`, rồi ghi link phần 2 vào cột `Link Mới` | `/stats-fanpage mode: auto-link` |
 | `/auto-update-link` | Rà các Reel ☣️ đã lưu, tìm link do Page đăng và đổi sang ✅. Không đo lại Views | `/auto-update-link` |
 | `/tool-mate: mode: link-reel` | Bình luận nội dung `FULL TITLE` cho từng Reel ☣️ theo Sheet `Via`/`Story` bằng profile MateLogin, rồi cập nhật báo cáo ☣️ → ✅ một lần cuối | `/tool-mate: mode: link-reel` |
 | `/tool-mate: mode: post-reel` | Đăng thước phim từ video trong `folder_video` theo Sheet `Via`/`Story` bằng profile MateLogin (tuần tự theo Via), rồi cập nhật cột `Status` thành `Đang làm` qua Apps Script Web App; kết quả báo dạng bảng gọn | `/tool-mate: mode: post-reel` |

@@ -2,7 +2,7 @@
 
 OpenCode skill for measuring Facebook Fanpage Reels and publishing OnePublish stories.
 
-Version 1.97.
+Version 1.98.
 
 ## Install
 
@@ -39,11 +39,11 @@ Then supply profile data once per conversation: `/set-username` and `/setting` (
 ## Auto-link CLI
 
 ```powershell
-node scripts/auto-link-publish.js match CONVERSATION "<reel caption>"
+node scripts/auto-link-publish.js match CONVERSATION "<page name>" [--via-csv FILE]
 node scripts/auto-link-publish.js publish CONVERSATION 204,205 [--dry-run]
 ```
 
-`CONVERSATION` is resolved by `node scripts/conversation-dir.js` (per-chat binding). See [references/auto-link-publishing.md](references/auto-link-publishing.md).
+`match` resolves the Page name via `Via.Name page` → numeric `Id Story` → Story `STT`; it does not search `Title Facebook` or Reel captions. `CONVERSATION` is resolved by `node scripts/conversation-dir.js` (per-chat binding). See [references/auto-link-publishing.md](references/auto-link-publishing.md).
 
 ## Tests
 
