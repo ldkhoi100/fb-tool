@@ -772,6 +772,14 @@ test('profile settings accept partial validated values and stay on the site', ()
   assert.deepEqual(parseSettingsChanges('{"sheet_secret":"  secret-12345  "}'), {sheet_secret: 'secret-12345'});
   assert.throws(() => parseSettingsChanges('{"sheet_secret":"short"}'), /8-512/);
   assert.throws(() => parseSettingsChanges('{"sheet_secret":"12345678\\u0007"}'), /printable/);
+  const {parseSettingsChangesWithMeta} = require('../scripts/profile-sync');
+  const auto = parseSettingsChangesWithMeta('{"sheet_secret":"  AUTO  "}');
+  assert.match(auto.changes.sheet_secret, /^[A-Za-z0-9_-]{16,}$/);
+  assert.equal(auto.generated.sheet_secret, auto.changes.sheet_secret);
+  assert.notEqual(auto.changes.sheet_secret.toUpperCase(), 'AUTO');
+  const manual = parseSettingsChangesWithMeta('{"sheet_secret":"secret-12345"}');
+  assert.equal(manual.generated.sheet_secret, undefined);
+  assert.equal(manual.changes.sheet_secret, 'secret-12345');
   assert.throws(() => parseSettingsChanges('{"excel":"https://example.com/x"}'), /docs\.google\.com/);
   assert.throws(() => parseSettingsChanges('[]'), /JSON object/);
   const skill = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');

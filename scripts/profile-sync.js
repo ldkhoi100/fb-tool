@@ -244,7 +244,11 @@ function validSheetWebhookUrl(value) {
   const text = typeof value === 'string' ? value.trim() : '';
   return text.length > 0 && text.length <= 2048 && SHEET_WEBHOOK_PATTERN.test(text);
 }
-function parseSettingsChanges(input) {
+function generateSheetSecret() {
+  return randomBytes(32).toString('base64url');
+}
+
+function parseSettingsChangesWithMeta(input) {
   let value;
   try { value = JSON.parse(String(input || '{}')); } catch { throw new Error('Settings must be a JSON object.'); }
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Settings must be a JSON object.');
@@ -253,10 +257,17 @@ function parseSettingsChanges(input) {
     delete value.api;
   }
   const changes = {};
+  const generated = {};
   for (const [field, raw] of Object.entries(value)) {
     if (!SETTING_FIELDS.has(field)) throw new Error('Unknown setting: ' + field);
     if (typeof raw !== 'string') throw new Error('Setting ' + field + ' must be a string.');
     const text = raw.trim();
+    if (field === 'sheet_secret' && text.toLowerCase() === 'auto') {
+      const secret = generateSheetSecret();
+      changes.sheet_secret = secret;
+      generated.sheet_secret = secret;
+      continue;
+    }
     if (field === 'apiweb' && text && (text.length < 8 || text.length > 512)) throw new Error('API web token must be 8-512 characters.');
     if (field === 'keyproxy' && text && (text.length < 8 || text.length > 512 || /[\x00-\x1F\x7F]/.test(text))) throw new Error('keyproxy must be 8-512 printable characters.');
     if (field === 'sheet_secret' && text && (text.length < 8 || text.length > 512 || /[\x00-\x1F\x7F]/.test(text))) throw new Error('sheet_secret must be 8-512 printable characters.');
@@ -266,13 +277,17 @@ function parseSettingsChanges(input) {
     if (field === 'folder_video' && text && (text.length > 1024 || /[\x00-\x1F\x7F]/.test(text))) throw new Error('folder_video must be 1-1024 printable characters.');
     changes[field] = text;
   }
-  return changes;
+  return {changes, generated};
+}
+
+function parseSettingsChanges(input) {
+  return parseSettingsChangesWithMeta(input).changes;
 }
 
 async function updateSettings(conversation, changesJson, options = {}) {
   const binding = activeBinding(conversation);
   const {profile} = binding;
-  const changes = parseSettingsChanges(changesJson);
+  const {changes, generated} = parseSettingsChangesWithMeta(changesJson);
   let result;
   if (Object.keys(changes).length) {
     result = await request('settings', {profile}, binding.key, {
@@ -291,7 +306,9 @@ async function updateSettings(conversation, changesJson, options = {}) {
       throw new Error('fbtool.site did not return settings (HTTP ' + result.code + ').');
     }
   }
-  return {profile, status: result.reply.status, settings: result.reply.settings};
+  const output = {profile, status: result.reply.status, settings: result.reply.settings};
+  if (Object.keys(generated).length) output.generated = generated;
+  return output;
 }
 
 async function loadActiveReport(conversation, binding) {
@@ -395,4 +412,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = {profileStatus, setUsername, prepare, publish, requestChatLink, approveChatLink, completeChatLink, updateSettings, parseSettingsChanges, validSheetWebhookUrl, recipientId, recipientFingerprint};
+module.exports = {profileStatus, setUsername, prepare, publish, requestChatLink, approveChatLink, completeChatLink, updateSettings, parseSettingsChanges, parseSettingsChangesWithMeta, generateSheetSecret, validSheetWebhookUrl, recipientId, recipientFingerprint};
