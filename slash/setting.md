@@ -11,7 +11,7 @@ Store or update the profile configuration on fbtool.site: story-publishing setti
 | `sheet` | Tên tab chứa truyện trong Sheet (ví dụ `Story`) | Text input |
 | `keyproxy` | Khóa CloudSale để đổi IP khi proxy MateLogin chết (tuỳ chọn) | Secret input; optional |
 | `folder_video` | Thư mục video trên máy, ví dụ `C:\Users\Admin\Downloads\Video\axcel\not_done` (tuỳ chọn) | Absolute path; required for `post-reel`/`reup-reel` |
-| `sheet_webhook` | URL Apps Script Web App kết thúc bằng `/exec` để ghi cột `Status` tab `Via` (bắt buộc cho `post-reel`) | Text input; separate field |
+| `sheet_webhook` | URL Apps Script Web App kết thúc bằng `/exec` để ghi `Status` tab `Via` (`post-reel`) và `Link Mới` tab Story (`auto-link`) | Text input; separate field |
 | `sheet_secret` | Secret trùng với `SECRET` trong Apps Script; nhập tay hoặc chọn `auto` để hệ thống tự tạo | Secret input; separate field |
 
 `sheet_webhook` and `sheet_secret` are **two independent fields**: always collect, display and save them as separate fields (never merge them into one input, one question or one combined value). Every field of `/setting` gets its own short description from the table above.
@@ -36,7 +36,7 @@ When `/setting` is sent **without values** (a bare `/setting`), or with only som
 - `sheet` — text input for the tab name; short description above.
 - `keyproxy` — secret/password input (optional); short description above.
 - `folder_video` — text input for the absolute local video folder (optional); short description above.
-- `sheet_webhook` — **its own** text input for the Apps Script Web App URL ending `/exec`; short description above.
+- `sheet_webhook` — **its own** text input for the Apps Script Web App URL ending `/exec` (writes `Via` `Status` for `post-reel` and Story `Link Mới` for `auto-link`); short description above.
 - `sheet_secret` — **its own** field with an explicit option **`auto`** (description: “Tự tạo secret ngẫu nhiên, lưu mã hoá và trả về cho bạn copy vào Apps Script”), plus manual input option; short description above. Never merge it with `sheet_webhook`.
 
 For text/secret fields, keep the question short and rely on the description; include a “Giữ nguyên” option where useful (the question tool adds free-form input automatically). An empty answer keeps the stored value; a user who wants to clear a field says so explicitly and the agent sends an empty string. If the question tool is not available, ask each missing field separately in chat with the same short description.

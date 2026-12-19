@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 
@@ -20,6 +21,8 @@ const {
   hashPrompt,
   imageCachePath,
   readImageCache,
+  buildLinkUpdatePayload,
+  writeLinksViaWebhook,
 } = require('../scripts/auto-link-publish');
 
 const rows = [
@@ -160,4 +163,78 @@ test('content uses PART headings and escapes markup', () => {
   const content = buildContent([{number: 1, title: 'A & B', body: ['<script>', 'Plain']}]);
   assert.equal(content.split('\n')[0], '<p>PART 1 - A &amp; B</p>');
   assert.equal(content.split('\n')[1], '<p>&lt;script&gt;</p>');
+});
+
+test('auto-link shared Apps Script webhook writes Link Mới, protects existing links and verifies gviz', async () => {
+  assert.deepEqual(buildLinkUpdatePayload('Story', [{stt: '204', link: 'https://storyify.example/2'}]), {
+    action: 'update_links',
+    sheet: 'Story',
+    links: [{stt: '204', link: 'https://storyify.example/2'}],
+  });
+  let received = null;
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      if (req.method === 'POST' && req.url === '/exec') {
+        received = JSON.parse(body || '{}');
+        res.writeHead(302, {Location: '/echo/result'});
+        res.end();
+        return;
+      }
+      if (req.method === 'GET' && req.url === '/echo/result') {
+        res.writeHead(200, {'Content-Type': 'application/json'});
+        res.end(JSON.stringify({
+          ok: false,
+          results: [
+            {stt: '204', ok: true, row: 205, link: received.links[0].link},
+            {stt: '306', ok: false, error: 'link_present', current: 'https://manual.example/keep', row: 307},
+          ],
+        }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const webhookUrl = 'http://127.0.0.1:' + server.address().port + '/exec';
+  try {
+    const written = await writeLinksViaWebhook({sheetName: 'Story', sheetId: 'sheet', sheetWebhook: 'ignored', sheetSecret: 'ignored'}, [
+      {stt: '204', link: 'https://storyify.example/part-2-204'},
+      {stt: '306', link: 'https://storyify.example/part-2-306'},
+    ], {
+      webhookUrl,
+      secret: 'secret-12345',
+      retries: 0,
+      verifyLinks: async () => new Map([['204', 'https://storyify.example/part-2-204']]),
+    });
+    assert.equal(received.action, 'update_links');
+    assert.equal(received.sheet, 'Story');
+    assert.equal(received.secret, 'secret-12345');
+    assert.deepEqual(received.links, [
+      {stt: '204', link: 'https://storyify.example/part-2-204'},
+      {stt: '306', link: 'https://storyify.example/part-2-306'},
+    ]);
+    assert.equal(written.mode, 'apps-script');
+    assert.equal(written.ok, false);
+    assert.equal(written.results[0].ok, true);
+    assert.equal(written.results[0].verified, true);
+    assert.equal(written.results[1].ok, false);
+    assert.equal(written.results[1].code, 'LINK_UPDATE_LINK_PRESENT');
+    assert.match(written.errors[0].error, /not overwritten/);
+
+    const verifyFailed = await writeLinksViaWebhook({sheetName: 'Story', sheetId: 'sheet', sheetWebhook: 'ignored', sheetSecret: 'ignored'}, [
+      {stt: '204', link: 'https://storyify.example/part-2-204'},
+    ], {
+      webhookUrl,
+      secret: 'secret-12345',
+      retries: 0,
+      verifyLinks: async () => new Map([['204', 'https://different.example/x']]),
+    });
+    assert.equal(verifyFailed.ok, false);
+    assert.equal(verifyFailed.errors[0].code, 'LINK_UPDATE_VERIFY_FAILED');
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
 });

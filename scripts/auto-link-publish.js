@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const {site: SITE} = require('../config/fbtool.json');
+const {callSheetWebhook, requireSheetWebhookSettings} = require('./sheet-webhook');
 
 const PROFILE_KEY = /^[0-9a-f]{64}$/;
 const STORYIFY = 'https://storyify.thenineagency.com/api';
@@ -245,18 +246,148 @@ async function loadSettings(profile, key) {
   if (!apiweb) throw new Error('Missing apiweb setting');
   if (!sheetId) throw new Error('Missing or invalid excel setting');
   if (!settings.sheet) throw new Error('Missing sheet setting');
-  return {token: apiweb, sheetId: sheetId[1], sheetName: settings.sheet, updatedAt: settings.updatedAt || null};
+  return {
+    token: apiweb,
+    sheetId: sheetId[1],
+    sheetName: settings.sheet,
+    sheetWebhook: typeof settings.sheet_webhook === 'string' ? settings.sheet_webhook.trim() : '',
+    sheetSecret: typeof settings.sheet_secret === 'string' ? settings.sheet_secret.trim() : '',
+    updatedAt: settings.updatedAt || null,
+  };
 }
 
 async function sheetQuery(sheetId, sheetName, query) {
   const url = 'https://docs.google.com/spreadsheets/d/' + sheetId + '/gviz/tq?tqx=out:csv&sheet=' +
-    encodeURIComponent(sheetName) + '&tq=' + encodeURIComponent(query);
+    encodeURIComponent(sheetName) + '&tq=' + encodeURIComponent(query) + '&cb=' + Date.now();
   return csvToObjects(await requestText(url, 60000));
 }
 
 async function rowForStt(sheetId, sheetName, stt) {
   const rows = await sheetQuery(sheetId, sheetName, 'select A,C,D,G,K where A = ' + Number(stt));
   return rows.length ? rows[0] : null;
+}
+
+function buildLinkUpdatePayload(sheetName, links) {
+  return {
+    action: 'update_links',
+    sheet: String(sheetName || '').trim(),
+    links: (links || []).map(item => ({stt: String(item.stt).trim(), link: String(item.link || '').trim()})),
+  };
+}
+
+async function verifyLinksViaGviz(sheetId, sheetName, links) {
+  const list = (links || []).map(item => ({stt: String(item.stt).trim(), link: String(item.link || '').trim()})).filter(item => item.stt && item.link);
+  if (!list.length) return new Map();
+  const clauses = list.map(item => /^\d+$/.test(item.stt) ? 'A = ' + Number(item.stt) : "A = '" + item.stt.replace(/'/g, "\\'") + "'");
+  const query = 'select A,K where ' + clauses.join(' or ');
+  let lastError = null;
+  let lastMap = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const rows = await sheetQuery(sheetId, sheetName, query);
+      const map = new Map();
+      for (const row of rows) {
+        const key = String(row.STT == null ? '' : row.STT).trim();
+        if (key && !map.has(key)) map.set(key, String(row['Link Mới'] == null ? '' : row['Link Mới']).trim());
+      }
+      lastMap = map;
+      lastError = null;
+      if (list.every(item => map.get(item.stt) === item.link)) return map;
+    } catch (error) {
+      lastError = error;
+    }
+    if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  if (!lastMap && lastError) throw lastError;
+  return lastMap || new Map();
+}
+
+async function writeLinksViaWebhook(settings, links, options = {}) {
+  const list = (links || []).map(item => ({stt: String(item.stt).trim(), link: String(item.link || '').trim()})).filter(item => item.stt && item.link);
+  if (!list.length) return {mode: 'apps-script', ok: true, results: [], errors: []};
+  const failAll = (code, message) => {
+    const results = list.map(item => ({...item, ok: false, verified: false, code, error: message}));
+    return {mode: 'apps-script', ok: false, results, errors: results.map(item => ({...item}))};
+  };
+  let credentials;
+  try {
+    credentials = options.webhookUrl && options.secret
+      ? {webhook: options.webhookUrl, secret: options.secret}
+      : requireSheetWebhookSettings({sheet_webhook: settings?.sheetWebhook, sheet_secret: settings?.sheetSecret});
+  } catch (error) {
+    return failAll('LINK_UPDATE_NOT_CONFIGURED', String(error.message || error));
+  }
+  const sheetName = String(settings?.sheetName || '').trim();
+  if (!sheetName) return failAll('LINK_UPDATE_SHEET_MISSING', 'Missing Story sheet name');
+  let body;
+  try {
+    body = await callSheetWebhook(credentials.webhook, credentials.secret, buildLinkUpdatePayload(sheetName, list), options);
+  } catch (error) {
+    return failAll('LINK_UPDATE_FAILED', 'Apps Script webhook update_links failed: ' + (error.message || error));
+  }
+  if (!body || (!body.ok && !Array.isArray(body.results))) {
+    const code = String(body?.error || '').trim() || 'unknown';
+    if (code === 'unauthorized') return failAll('LINK_UPDATE_UNAUTHORIZED', 'Apps Script webhook rejected sheet_secret (unauthorized).');
+    if (code === 'sheet_not_found') return failAll('LINK_UPDATE_SHEET_NOT_FOUND', 'Apps Script webhook could not open sheet ' + sheetName + '.');
+    if (code === 'no_links') return failAll('LINK_UPDATE_FAILED', 'Apps Script webhook rejected empty links list.');
+    return failAll('LINK_UPDATE_FAILED', 'Apps Script webhook update_links failed: ' + code);
+  }
+  const byStt = new Map((body.results || []).map(item => [String(item.stt), item]));
+  const results = [];
+  const errors = [];
+  for (const item of list) {
+    const response = byStt.get(item.stt);
+    if (!response) {
+      const failed = {...item, ok: false, verified: false, code: 'LINK_UPDATE_FAILED', error: 'Apps Script webhook response is missing STT ' + item.stt};
+      results.push(failed);
+      errors.push({...failed});
+      continue;
+    }
+    if (!response.ok) {
+      const codeMap = {
+        link_present: 'LINK_UPDATE_LINK_PRESENT',
+        row_not_found: 'LINK_UPDATE_ROW_NOT_FOUND',
+        invalid_link: 'LINK_UPDATE_INVALID_LINK',
+        unauthorized: 'LINK_UPDATE_UNAUTHORIZED',
+      };
+      const code = codeMap[response.error] || 'LINK_UPDATE_FAILED';
+      const message = response.error === 'link_present'
+        ? 'Link Mới already has a value; not overwritten'
+        : response.error === 'row_not_found'
+          ? 'STT ' + item.stt + ' not found in sheet ' + sheetName
+          : response.error === 'invalid_link'
+            ? 'Invalid link URL for STT ' + item.stt
+            : 'Apps Script update_links failed: ' + (String(response.error || '').trim() || 'unknown error');
+      const failed = {...item, ok: false, verified: false, code, error: message};
+      results.push(failed);
+      errors.push({...failed});
+      continue;
+    }
+    results.push({...item, ok: true, verified: false, row: response.row ?? null});
+  }
+  const successful = results.filter(item => item.ok);
+  if (successful.length) {
+    let linkMap = null;
+    let verifyError = null;
+    try {
+      const verify = options.verifyLinks || (items => verifyLinksViaGviz(settings.sheetId, sheetName, items));
+      linkMap = await verify(successful.map(item => ({stt: item.stt, link: item.link})));
+    } catch (error) {
+      verifyError = error;
+    }
+    for (const item of successful) {
+      if (verifyError || !(linkMap instanceof Map) || linkMap.get(item.stt) !== item.link) {
+        item.ok = false;
+        item.verified = false;
+        item.code = 'LINK_UPDATE_VERIFY_FAILED';
+        item.error = verifyError ? 'Could not verify Link Mới via gviz: ' + (verifyError.message || verifyError) : 'Link Mới in sheet does not match published link after webhook update';
+        errors.push({...item});
+      } else {
+        item.verified = true;
+      }
+    }
+  }
+  return {mode: 'apps-script', ok: errors.length === 0, results, errors};
 }
 
 function hashPrompt(prompt) {
@@ -555,11 +686,33 @@ async function main() {
   results.sort((a, b) => stts.indexOf(String(a.stt)) - stts.indexOf(String(b.stt)));
 
   const output = {profile: binding.profile, seconds: Number(((Date.now() - started) / 1000).toFixed(1)), results};
+  const publishedLinks = args.dryRun ? [] : results.filter(item => item.status === 'published' && item.partUrl).map(item => ({stt: item.stt, link: item.partUrl}));
+  if (publishedLinks.length) {
+    if (settings.sheetWebhook && settings.sheetSecret) {
+      const sheetWrite = await writeLinksViaWebhook(settings, publishedLinks);
+      for (const item of sheetWrite.results) {
+        const target = results.find(result => String(result.stt) === String(item.stt));
+        if (!target) continue;
+        target.linkWritten = Boolean(item.ok && item.verified);
+        if (item.row != null) target.linkRow = item.row;
+        if (item.code) target.linkWriteCode = item.code;
+        if (item.error) target.linkWriteError = item.error;
+      }
+      output.sheetWrite = sheetWrite;
+      if (!sheetWrite.ok) {
+        const sheetWarning = 'Sheet webhook: ' + sheetWrite.errors.map(item => item.code || item.error).join(', ');
+        output.warning = output.warning ? output.warning + ' | ' + sheetWarning : sheetWarning;
+      }
+    } else {
+      output.sheetWrite = {mode: 'browser-dom', ok: false, reason: 'sheet_webhook or sheet_secret not configured', results: [], errors: []};
+    }
+  }
   const doctorFile = path.join(path.resolve(args.conversation), 'doctor-state.json');
   let doctor = null;
   try { doctor = JSON.parse(fs.readFileSync(doctorFile, 'utf8')); } catch { doctor = null; }
   if (!doctor || !doctor.ok || doctor.profile !== binding.profile || (settings.updatedAt && doctor.settingsUpdatedAt !== settings.updatedAt)) {
-    output.warning = 'Chưa chạy scripts/doctor.js cho cấu hình hiện tại. Chạy doctor trước khi dùng thật.';
+    const doctorWarning = 'Chưa chạy scripts/doctor.js cho cấu hình hiện tại. Chạy doctor trước khi dùng thật.';
+    output.warning = output.warning ? output.warning + ' | ' + doctorWarning : doctorWarning;
   }
   const text = JSON.stringify(output, null, 2);
   if (args.json) fs.writeFileSync(args.json, text);
@@ -573,4 +726,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = {parseCsv, csvToObjects, normalize, stripPartPrefix, stripChapterPrefixes, prefixScore, matchCaption, parseDocument, buildContent, hashPrompt, imageCachePath, readImageCache};
+module.exports = {parseCsv, csvToObjects, normalize, stripPartPrefix, stripChapterPrefixes, prefixScore, matchCaption, parseDocument, buildContent, hashPrompt, imageCachePath, readImageCache, buildLinkUpdatePayload, verifyLinksViaGviz, writeLinksViaWebhook};

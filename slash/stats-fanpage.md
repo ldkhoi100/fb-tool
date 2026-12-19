@@ -48,11 +48,11 @@ Unresolved failed, cancelled, or partial runs do not replace current or baseline
 
 Use `/stats-fanpage: mode: auto-link` for the normal measurement followed by story publishing for `☣️` Reels. Complete the measurement and the usual report first, then apply [Auto-link publishing](../references/auto-link-publishing.md).
 
-The mode uses the stored `/setting` values of the active profile (`apiweb`, `excel`, `sheet`); never ask for them again when they exist and never hardcode them. `sheet` is the spreadsheet tab name. A Reel without `☣️` and a Reel whose row already holds a `Link Mới` value produce no story and no sheet write. Insert only into the `Link Mới` column of the matched row.
+The mode uses the stored `/setting` values of the active profile (`apiweb`, `excel`, `sheet`; plus optional `sheet_webhook` + `sheet_secret`); never ask for them again when they exist and never hardcode them. `sheet` is the spreadsheet tab name. When `sheet_webhook` + `sheet_secret` are configured, `auto-link-publish.js publish` writes `Link Mới` through the shared Apps Script Web App (`update_links`) and verifies via gviz; otherwise the agent uses the browser UI fallback. A Reel without `☣️` and a Reel whose row already holds a `Link Mới` value produce no story and no sheet write. Insert only into the `Link Mới` column of the matched row.
 
 When `publish` reports a glued `CHAPTER`, repair that document tab with the returned `repair.steps`, verify the export, and re-run the command yourself; never ask the user to fix the document.
 
-Close the document tab and the Facebook Reel tabs of a Reel once its link is written and verified, and keep the spreadsheet tab open. Attach the auto-link summary to the normal stats `chatSummary`; it must list, per linked Reel, the Reel id, Fanpage name, STT, story id, part-2 URL and the verification result.
+When `sheetWrite.mode === "apps-script"`, do not open the spreadsheet tab or write `Link Mới` via DOM; report verified `linkWritten` results and any `sheetWrite.errors` untouched. In browser fallback mode, close the document tab and the Facebook Reel tabs of a Reel once its link is written and verified, and keep the spreadsheet tab open. Attach the auto-link summary to the normal stats `chatSummary`; it must list, per linked Reel, the Reel id, Fanpage name, STT, story id, part-2 URL and the verification result.
 
 ## Check-name mode
 

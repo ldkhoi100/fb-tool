@@ -2,7 +2,7 @@
 
 Use for `/stats-fanpage: mode: auto-link`. Run the normal measurement first, then publish stories for Reels marked `☣️`. Reels without `☣️` are ignored; when no Reel carries `☣️`, finish with the normal stats report.
 
-Settings come from the active profile's `/setting` values on fbtool.site: `apiweb` (story token), `excel` (Google Sheets link) and `sheet` (**Excel tab name**, for example `StoryNew`). Never hardcode them and never keep them only in chat memory.
+Settings come from the active profile's `/setting` values on fbtool.site: `apiweb` (story token), `excel` (Google Sheets link) and `sheet` (**Excel tab name**, for example `StoryNew`). When `sheet_webhook` + `sheet_secret` are also configured, the same Apps Script Web App used by `post-reel` writes the `Link Mới` column through `action: "update_links"`; if they are absent, the agent keeps the browser UI write fallback below. Never hardcode settings and never keep them only in chat memory. See [apps-script-sheet-webhook.md](apps-script-sheet-webhook.md).
 
 ## Bundled script
 
@@ -12,9 +12,9 @@ node scripts/auto-link-publish.js publish CONVERSATION <STT[,STT...]> [--json FI
 ```
 
 - `match` loads columns `A,B,C,E,K`, applies the matching rules below and prints `matched`, `best` (`stt`, `row`, `score`, `field`, `linkMoi`) and up to five `candidates`. Use it instead of re-implementing the comparison.
-- `publish` loads the stored settings, reads each row (`A,C,D,G,K`), exports the document tab, validates the CHAPTER paragraphs, builds the content, generates the image, publishes the story and prints `partUrl` per STT. It requests up to three images concurrently.
+- `publish` loads the stored settings, reads each row (`A,C,D,G,K`), exports the document tab, validates the CHAPTER paragraphs, builds the content, generates the image, publishes the story and prints `partUrl` per STT. It requests up to three images concurrently. When `sheet_webhook` + `sheet_secret` are configured, it then sends one batch `action: "update_links"` to the shared Apps Script Web App (`sheet = settings.sheet`, `links = [{stt, link: partUrl}]`), verifies column K via gviz, and adds `sheetWrite` (`mode: "apps-script"`) + `linkWritten` per result; when they are not configured it sets `sheetWrite.mode: "browser-dom"` and leaves the link write to the agent.
 - The script returns `doc_chapter_fix_required` with the glued headings. Repair that tab as described below, then run `publish` again for the same STT.
-- The script never writes the spreadsheet, never repairs documents and never opens or closes browser tabs; those steps stay with the agent.
+- The script never repairs documents, never opens or closes browser tabs and never uses browser DOM; in Apps Script mode it writes `Link Mới` only through the webhook. The agent handles browser-UI fallback when `sheetWrite.mode === "browser-dom"`.
 - Pass `--sheet-csv FILE` when the spreadsheet is not link-shared: save the CSV exported from the logged-in browser tab first.
 - Pass `--doc-dir DIR` to read `<stt>.html` from that directory instead of downloading the document, for a document that is not link-shared. Export the tab in the browser first and save the HTML with the STT as the file name.
 - `--dry-run` validates the document and prints the part titles, paragraph count and content size without generating an image or publishing. Use it to confirm a repaired tab before the real run.
@@ -129,6 +129,18 @@ Keep the returned story id and parts. Take the part with `number: 2` for the lin
 
 ## Write the link
 
+### Preferred: shared Apps Script webhook (`sheetWrite.mode === "apps-script"`)
+
+When `sheet_webhook` + `sheet_secret` are configured, `publish` already called the shared Apps Script with `action: "update_links"` and `sheet = settings.sheet`, passing `stt` + `link = partUrl` for every `status: "published"` result. The Apps Script finds the row by **STT in column A**, writes only column K (`Link Mới`) when the cell is currently empty, and returns `link_present` without overwriting a manual value. The script then verifies each written STT with a fresh gviz query and records `output.sheetWrite = {mode: "apps-script", ok, results, errors}` plus `linkWritten: true/false` and `linkWriteCode/linkWriteError` on each result.
+
+- When `sheetWrite.mode === "apps-script"`, **do not open the spreadsheet tab and do not write `Link Mới` via DOM**. Report `linkWritten: true` results as verified; report any `sheetWrite.errors` (`link_present`, `row_not_found`, `invalid_link`, `unauthorized`, `verify_failed`, network) for the matching STT and keep the existing/manual cell untouched.
+- Close the document tab and Facebook Reel tabs of each Reel as required; no spreadsheet tab is needed for webhook mode.
+- A published result with `linkWritten: false` in Apps Script mode is an error to report, not a cue to fall back to DOM.
+
+### Fallback: browser DOM (`sheetWrite.mode === "browser-dom"`)
+
+Use only when `sheet_webhook`/`sheet_secret` are not configured:
+
 1. `Ctrl+F` the STT's document tab id (the unique `t.…` value) and press `Enter`, then `Esc`, so the matching row is selected in column D. Confirm the name box shows `D<row>`.
 2. Press `ArrowRight` until the name box shows `K<row>`; read the formula bar and stop when the cell is not empty (already linked).
 3. Click the formula bar, set the whole URL in one operation, read it back to confirm it matches exactly, then press `Enter`. The formula bar element alternates between `combobox` and `textbox` in the accessibility tree, so locate it by `in banner "Thanh trình đơn" value=` while excluding the name box (`value="K12"`), the title box, the zoom box, the font-size box and the table-name box.
@@ -138,7 +150,7 @@ Never type the URL character by character: Sheets drops `:` and `.` under fast s
 
 ## Browser tabs
 
-The run creates one spreadsheet tab, one document tab per repaired document and Facebook Reel tabs. After the link is written and verified for a Reel, close the document tab and the Facebook Reel tabs opened for that Reel, and keep the spreadsheet tab open. The user explicitly asked for this cleanup; it is allowed even below the Facebook worker ceiling. Never close tabs the user opened for something else.
+The browser fallback run creates one spreadsheet tab, one document tab per repaired document and Facebook Reel tabs. After the link is written and verified for a Reel, close the document tab and the Facebook Reel tabs opened for that Reel, and keep the spreadsheet tab open. The webhook mode opens no spreadsheet tab. The user explicitly asked for this cleanup; it is allowed even below the Facebook worker ceiling. Never close tabs the user opened for something else.
 
 ## Timing and retries
 
@@ -169,6 +181,10 @@ The run creates one spreadsheet tab, one document tab per repaired document and 
 | `doc_chapter_fix_required` | Repair with `repair.steps`, verify the export, run `publish` again. |
 | `image_failed` | Check `image_key_missing`, the provider IP allowlist, and the key quota. |
 | `publish_failed` | The one retry already ran; report the HTTP status and stop. |
+| `LINK_UPDATE_LINK_PRESENT` | `Link Mới` already has a manual value; webhook left it unchanged — report it. |
+| `LINK_UPDATE_ROW_NOT_FOUND` | STT missing in configured Story tab; check `sheet`. |
+| `LINK_UPDATE_VERIFY_FAILED` | Cell K did not match the published URL on gviz verification; report it. |
+| `LINK_UPDATE_UNAUTHORIZED` | `sheet_secret` mismatch; update deployment / `/setting`. |
 
 ## Final summary
 
