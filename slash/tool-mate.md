@@ -3,16 +3,16 @@
 Implemented modes:
 - `mode: link-reel` — comment the stored `FULL TITLE` once on each eligible `☣️` Reel via the Via's MateLogin profile, then update report Linked markers once.
 - `mode: post-reel` — create a Reel from each eligible Sheet `Via` row (matched Story + local `folder_video` video + relative-matched MateLogin profile), then set that row's `Status` to `Đang làm` through the configured Apps Script Web App.
-- `mode: reup-reel` — not defined; report and stop (requires non-empty `folder_video`).
+- `mode: reup-reel` — re-upload an existing Reel published by each eligible Page (`Via.Status = Đang làm`, `Id Story` matched to `Story.STT`, `Via` relative-matched to a MateLogin profile) with fresh random trim + slight crop, publish as Reel only.
 - Missing/other mode — report and stop.
 
-Multiple modes may appear in one invocation: execute each mode's full workflow sequentially in the order written (e.g. `mode: link-reel mode: post-reel`). If any mode is `reup-reel` or unknown, report the error and stop remaining modes.
+Multiple modes may appear in one invocation: execute each mode's full workflow sequentially in the order written (e.g. `mode: link-reel mode: post-reel`). An unknown mode reports the error and stops remaining modes.
 
-Both modes use the MateLogin profile CDP session for Facebook actions.
+All modes use the MateLogin profile CDP session for Facebook actions.
 
-Read stored `/setting`: `excel`, optional `keyproxy`, `folder_video` (`post-reel`/`reup-reel`), `sheet_webhook` + `sheet_secret` (`post-reel`). Workbook tabs are fixed `Story` and `Via` (no `sheet` setting). Never hardcode or print secrets/profile notes. Read sheets via HTTPS CSV/gviz or logged-in browser tab; never Google Drive MCP. Apply [matelogin-proxy.md](../references/matelogin-proxy.md) and [profiles.md](../references/profiles.md) before opening a profile. `post-reel` writes `Via.Status` only via the Apps Script webhook, never browser DOM. Setup/template: [apps-script-sheet-webhook.md](../references/apps-script-sheet-webhook.md).
+Read stored `/setting`: `excel`, optional `keyproxy`, `folder_video` (`post-reel` only), `sheet_webhook` + `sheet_secret` (`post-reel`). Workbook tabs are fixed `Story` and `Via` (no `sheet` setting). Never hardcode or print secrets/profile notes. Read sheets via HTTPS CSV/gviz or logged-in browser tab; never Google Drive MCP. Apply [matelogin-proxy.md](../references/matelogin-proxy.md) and [profiles.md](../references/profiles.md) before opening a profile. `post-reel` writes `Via.Status` only via the Apps Script webhook, never browser DOM. Setup/template: [apps-script-sheet-webhook.md](../references/apps-script-sheet-webhook.md).
 
-**Facebook UI language:** automation matches Vietnamese and English UI (page switcher, Reel create/description/audience/AI/post controls, comments, error notices). Processing/success toasts are ignored for Reel completion.
+**Facebook UI language:** automation matches Vietnamese and English UI (page switcher, Reel create/description/audience/AI/post controls, comments, reup trim/crop/publish controls, error notices). Processing/success toasts are ignored for Reel completion.
 
 ## Result replies
 When finishing (including early stop/zero tasks): compact Markdown table `Page | Via | Reel/STT | Kết quả`, one short totals/publish/stop line, elapsed-time line last. Keep error text truncated.
@@ -36,6 +36,15 @@ node scripts/tool-mate.js post CONVERSATION RUN_DIR --cdp-port PORT --via VIA [-
 - `post-plan`: requires valid `folder_video` + `sheet_webhook` + `sheet_secret`; loads whole `Via` and `Story` tabs in parallel while pinging webhook (`action:"ping"`), scans videos, builds eligible tasks/shortened descriptions, writes `tool-mate-post-plan.json`. Pass `--profiles-json FILE` (`list_profiles` result with `items`) to attach relative Via→profile matches and skip unmatched/ambiguous Vias. `taskCount: 0` → report and stop before proxy/profile work.
 - `sheet-ping`: read-only webhook ping; prints `Webhook OK` or exact config/auth error without the secret.
 - `post`: runs one Via's pages sequentially on the open CDP port; for confirmed successes sends webhook `action:"update"` (`expectedStatus:"Chưa làm"`, `status:"Đang làm"`), verifies each STT via fresh gviz, writes `tool-mate-post-result.json`, prints the compact table, exits 2 when `stopped`. Never opens/stops profiles. Page errors continue; stop on second identical error, checkpoint, or post-click timeout.
+
+Reup-reel:
+```powershell
+node scripts/tool-mate.js reup-plan CONVERSATION RUN_DIR [--via-csv FILE] [--story-csv FILE] [--profiles-json FILE] [--json]
+node scripts/tool-mate.js reup CONVERSATION RUN_DIR --cdp-port PORT [--via VIA] [--tab-url PART] [--json]
+```
+
+- `reup-plan`: reads `Via`/`Story` from stored `excel` (no `folder_video`/webhook required), selects `Status = Đang làm` rows with non-empty `Id page`/`Name page`/`Id Story`/`Via`, requires `Id Story` to match `Story.STT`, and relative-matches `Via` to a MateLogin profile when `--profiles-json` is provided. Writes `tool-mate-reup-plan.json`; zero tasks → report and stop.
+- `reup`: runs one Via's Pages sequentially on the open CDP port; writes `tool-mate-reup-result.json`; no Sheet write yet. `--via` is required when the plan contains multiple Vias.
 
 ## link-reel
 - Inputs: Story tab `FULL TITLE` (displayed text, never formula; never write cells) and `Link Mới` (K); Via tab `Status`, `Id Story`, `Id page`, `Name page`, `Via`.
@@ -67,3 +76,22 @@ node scripts/tool-mate.js post CONVERSATION RUN_DIR --cdp-port PORT --via VIA [-
 - Apps Script update: after a Via's pages, `post` reads revealed settings and POSTs `{action:"update", sheet:"Via", updates:[{stt, idStory, expectedStatus:"Chưa làm", status:"Đang làm"}]}`; client follows 302 redirect and expects JSON object. Template finds row by STT column A and writes only column B when current Status exactly `Chưa làm`; manual edits yield `status_mismatch`, never overwritten. Verified via fresh gviz (`select A,B`) as `Đang làm` → `result.sheetUpdates`; failures → `result.sheetErrors` shown as `⚠️ Đã đăng · Lỗi Status: ...`. Never browser DOM writes or other columns.
 - **Error policy:** page errors recorded with Page/Via/STT/reason; continue after first occurrence. If the same error code/signature repeats a second time (including Sheet update errors), stop the whole run, stop current profile, report all failed pages and reason. Checkpoint stops immediately and keeps profile open. Failed pages stay `Chưa làm`; posted pages updated only after webhook + gviz verification; unprocessed untouched.
 - **Final report:** compact Markdown table (`Page | Via | STT | Kết quả`) + short totals line + verified `Status = Đang làm` line + error/stop note if any; elapsed-time line last. No report finalize/publish step for post-reel.
+
+## reup-reel
+
+**Prerequisites and eligibility:**
+1. Start timer (`elapsed.js start`); resolve `CONVERSATION_DIRECTORY` via `conversation-dir.js`.
+2. Require stored `excel`; read fixed tabs `Via`/`Story` via HTTPS CSV/gviz (never Google Drive MCP). No `folder_video` or webhook required.
+3. Run `reup-plan` with MCP `list_profiles` items JSON via `--profiles-json`; `taskCount: 0` → report errors/skips and stop before proxy/profile work.
+4. Via row eligible only when all true: `Status = Đang làm` (trim, accent/case-insensitive); `Id page`, `Name page`, `Id Story`, `Via` non-empty; `Id Story` matches `Story.STT` trimmed; `Via` relatively matches a MateLogin profile name (same normalization/relative rules as `post-reel`; zero/ambiguous → skip). Missing fields/story/profile → skip with reason; never open profile/Page for skipped rows.
+5. Profile launch: per matched Via check proxy (`matelogin-proxy.md`) then launch profile once; run `reup` on its CDP port. Multiple Vias → separate profile per Via, run with `--via`.
+
+**Flow:**
+- Group tasks in plan order; finish one Page before the next. For each Page: bring the CDP tab to front, navigate to `https://www.facebook.com/`, switch Page via the account-menu chooser rules, then navigate to `https://business.facebook.com/latest/posts/published_posts/?asset_id=<Id page>`.
+- Read the Published table; only rows whose type text is `Reel`/`Thước phim` count. No Reel rows → record `Page <Name page> chưa có thước phim nào`, report it, wait 1s and continue next Page.
+- If Reels exist: parse Views (`Views`/`Lượt xem`; compact counts `K/M/B/N/Tr/Tỷ`), sort descending (DOM order tie-break), take top 1–3 and randomly pick one. Click that row's `…` dropdown (`aria-haspopup="menu"`), hover/open `Create`/`Tạo`, click `Create reel`/`Tạo thước phim`/`Tạo Reel`; retry menu opening when it misses. Dismiss the transcript onboarding popup if present.
+- **Trim** (`Create video` dialog): wait for timeline handles and video duration. Drag the **left** `||` handle right by a random decimal `0.1–1.0s`; drag the **right** `||` handle left by a random decimal `0.2–3.0s` (max `0–1s` / `0–3s`; decimal seconds allowed; verify both handles moved; synthetic mouse events on the React handles work fast and reliably). Click `Next`/`Tiếp`.
+- **Layout & crop:** select `Vertical - Manual Cropping`/`Cắt thủ công` (fallback: second 9:16 option not auto/tự động; retry + DOM-click fallback if handles do not appear). Wait until the video is loaded (`readyState ≥ 2`, `videoWidth > 0`). Pick one random corner, drag it inward by random `0.15–0.30 inch` (≈ 14–29 CSS px at 96 px/inch; aspect-preserving handle changes both axes; verify handle moved inward; retry once). Click `Next`/`Tiếp`.
+- **Publish video:** keep `Reels`/`Thước phim` checked; if `Stories`/`Tin` is checked, uncheck it (verify unchecked). Wait for enabled `Publish reels`/`Đăng thước phim`/`Xuất bản thước phim` (never `Publish both`/`Đăng cả hai`), click once immediately. Wait until the `Create video`/`Publish video` panel disappears (uploads may take time; timeout 180s → `REUP_TIMEOUT`/`uncertain_after_click` stop). Ignore toasts. If a native leave-site confirmation appears (`Rời khỏi trang web?`/`Leave site?`), accept it (`Page.handleJavaScriptDialog accept:true`). Wait 1s then next Page.
+- **Errors/cleanup:** checkpoint stops immediately and keeps profile open; same error code twice stops; errors before publish close editor via `Close` → `Exit editor`/`Thoát trình chỉnh sửa` and continue after first occurrence. Record per-Page result with chosen Reel (postId/duration/views), trim seconds, crop corner/inch/moved px, publish button/flags.
+- **Final report:** compact Markdown table (`Page | Via | STT | Kết quả`) with `✅ Đã reup ...` (reel duration, views, `initial→final` seconds, crop corner + inch), `⏭️ Page ... chưa có thước phim nào` for no-Reel pages, `❌` for errors, one totals line, elapsed-time line last. No report finalize/publish step and no Sheet write for reup-reel yet.

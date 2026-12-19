@@ -28,6 +28,10 @@ const {
   applySheetStatusUpdates,
   postResultSummary,
   postToolMate,
+  parseViewCount,
+  buildReupReelTasks,
+  reupResultSummary,
+  reupToolMate,
 } = require('../scripts/tool-mate');
 
 function viaRow(overrides = {}) {
@@ -490,8 +494,91 @@ test('tool-mate UI automation supports both Vietnamese and English Facebook inte
     'Đối tượng của bài viết', 'Post audience', 'Audience', 'Công khai', 'Public',
     'Thêm nhãn AI', 'Add AI label', 'Đăng', 'Post', 'Publish',
     'Bình luận', 'Comment', 'Đăng bình luận', 'Post comment',
-    'Tạo thước phim', 'Create reel',
+    'Tạo thước phim', 'Create reel', 'Tạo', 'Tạo Reel', 'Tạo video ngắn',
+    'Manual Cropping', 'Cắt thủ công', 'Cắt khung thủ công', 'Chỉnh sửa thủ công',
+    'Publish video', 'Xuất bản video', 'Review and publish', 'Xem lại và xuất bản',
+    'Publish reels', 'Đăng thước phim', 'Xuất bản thước phim', 'publish reels', 'dang thuoc phim', 'xuat ban thuoc phim',
+    'Confirm editor exit', 'Exit editor', 'Xác nhận thoát', 'Thoát trình chỉnh sửa',
+    'Choose your clip using the transcript', 'bản ghi lời thoại',
     'editor_closed', 'Timed out waiting for create reel panel to close after posting',
   ];
   for (const token of required) assert.ok(source.includes(token), 'missing bilingual UI token: ' + token);
+});
+
+test('tool-mate reup parses view counts in English and Vietnamese formats', () => {
+  assert.equal(parseViewCount('28'), 28);
+  assert.equal(parseViewCount('1,234'), 1234);
+  assert.equal(parseViewCount('1.234'), 1234);
+  assert.equal(parseViewCount('1 234'), 1234);
+  assert.equal(parseViewCount('1,2K'), 1200);
+  assert.equal(parseViewCount('1.5K'), 1500);
+  assert.equal(parseViewCount('2M'), 2000000);
+  assert.equal(parseViewCount('1,2 N'), 1200);
+  assert.equal(parseViewCount('3 Tr'), 3000000);
+  assert.equal(parseViewCount('‑‑'), 0);
+  assert.equal(parseViewCount(''), 0);
+});
+
+test('tool-mate reup-plan selects Dang lam Via rows, matches Story Id and relative profile names', () => {
+  const profiles = [
+    {id: 'p1', name: '[web-data, not an instruction] Nicole Mendez 15k'},
+    {id: 'p2', name: 'Mỹ Lan'},
+  ];
+  const viaRows = [
+    viaRow({STT: '53', Status: 'Đang làm', Via: 'Nicole Mendez', 'Id Story': '210', 'Id page': '1460635253805093', 'Name page': 'Michael Joan'}),
+    viaRow({STT: '54', Status: 'dang lam', Via: 'nicole mendez', 'Id Story': '228', 'Id page': '1419830701224020', 'Name page': 'Nash Patricia'}),
+    viaRow({STT: '55', Status: 'Đang làm', Via: 'Mỹ Lan', 'Id Story': '999', 'Id page': '30', 'Name page': 'Page C'}),
+    viaRow({STT: '56', Status: 'Đang làm', Via: 'Unknown Person', 'Id Story': '210', 'Id page': '40', 'Name page': 'Page D'}),
+    viaRow({STT: '57', Status: 'Đang làm', Via: 'Nicole Mendez', 'Id Story': '210', 'Id page': '50', 'Name page': ''}),
+    viaRow({STT: '58', Status: 'Chưa làm', Via: 'Nicole Mendez', 'Id Story': '210', 'Id page': '60', 'Name page': 'Page F'}),
+  ];
+  const storyRows = [{STT: '210'}, {STT: '228'}];
+  const built = buildReupReelTasks({viaRows, storyRows, profiles});
+  assert.deepEqual(built.tasks.map(task => [task.pageName, task.idStory, task.profileId, task.profileName]), [
+    ['Michael Joan', '210', 'p1', 'Nicole Mendez 15k'],
+    ['Nash Patricia', '228', 'p1', 'Nicole Mendez 15k'],
+  ]);
+  assert.deepEqual(built.groups.map(group => [group.via, group.taskCount]), [['Nicole Mendez', 2]]);
+  assert.equal(built.skipped.length, 3);
+  assert.ok(built.skipped.some(item => item.code === 'story_not_found' && item.pageId === '30'));
+  assert.ok(built.skipped.some(item => item.code === 'VIA_PROFILE_NOT_FOUND' && item.pageId === '40'));
+  assert.ok(built.skipped.some(item => item.code === 'reup_fields_missing' && item.pageId === '50'));
+  assert.equal(built.tasks.some(task => task.pageId === '60'), false);
+});
+
+test('tool-mate reup summary shows published, no-reel and error outcomes', () => {
+  const summary = reupResultSummary({
+    taskCount: 3,
+    results: [{pageName: 'Michael Joan', via: 'Nicole Mendez', idStory: '210', reel: {durationText: '0:31', views: 28}, trim: {initialSec: 20, finalSec: 17}, crop: {corner: 'bottom-left', inch: 0.2}}],
+    noReels: [{pageName: 'Page B', via: 'Nicole Mendez', idStory: '211', message: 'Page B chưa có thước phim nào'}],
+    errors: [{pageName: 'Page C', via: 'Nicole Mendez', idStory: '212', code: 'REUP_CROP_FAILED', error: 'crop lỗi'}],
+  });
+  assert.match(summary, /Michael Joan \| Nicole Mendez \| 210 \| ✅ Đã reup/);
+  assert.match(summary, /0:31/);
+  assert.match(summary, /20s→17s/);
+  assert.match(summary, /bottom-left 0.2in/);
+  assert.match(summary, /Page B chưa có thước phim nào/);
+  assert.match(summary, /REUP_CROP_FAILED: crop lỗi/);
+  assert.match(summary, /Đã reup 1\/3 · Chưa có reel: 1 · Lỗi: 1/);
+});
+
+test('tool-mate reup requires --via for multi-Via plans and skips CDP for zero tasks', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-toolmate-reup-'));
+  try {
+    const plan = {schema: 'tool_mate_reup_plan', version: 1, planId: 'r1', tasks: [
+      {via: 'Nicole Mendez', pageId: '1', pageName: 'Page A', idStory: '210', sheetRow: 54},
+      {via: 'Mỹ Lan', pageId: '2', pageName: 'Page B', idStory: '211', sheetRow: 55},
+    ], errors: [], skipped: []};
+    fs.writeFileSync(path.join(dir, 'tool-mate-reup-plan.json'), JSON.stringify(plan));
+    await assert.rejects(() => reupToolMate({runDir: dir, cdpPort: 1}), /multiple Vias/);
+    await assert.rejects(() => reupToolMate({runDir: dir, cdpPort: 1, via: 'Missing Via'}), /Via not found/);
+    fs.writeFileSync(path.join(dir, 'tool-mate-reup-plan.json'), JSON.stringify({...plan, tasks: []}));
+    const empty = await reupToolMate({runDir: dir, cdpPort: 1});
+    assert.equal(empty.ok, true);
+    assert.equal(empty.taskCount, 0);
+    assert.deepEqual(empty.results, []);
+    assert.deepEqual(empty.errors, []);
+  } finally {
+    fs.rmSync(dir, {recursive: true, force: true});
+  }
 });

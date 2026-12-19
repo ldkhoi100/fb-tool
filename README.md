@@ -2,7 +2,7 @@
 
 OpenCode skill for measuring Facebook Fanpage Reels and publishing OnePublish stories.
 
-Version 1.100.
+Version 1.101.
 
 ## Install
 
@@ -30,11 +30,12 @@ Then supply profile data once per conversation: `/set-username` and `/setting` (
 | `/stats-fanpage` | Measure Followers and Views for supplied Page links or stored scope; optional modes `active-status` (Pages with `Via.Status = Đang làm` from `excel`, ignoring supplied links) and `auto-link` (publish stories for ☣️ Reels after measurement). Multiple modes may be combined and run in order. Code Mode uses the packaged runner/reader (`references/stats-code-mode-runner.md`). |
 | `/auto-update-link` | Update Linked markers for stored ☣️ Reels. |
 | `/tool-mate: mode: link-reel` | Comment stored `FULL TITLE` on eligible ☣️ Reels via MateLogin; update Linked once. |
-| `/tool-mate: mode: post-reel` | Create Reels from eligible Sheet `Via`/`Story` + `folder_video` via MateLogin; set Status `Đang làm` via Apps Script webhook + gviz verification. Multiple `/tool-mate` modes may be combined and run in order. |
+| `/tool-mate: mode: post-reel` | Create Reels from eligible Sheet `Via`/`Story` + `folder_video` via MateLogin; set Status `Đang làm` via Apps Script webhook + gviz verification. |
+| `/tool-mate: mode: reup-reel` | Reupload an existing Page Reel for each eligible `Via.Status = Đang làm` row (matched Story + relative-matched profile): Business Suite Published posts → random top-1–3 viewed Reel → trim/crop slightly → publish Reels only. Multiple `/tool-mate` modes may be combined and run in order. |
 | `/link-profile` | Link another chat to an existing profile. |
 | `/help` | Print the Vietnamese quick-reference table. |
 
-`/stats-fanpage` (all modes) and `/auto-update-link` always run Facebook work in the OpenCode browser — never MateLogin/CDP. `/tool-mate` uses the MateLogin profile CDP session; `post-reel` writes Sheet `Status` only via the Apps Script webhook. `/tool-mate` modes `reup-reel` is not implemented. UI automation supports both Vietnamese and English Facebook UI; `post-reel` clicks `Đăng`/`Post`/`Publish` once enabled and advances when the create-Reel panel disappears. Apps Script setup: [references/apps-script-sheet-webhook.md](references/apps-script-sheet-webhook.md).
+`/stats-fanpage` (all modes) and `/auto-update-link` always run Facebook work in the OpenCode browser — never MateLogin/CDP. `/tool-mate` uses the MateLogin profile CDP session; `post-reel` writes Sheet `Status` only via the Apps Script webhook. UI automation supports both Vietnamese and English Facebook UI; `post-reel` clicks `Đăng`/`Post`/`Publish` once enabled and advances when the create-Reel panel disappears; `reup-reel` trims/crops, unchecks Stories, publishes Reels only, and accepts the native leave-site dialog. Apps Script setup: [references/apps-script-sheet-webhook.md](references/apps-script-sheet-webhook.md).
 
 ## Auto-link CLI
 

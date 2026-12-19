@@ -439,9 +439,14 @@ class CdpClient {
     this.wsUrl = wsUrl;
     this.nextId = 0;
     this.pending = new Map();
+    this.listeners = new Map();
     this.buffer = Buffer.alloc(0);
     this.fragments = [];
     this.fragmentOpcode = null;
+  }
+  on(method, handler) {
+    if (!this.listeners.has(method)) this.listeners.set(method, []);
+    this.listeners.get(method).push(handler);
   }
   connect(timeoutMs = 10000) {
     return new Promise((resolve, reject) => {
@@ -527,12 +532,19 @@ class CdpClient {
   onMessage(text) {
     let message;
     try { message = JSON.parse(text); } catch { return; }
-    if (!message.id || !this.pending.has(message.id)) return;
-    const {resolve, reject, timer} = this.pending.get(message.id);
-    this.pending.delete(message.id);
-    clearTimeout(timer);
-    if (message.error) reject(new Error(message.error.message || JSON.stringify(message.error)));
-    else resolve(message.result);
+    if (message.id && this.pending.has(message.id)) {
+      const {resolve, reject, timer} = this.pending.get(message.id);
+      this.pending.delete(message.id);
+      clearTimeout(timer);
+      if (message.error) reject(new Error(message.error.message || JSON.stringify(message.error)));
+      else resolve(message.result);
+      return;
+    }
+    if (message.method && this.listeners.has(message.method)) {
+      for (const handler of this.listeners.get(message.method)) {
+        try { handler(message.params || {}); } catch { /* listener errors must not break CDP framing */ }
+      }
+    }
   }
   call(method, params = {}, timeoutMs = 30000) {
     return new Promise((resolve, reject) => {
@@ -555,6 +567,7 @@ async function createPageDriver(port, tabUrlPart = '') {
   const pages = targets.filter(target => target.type === 'page');
   const target = (tabUrlPart && pages.find(page => (page.url || '').includes(tabUrlPart)))
     || pages.find(page => /^https:\/\/www\.facebook\.com\//.test(page.url || ''))
+    || pages.find(page => /^https:\/\/business\.facebook\.com\//.test(page.url || ''))
     || null;
   if (!target?.webSocketDebuggerUrl) throw new Error('No Facebook page target found on CDP port ' + port);
   const client = new CdpClient(target.webSocketDebuggerUrl);
@@ -1707,6 +1720,923 @@ async function finalizeToolMate({conversation, runDir}) {
   return finalOutput;
 }
 
+const REUP_PLAN_FILE = 'tool-mate-reup-plan.json';
+const REUP_RESULT_FILE = 'tool-mate-reup-result.json';
+
+function parseViewCount(value) {
+  const raw = String(value == null ? '' : value).replace(/\u00a0/g, ' ').trim();
+  if (!raw) return 0;
+  const compact = raw.replace(/(\d)\s+(?=\d)/g, '$1');
+  const match = /^([\d][\d.,]*)\s*([KMB]|N|Tr|Tỷ)?/i.exec(compact);
+  if (!match) return 0;
+  const suffix = String(match[2] || '').toLowerCase();
+  let number = match[1];
+  if (suffix) {
+    if (number.includes(',') && number.includes('.')) number = number.lastIndexOf(',') > number.lastIndexOf('.') ? number.replace(/\./g, '').replace(',', '.') : number.replace(/,/g, '');
+    else if (number.includes(',')) number = /^\d{1,3}(,\d{3})+$/.test(number) ? number.replace(/,/g, '') : number.replace(',', '.');
+    else if (number.includes('.')) number = /^\d{1,3}(\.\d{3})+$/.test(number) ? number.replace(/\./g, '') : number;
+    const parsed = Number.parseFloat(number);
+    if (!Number.isFinite(parsed)) return 0;
+    const multiplier = suffix === 'k' || suffix === 'n' ? 1e3
+      : suffix === 'm' || suffix === 'tr' ? 1e6
+        : suffix === 'b' || suffix === 'tỷ' ? 1e9 : 1;
+    return Math.round(parsed * multiplier);
+  }
+  const parsed = Number.parseInt(number.replace(/\D/g, ''), 10);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function buildReupReelTasks({viaRows, storyRows, profiles = null}) {
+  missingColumns(storyRows, ['STT'], 'Story');
+  const storyByStt = new Map();
+  for (const row of storyRows || []) {
+    const stt = trimmed(row.STT);
+    if (stt && !storyByStt.has(stt)) storyByStt.set(stt, row);
+  }
+  const stats = {
+    viaRowsFetched: (viaRows || []).length,
+    rowsAfterStatusFilter: 0,
+    storyRowsFetched: (storyRows || []).length,
+    storyRowsMapSize: storyByStt.size,
+    profilesProvided: !!profiles,
+  };
+  const tasks = [];
+  const errors = [];
+  const skipped = [];
+  const doneKey = normalizeNameKey('Đang làm');
+  for (const row of viaRows || []) {
+    if (normalizeNameKey(trimmed(row.Status)) !== doneKey) continue;
+    stats.rowsAfterStatusFilter += 1;
+    const via = trimmed(row.Via);
+    const pageId = trimmed(row['Id page']);
+    const pageName = trimmed(row['Name page']);
+    const idStory = trimmed(row['Id Story']);
+    const base = {via, pageId, pageName, sheetRow: row.sheetRow ?? null, stt: trimmed(row.STT), idStory};
+    if (!via || !pageId || !pageName || !idStory) {
+      const missing = [];
+      if (!via) missing.push('Via');
+      if (!pageId) missing.push('Id page');
+      if (!pageName) missing.push('Name page');
+      if (!idStory) missing.push('Id Story');
+      skipped.push({...base, code: 'reup_fields_missing', message: 'Missing Via fields: ' + missing.join(', ')});
+      continue;
+    }
+    const story = storyByStt.get(idStory);
+    if (!story) {
+      skipped.push({...base, code: 'story_not_found', message: 'Story ' + idStory + ' not found for Page ' + pageName});
+      continue;
+    }
+    let profile = null;
+    if (profiles) {
+      profile = matchViaProfile(via, profiles);
+      if (!profile.ok) {
+        skipped.push({...base, code: profile.code, message: profile.message});
+        continue;
+      }
+    }
+    tasks.push({
+      ...base,
+      viaKey: normalizeNameKey(via),
+      profileId: profile?.profile?.id ?? null,
+      profileName: profile?.profileName ?? null,
+      storyStt: trimmed(story.STT),
+    });
+  }
+  const groups = [];
+  const groupMap = new Map();
+  for (const task of tasks) {
+    let group = groupMap.get(task.viaKey);
+    if (!group) {
+      group = {via: task.via, viaKey: task.viaKey, profileId: task.profileId, profileName: task.profileName, taskCount: 0};
+      groupMap.set(task.viaKey, group);
+      groups.push(group);
+    }
+    group.taskCount += 1;
+  }
+  return {tasks, groups, errors, skipped, stats};
+}
+
+async function planReupReel({conversation, runDir, viaCsv = null, storyCsv = null, profilesJson = null}) {
+  const dir = path.resolve(runDir);
+  fs.mkdirSync(dir, {recursive: true});
+  const {profile, settings} = await updateSettings(conversation, '{}', {reveal: true});
+  const sheetMatch = GOOGLE_SHEET.exec(settings?.excel || '');
+  if (!sheetMatch) throw new Error('Missing or invalid excel setting');
+  const viaTextInput = viaCsv ? fs.readFileSync(path.resolve(viaCsv), 'utf8') : null;
+  const storyTextInput = storyCsv ? fs.readFileSync(path.resolve(storyCsv), 'utf8') : null;
+  const [viaText, storyText] = await Promise.all([
+    viaTextInput != null ? Promise.resolve(viaTextInput) : fetchSheetCsvFresh(sheetMatch[1], 'Via'),
+    storyTextInput != null ? Promise.resolve(storyTextInput) : fetchSheetCsvFresh(sheetMatch[1], 'Story', 'select A'),
+  ]);
+  const viaRows = parseViaCsvRows(viaText);
+  const storyRows = csvToObjects(storyText);
+  let profiles = null;
+  if (profilesJson) profiles = profileListFromJson(JSON.parse(fs.readFileSync(path.resolve(profilesJson), 'utf8')), 'profiles JSON');
+  const built = buildReupReelTasks({viaRows, storyRows, profiles});
+  const planId = new Date().toISOString() + '-' + crypto.randomBytes(4).toString('hex');
+  const plan = {
+    schema: 'tool_mate_reup_plan',
+    version: 1,
+    planId,
+    createdAt: new Date().toISOString(),
+    profile,
+    sheetId: sheetMatch[1],
+    viaSheet: 'Via',
+    storySheet: 'Story',
+    profilesMatched: !!profiles,
+    tasks: built.tasks,
+    groups: built.groups,
+    errors: built.errors,
+    skipped: built.skipped,
+    stats: built.stats,
+  };
+  const planPath = path.join(dir, REUP_PLAN_FILE);
+  fs.writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n');
+  return {ok: true, profile, planId, runDir: dir, planPath, taskCount: plan.tasks.length, groups: plan.groups, errors: plan.errors, skipped: plan.skipped, stats: plan.stats, tasks: plan.tasks};
+}
+
+function reupResultSummary(result, plan = {}) {
+  const lines = ['**Kết quả /tool-mate: reup-reel**', '| Page | Via | STT | Kết quả |', '|---|---|---|---|'];
+  const results = result?.results || [];
+  const noReels = result?.noReels || [];
+  const errors = result?.errors || [];
+  const skipped = [...(result?.skipped || plan.skipped || []), ...(plan.errors || [])];
+  for (const item of results) {
+    if (!item || item.ok === false) continue;
+    const trim = item.trim || {};
+    const crop = item.crop || {};
+    const details = ['✅ Đã reup'];
+    if (item.reel?.durationText) details.push('Reel ' + item.reel.durationText);
+    if (item.reel && item.reel.views != null) details.push(item.reel.views + ' views');
+    if (trim.initialSec != null && trim.finalSec != null) details.push(trim.initialSec + 's→' + trim.finalSec + 's');
+    if (crop.corner) details.push('crop ' + crop.corner + ' ' + crop.inch + 'in');
+    lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ${tableCell(details.join(' · '), 160)} |`);
+  }
+  for (const item of noReels) {
+    lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ⏭️ ${tableCell(item.message || ('Page ' + (item.pageName || '') + ' chưa có thước phim nào'), 150)} |`);
+  }
+  for (const item of skipped) {
+    lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ⏭️ ${tableCell(item.message || item.code, 140)} |`);
+  }
+  for (const item of errors) {
+    lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ❌ ${tableCell((item.code ? item.code + ': ' : '') + (item.error || ''), 160)} |`);
+  }
+  const total = result?.taskCount ?? (results.length + noReels.length + errors.length);
+  lines.push('');
+  lines.push(`Tổng: Đã reup ${results.length}/${total} · Chưa có reel: ${noReels.length} · Lỗi: ${errors.length}${skipped.length ? ' · Bỏ qua: ' + skipped.length : ''}`);
+  if (result?.stopped) {
+    const stop = result.stopped;
+    if (stop.reason === 'repeated_error') lines.push(`Đã dừng: lỗi lặp lại lần 2 (${stop.code || stop.signature}) tại ${stop.pageName || '-'} - ${tableCell(stop.message, 120)}`);
+    else if (stop.reason === 'checkpoint') lines.push(`Đã dừng: checkpoint tại ${stop.pageName || '-'} - giữ profile mở cho người dùng xử lý.`);
+    else if (stop.reason === 'uncertain_after_click') lines.push(`Đã dừng: chưa xác nhận sau khi bấm Publish tại ${stop.pageName || '-'} - kiểm tra thủ công trước khi chạy lại.`);
+    else lines.push(`Đã dừng: ${stop.reason} tại ${stop.pageName || '-'}.`);
+  }
+  return lines.join('\n');
+}
+
+async function runReupFlow(tasks, port, options = {}) {
+  const initial = {taskCount: (tasks || []).length, results: [], errors: [], noReels: [], stopped: null, completedAt: null, jsDialogs: []};
+  if (!tasks || !tasks.length) return initial;
+  const {client, target, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape, assertNotCheckpoint} = await createPageDriver(port, options.tabUrlPart || '');
+  const ensurePage = createPageEnsurer({client, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape});
+  const VIS = `const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; };`;
+  const jsDialogs = [];
+  client.on('Page.javascriptDialogOpening', params => {
+    jsDialogs.push({type: params.type || '', message: String(params.message || '').slice(0, 300), at: new Date().toISOString()});
+    client.call('Page.handleJavaScriptDialog', {accept: true}).catch(() => {});
+  });
+  await client.call('Page.enable').catch(() => {});
+  await client.call('Page.bringToFront').catch(() => {});
+  const fail = (code, message, extra = {}) => Object.assign(new Error(message), {code, ...extra});
+  const debug = (...args) => {
+    if (!process.env.FB_TOOL_REUP_DEBUG) return;
+    process.stderr.write('[reup] ' + args.map(arg => typeof arg === 'string' ? arg : JSON.stringify(arg)).join(' ') + '\n');
+  };
+  const round1 = value => Math.round(value * 10) / 10;
+  const round2 = value => Math.round(value * 100) / 100;
+
+  const assertPageSafe = async step => {
+    const info = await evaluate(`({url: location.href, text: (document.body && document.body.innerText || '').slice(0, 5000)})`);
+    if (isCheckpointPage(info?.url, info?.text)) throw fail('CHECKPOINT', 'Checkpoint/security verification detected at ' + step);
+  };
+
+  const waitStage = async (name, expression, timeoutMs, code, intervalMs = 80) => {
+    const end = Date.now() + timeoutMs;
+    let last = null;
+    while (Date.now() < end) {
+      try {
+        last = await evaluate(`(() => { try { return (${expression}); } catch (error) { return {ok: false, error: String((error && error.message) || error)}; } })()`);
+        if (last && last.ok) return last;
+      } catch (error) {
+        if (error.code === 'CHECKPOINT') throw error;
+        last = {ok: false, error: String(error.message || error)};
+      }
+      await sleep(intervalMs);
+    }
+    try { await assertPageSafe(name); } catch (error) { if (error.code === 'CHECKPOINT') throw error; }
+    throw fail(code, 'Timeout waiting for ' + name + ': ' + JSON.stringify(last).slice(0, 400));
+  };
+
+  const navigate = async url => {
+    let result = await client.call('Page.navigate', {url}).catch(error => ({errorText: String(error.message || error)}));
+    await sleep(250);
+    if (result?.errorText && /ERR_ABORTED/i.test(result.errorText)) {
+      await sleep(500);
+      result = await client.call('Page.navigate', {url}).catch(error => ({errorText: String(error.message || error)}));
+      await sleep(250);
+    }
+    return result;
+  };
+
+  const dismissTutorial = async () => {
+    const hit = await evaluate(`(() => { ${VIS}
+      const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Choose your clip using the transcript|Chọn (?:đoạn )?clip|bản ghi lời thoại/i.test(d.innerText || ''));
+      if (!dlg) return {ok: false};
+      const b = [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).find(e => /^(?:Next|Tiếp)$/i.test((e.innerText || e.textContent || '').trim()));
+      if (!b) return {ok: false};
+      const r = b.getBoundingClientRect();
+      return {ok: true, x: r.x + r.width / 2, y: r.y + r.height / 2};
+    })()`);
+    if (!hit.ok) return false;
+    await clickPoint(hit.x, hit.y);
+    await sleep(350);
+    return true;
+  };
+
+  const clickDialogButton = async (name, scopeSource, labelSource, code, timeoutMs = 15000) => {
+    const hit = await waitStage(name, `(() => { ${VIS}
+      const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => ${scopeSource}.test(d.innerText || ''));
+      if (!dlg) return {ok: false, reason: 'no_dialog'};
+      const btns = [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).filter(e => ${labelSource}.test((e.innerText || e.textContent || '').trim()));
+      const b = btns.find(e => !(e.getAttribute('aria-disabled') === 'true' || e.disabled === true)) || btns[0];
+      if (!b) return {ok: false, reason: 'no_button'};
+      const disabled = b.getAttribute('aria-disabled') === 'true' || b.disabled === true;
+      if (disabled) return {ok: false, reason: 'disabled'};
+      b.scrollIntoView({block: 'center', inline: 'center'});
+      const r = b.getBoundingClientRect();
+      return {ok: true, x: r.x + r.width / 2, y: r.y + r.height / 2, text: (b.innerText || b.textContent || '').trim().slice(0, 80)};
+    })()`, timeoutMs, code);
+    debug('clickDialogButton', name, hit);
+    await clickPoint(hit.x, hit.y);
+    return hit;
+  };
+
+  const readReelsTable = () => evaluate(`(() => { ${VIS}
+    const clean = value => String(value == null ? '' : value).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[đĐ]/g, 'd').replace(/[\\u200b\\u00a0]/g, ' ').replace(/[^a-zA-Z0-9]+/g, ' ').replace(/\\s+/g, ' ').trim().toLowerCase();
+    const rows = [...document.querySelectorAll('[role="row"]')];
+    const headerRow = rows.find(r => r.querySelector('[role="columnheader"]'));
+    if (!headerRow) return {ok: false, reason: 'no_header', text: (document.body && document.body.innerText || '').slice(0, 600)};
+    const headers = [...headerRow.querySelectorAll('[role="columnheader"]')].map(h => clean(h.innerText || h.textContent));
+    const viewsIdx = headers.findIndex(h => h === 'views' || h === 'luot xem' || h === 'luot xem video');
+    if (viewsIdx < 0) return {ok: false, reason: 'no_views_header', headers};
+    const dataRows = rows.filter(r => r !== headerRow && r.querySelectorAll('[role="gridcell"],[role="cell"]').length > 0);
+    const reels = [];
+    for (let i = 0; i < dataRows.length; i += 1) {
+      const r = dataRows[i];
+      const cells = [...r.querySelectorAll('[role="gridcell"],[role="cell"]')];
+      const isReel = [...r.querySelectorAll('*')].some(el => {
+        const t = clean(el.textContent);
+        return t && t.length < 30 && (t === 'reel' || t === 'reels' || t === 'thuoc phim');
+      });
+      if (!isReel) continue;
+      let postId = null;
+      const cb = r.querySelector('input[type="checkbox"][aria-label]');
+      if (cb) {
+        const m = /(\\d{6,})/.exec(cb.getAttribute('aria-label') || '');
+        if (m) postId = m[1];
+      }
+      if (!postId) {
+        const holder = [...r.querySelectorAll('[data-surface]')].find(el => /FB_PAGE_POST:|POST:/i.test(el.getAttribute('data-surface') || ''));
+        const m = holder ? /(\\d{8,})/.exec(holder.getAttribute('data-surface') || '') : null;
+        if (m) postId = m[1];
+      }
+      if (!postId) continue;
+      const viewsEl = cells[viewsIdx];
+      const viewsRaw = viewsEl ? ((viewsEl.innerText || viewsEl.textContent || '').trim()) : '';
+      const titleText = cells[1] ? (cells[1].innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 200) : '';
+      const dateText = cells[2] ? (cells[2].innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 80) : '';
+      const durationMatch = /(\\d+:\\d\\d)/.exec(titleText);
+      reels.push({postId, viewsRaw, titleText, dateText, durationText: durationMatch ? durationMatch[1] : null, rowIndex: i});
+    }
+    return {ok: true, headers, viewsIdx, totalRows: dataRows.length, reels};
+  })()`);
+
+  const pageLooksEmpty = () => evaluate(`(() => {
+    const text = (document.body && document.body.innerText || '').replace(/\\s+/g, ' ');
+    const m = text.match(/(?:No posts(?: to (?:show|display))?|You haven['’]t published[^.]{0,80}|Nothing (?:has been )?published|No reels(?: yet)?|Chưa có bài (?:đăng|viết) nào|Không có bài (?:đăng|viết) nào|Chưa xuất bản[^.]{0,80}|Không có thước phim nào|Chưa có thước phim nào)/i);
+    return {ok: !!m, match: m ? m[0] : null};
+  })()`);
+
+  const readReelsWithCounts = async () => {
+    const table = await readReelsTable();
+    if (!table.ok) return table;
+    return {...table, reels: table.reels.map(reel => ({...reel, views: parseViewCount(reel.viewsRaw)}))};
+  };
+
+  const loadReelsForPage = async task => {
+    const end = Date.now() + 45000;
+    let headerSeenAt = null;
+    let last = null;
+    while (Date.now() < end) {
+      await assertPageSafe('published posts ' + task.pageName);
+      const table = await readReelsWithCounts();
+      if (table.ok) {
+        if (table.reels.length) return {kind: 'reels', table};
+        if (headerSeenAt == null) headerSeenAt = Date.now();
+        if (Date.now() - headerSeenAt >= 1500) {
+          const again = await readReelsWithCounts();
+          if (again.ok && again.reels.length) return {kind: 'reels', table: again};
+          return {kind: 'none', table: again.ok ? again : table};
+        }
+        last = table;
+      } else {
+        const empty = await pageLooksEmpty();
+        if (empty.ok) {
+          await sleep(1000);
+          const again = await readReelsWithCounts();
+          if (again.ok && again.reels.length) return {kind: 'reels', table: again};
+          return {kind: 'none', table: again.ok ? again : null, emptyText: empty.match};
+        }
+        last = table;
+      }
+      await sleep(250);
+    }
+    if (last && last.ok) return {kind: 'none', table: last};
+    throw fail('REUP_LIST_NOT_READY', 'Published posts list did not load for ' + task.pageName + ': ' + JSON.stringify(last).slice(0, 300));
+  };
+
+  const closeReupEditor = async () => {
+    try {
+      const open = await evaluate(`(() => { ${VIS} return [...document.querySelectorAll('[role="dialog"]')].filter(visible).some(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel|Publish video|Xuất bản video/i.test(d.innerText || '')); })()`);
+      if (!open) return;
+      const closeBtn = await evaluate(`(() => { ${VIS}
+        const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel|Publish video|Xuất bản video/i.test(d.innerText || ''));
+        if (!dlg) return {ok: false};
+        const b = [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).find(e => /^(?:Close|Đóng)(?:\\s|$)/i.test((e.innerText || e.textContent || '').trim()));
+        if (!b) return {ok: false};
+        const r = b.getBoundingClientRect();
+        return {ok: true, x: r.x + r.width / 2, y: r.y + r.height / 2};
+      })()`);
+      if (closeBtn.ok) await clickPoint(closeBtn.x, closeBtn.y);
+      await sleep(500);
+      const confirm = await evaluate(`(() => { ${VIS}
+        const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Confirm editor exit|exit the editor|Xác nhận thoát|thoát trình chỉnh sửa|Bạn có chắc.*thoát/i.test(d.innerText || ''));
+        if (!dlg) return {ok: false};
+        const b = [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).find(e => /^(?:Exit editor|Thoát trình chỉnh sửa|Thoát|Rời khỏi)$/i.test((e.innerText || e.textContent || '').trim()));
+        if (!b) return {ok: false};
+        const r = b.getBoundingClientRect();
+        return {ok: true, x: r.x + r.width / 2, y: r.y + r.height / 2};
+      })()`);
+      if (confirm.ok) {
+        await clickPoint(confirm.x, confirm.y);
+        await sleep(700);
+      }
+      const still = await evaluate(`(() => { ${VIS} return [...document.querySelectorAll('[role="dialog"]')].filter(visible).some(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel|Publish video|Xuất bản video/i.test(d.innerText || '')); })()`);
+      if (still) {
+        await pressEscape().catch(() => {});
+        await sleep(300);
+      }
+    } catch { /* best-effort cleanup */ }
+  };
+
+  const readTrimState = () => evaluate(`(() => { ${VIS}
+    const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
+    if (!dlg) return {ok: false, reason: 'no_dialog'};
+    const cols = [...dlg.querySelectorAll('*')].filter(visible).filter(e => getComputedStyle(e).cursor === 'col-resize');
+    const outer = cols.filter(e => { const r = e.getBoundingClientRect(); return r.width >= 8 && r.height >= 16; }).sort((a, b) => a.getBoundingClientRect().x - b.getBoundingClientRect().x);
+    if (outer.length < 2) return {ok: false, reason: 'handles_missing', count: outer.length};
+    const rectOf = e => { const r = e.getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height, cx: r.x + r.width / 2, cy: r.y + r.height / 2}; };
+    const left = rectOf(outer[0]);
+    const right = rectOf(outer[outer.length - 1]);
+    const trackEl = outer[0].parentElement && outer[0].parentElement.parentElement;
+    if (!trackEl) return {ok: false, reason: 'track_missing'};
+    const track = rectOf(trackEl);
+    const video = [...dlg.querySelectorAll('video')].find(visible);
+    const duration = video && Number.isFinite(video.duration) ? video.duration : null;
+    const readyState = video ? video.readyState : 0;
+    const pxPerSec = duration && track.w > 0 ? track.w / duration : null;
+    const selectedSec = pxPerSec ? (right.x - (left.x + left.w)) / pxPerSec : null;
+    return {ok: !!(duration && pxPerSec && selectedSec != null && selectedSec > 1 && readyState >= 1), left, right, track, duration, readyState, pxPerSec, selectedSec};
+  })()`);
+
+  const readPublishState = () => evaluate(`(() => { ${VIS}
+    const clean = value => String(value == null ? '' : value).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[đĐ]/g, 'd').replace(/\\s+/g, ' ').trim().toLowerCase();
+    const dlgs = [...document.querySelectorAll('[role="dialog"]')].filter(visible);
+    const dlg = dlgs.find(d => /Publish video|Xuất bản video|Review and publish|Xem lại và xuất bản|Publish reels|Publish both|Đăng thước phim|Xuất bản thước phim|Đăng cả hai/i.test(d.innerText || ''));
+    if (!dlg) return {ok: false, reason: 'no_dialog'};
+    const boxes = [...dlg.querySelectorAll('input[type="checkbox"]')].filter(visible).filter(e => e.getAttribute('role') !== 'switch').map((e, i) => {
+      const r = e.getBoundingClientRect();
+      const wrap = e.closest('label') || e.parentElement;
+      const label = ((wrap && wrap.innerText) || '').replace(/\\s+/g, ' ').trim();
+      return {i, checked: !!e.checked, label, cleanLabel: clean(label), x: r.x + r.width / 2, y: r.y + r.height / 2};
+    });
+    let reels = boxes.find(b => /^(?:reels?|thuoc phim)\\b/.test(b.cleanLabel)) || null;
+    let stories = boxes.find(b => /^(?:stories|tin)\\b/.test(b.cleanLabel)) || null;
+    if (!reels) reels = boxes[0] || null;
+    if (!stories) stories = boxes.find(b => b !== reels) || null;
+    const btns = [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).map(e => {
+      const r = e.getBoundingClientRect();
+      const text = (e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim();
+      return {text, cleanText: clean(text), disabled: e.getAttribute('aria-disabled') === 'true' || e.disabled === true, x: r.x + r.width / 2, y: r.y + r.height / 2};
+    });
+    const publishRe = /^(?:publish reels?|publish|dang thuoc phim|xuat ban thuoc phim|dang video ngan|xuat ban video ngan|dang reel|xuat ban reel|dang|xuat ban)$/;
+    const bothRe = /^(?:publish both|dang ca hai|xuat ban ca hai|xuat ban ca hai thuoc phim)$/;
+    const candidates = btns.filter(b => publishRe.test(b.cleanText) && !/both|ca hai/.test(b.cleanText));
+    const publish = candidates.find(b => !b.disabled) || candidates[0] || null;
+    const bothBtn = btns.find(b => bothRe.test(b.cleanText)) || null;
+    return {ok: true, reels, stories, publish, bothBtn, boxes, text: (dlg.innerText || '').replace(/\\s+/g, ' ').slice(0, 600)};
+  })()`);
+
+  const runOneReel = async (task, chosen, candidates, submission) => {
+    const startedAt = Date.now();
+    const menuButtonExpr = `(() => { ${VIS}
+      const id = ${JSON.stringify(chosen.postId)};
+      const rows = [...document.querySelectorAll('[role="row"]')];
+      const row = rows.find(r => [...r.querySelectorAll('input[type="checkbox"][aria-label]')].some(cb => (cb.getAttribute('aria-label') || '').includes(id)) || [...r.querySelectorAll('[data-surface]')].some(el => (el.getAttribute('data-surface') || '').includes(id)));
+      if (!row) return {ok: false, reason: 'row_not_found'};
+      const btn = [...row.querySelectorAll('[role="button"],button')].filter(visible).find(e => e.getAttribute('aria-haspopup') === 'menu') || [...row.querySelectorAll('[role="button"],button')].filter(visible).find(e => /Open Dropdown|Mở danh sách|Mở hộp thoại/i.test(((e.innerText || '') + ' ' + (e.getAttribute('aria-label') || '')).trim()));
+      if (!btn) return {ok: false, reason: 'menu_button_not_found'};
+      btn.scrollIntoView({block: 'center', inline: 'center'});
+      const r = btn.getBoundingClientRect();
+      return {ok: true, x: r.x + r.width / 2, y: r.y + r.height / 2};
+    })()`;
+    const createMenuExpr = `(() => { ${VIS}
+      const items = [...document.querySelectorAll('[role="menuitem"],[role="button"],a')].filter(visible).filter(e => /^(?:Create|Tạo)$/i.test((e.innerText || e.textContent || '').trim()));
+      if (!items.length) return {ok: false};
+      const el = items.find(e => e.getAttribute('role') === 'menuitem') || items.sort((a, b) => b.getBoundingClientRect().width - a.getBoundingClientRect().width)[0];
+      const r = el.getBoundingClientRect();
+      return {ok: true, x: r.x + r.width / 2, y: r.y + r.height / 2};
+    })()`;
+    let createItem = null;
+    let lastMenuError = null;
+    for (let attempt = 1; attempt <= 3 && !createItem; attempt += 1) {
+      try {
+        if (attempt > 1) await pressEscape().catch(() => {});
+        if (attempt > 1) await sleep(350);
+        const menuBtn = await waitStage('row menu button ' + task.pageName, menuButtonExpr, attempt === 1 ? 12000 : 4000, 'REUP_MENU_BUTTON_NOT_FOUND');
+        await clickPoint(menuBtn.x, menuBtn.y);
+        try {
+          createItem = await waitStage('Create menu item', createMenuExpr, attempt === 1 ? 3000 : 4500, 'REUP_MENU_NOT_FOUND', 100);
+        } catch (error) {
+          if (error.code === 'CHECKPOINT') throw error;
+          lastMenuError = error;
+          if (attempt >= 2) {
+            // DOM click fallback when synthetic mouse click misses the dropdown (stale coordinates, layout shift).
+            await evaluate(menuButtonExpr).then(async hit => { if (hit && hit.ok) await evaluate(`(() => { const id = ${JSON.stringify(chosen.postId)}; const rows = [...document.querySelectorAll('[role="row"]')]; const row = rows.find(r => [...r.querySelectorAll('input[type="checkbox"][aria-label]')].some(cb => (cb.getAttribute('aria-label') || '').includes(id)) || [...r.querySelectorAll('[data-surface]')].some(el => (el.getAttribute('data-surface') || '').includes(id))); if (!row) return false; const btn = [...row.querySelectorAll('[role="button"],button')].find(e => e.getAttribute('aria-haspopup') === 'menu'); if (!btn) return false; btn.click(); return true; })()`); await sleep(300); createItem = await waitStage('Create menu item after DOM click', createMenuExpr, 3000, 'REUP_MENU_NOT_FOUND', 100); if (error.code === 'CHECKPOINT') throw error; });
+          }
+        }
+      } catch (error) {
+        if (error.code === 'CHECKPOINT') throw error;
+        lastMenuError = error;
+      }
+    }
+    if (!createItem) throw fail('REUP_MENU_NOT_FOUND', 'Could not open row menu for ' + task.pageName + ': ' + String(lastMenuError && lastMenuError.message || 'Create item missing').slice(0, 220));
+    debug('createItem', task.pageName, createItem);
+    for (const [dx, dy] of [[-46, 0], [-8, 0], [0, 0]]) {
+      await client.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x: createItem.x + dx, y: createItem.y + dy, button: 'none'});
+      await sleep(120);
+    }
+    const submenuExpr = `(() => { ${VIS}
+      const els = [...document.querySelectorAll('[role="menuitem"]')].filter(visible).filter(e => /^(?:Create reel|Create Reel|Tạo thước phim|Tạo Reel|Tạo video ngắn)$/i.test((e.innerText || e.textContent || '').trim()));
+      if (!els.length) return {ok: false};
+      const el = els[els.length - 1];
+      const r = el.getBoundingClientRect();
+      return {ok: true, x: r.x + r.width / 2, y: r.y + r.height / 2, text: (el.innerText || '').trim()};
+    })()`;
+    let subItem = null;
+    try {
+      subItem = await waitStage('Create reel submenu', submenuExpr, 4000, 'REUP_CREATE_REEL_MISSING', 120);
+    } catch (error) {
+      if (error.code === 'CHECKPOINT') throw error;
+      await clickPoint(createItem.x, createItem.y);
+      subItem = await waitStage('Create reel submenu after click', submenuExpr, 5000, 'REUP_CREATE_REEL_MISSING', 120);
+    }
+    await clickPoint(subItem.x, subItem.y);
+
+    let editorReady = false;
+    const editorDeadline = Date.now() + 20000;
+    while (Date.now() < editorDeadline) {
+      if (await dismissTutorial()) continue;
+      const st = await evaluate(`(() => { ${VIS}
+        const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
+        return {ok: !!dlg};
+      })()`);
+      if (st.ok) { editorReady = true; break; }
+      await assertPageSafe('waiting for Create video ' + task.pageName);
+      await sleep(200);
+    }
+    if (!editorReady) throw fail('REUP_EDITOR_NOT_OPEN', 'Create video dialog did not open for ' + task.pageName);
+
+    let trimBefore = null;
+    const trimDeadline = Date.now() + 30000;
+    while (Date.now() < trimDeadline) {
+      if (await dismissTutorial()) continue;
+      const st = await readTrimState();
+      if (st.ok) { trimBefore = st; break; }
+      await assertPageSafe('trim stage ' + task.pageName);
+      await sleep(200);
+    }
+    if (!trimBefore) throw fail('REUP_TRIM_NOT_READY', 'Trim editor did not load for ' + task.pageName);
+    await sleep(350);
+    trimBefore = await readTrimState();
+    if (!trimBefore.ok) throw fail('REUP_TRIM_NOT_READY', 'Trim editor did not settle for ' + task.pageName);
+    debug('trimBefore', task.pageName, {leftX: round1(trimBefore.left.x), rightX: round1(trimBefore.right.x), selectedSec: round2(trimBefore.selectedSec), duration: trimBefore.duration, readyState: trimBefore.readyState});
+
+    const headSec = crypto.randomInt(1, 11) / 10;
+    const tailSec = crypto.randomInt(2, 31) / 10;
+    const maxTrim = Math.max(0, trimBefore.selectedSec - 5);
+    const headTrim = Math.min(headSec, maxTrim / 2);
+    const tailTrim = Math.min(tailSec, Math.max(0, maxTrim - headTrim));
+    const pxPerSec = trimBefore.pxPerSec;
+
+    const dragHandle = async (which, dx, label) => {
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        const before = await readTrimState();
+        if (!before.ok) throw fail('REUP_TRIM_NOT_READY', 'Trim editor disappeared during ' + label);
+        const moved = await evaluate(`(async () => { ${VIS}
+          const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
+          if (!dlg) return {ok: false, reason: 'no_dialog'};
+          const cols = [...dlg.querySelectorAll('*')].filter(visible).filter(e => getComputedStyle(e).cursor === 'col-resize');
+          const outer = cols.filter(e => { const r = e.getBoundingClientRect(); return r.width >= 8 && r.height >= 16; }).sort((a, b) => a.getBoundingClientRect().x - b.getBoundingClientRect().x);
+          if (outer.length < 2) return {ok: false, reason: 'handles_missing'};
+          const el = ${which === 'left' ? 'outer[0]' : 'outer[outer.length - 1]'};
+          const r = el.getBoundingClientRect();
+          const sx = r.x + r.width / 2, sy = r.y + r.height / 2;
+          const dx = ${JSON.stringify(dx * (attempt === 1 ? 1 : 1.15))};
+          const mk = (type, x, y, buttons) => new MouseEvent(type, {bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons});
+          el.dispatchEvent(mk('mousedown', sx, sy, 1));
+          await new Promise(resolve => setTimeout(resolve, 35));
+          for (let i = 1; i <= 6; i += 1) {
+            const x = sx + dx * i / 6;
+            window.dispatchEvent(mk('mousemove', x, sy, 1));
+            document.dispatchEvent(mk('mousemove', x, sy, 1));
+            await new Promise(resolve => setTimeout(resolve, 28));
+          }
+          window.dispatchEvent(mk('mouseup', sx + dx, sy, 0));
+          document.dispatchEvent(mk('mouseup', sx + dx, sy, 0));
+          await new Promise(resolve => setTimeout(resolve, 400));
+          return {ok: true};
+        })()`);
+        if (!moved.ok) throw fail('REUP_TRIM_FAILED', 'Could not drag ' + label + ' handle: ' + JSON.stringify(moved));
+        await sleep(200);
+        const after = await readTrimState();
+        if (!after.ok) continue;
+        if (which === 'left' ? after.left.x >= before.left.x + Math.abs(dx) * 0.45 : after.right.x <= before.right.x - Math.abs(dx) * 0.45) return after;
+      }
+      throw fail('REUP_TRIM_FAILED', 'Trim handle did not move for ' + label);
+    };
+
+    await dragHandle('left', headTrim * pxPerSec, 'left');
+    await dragHandle('right', -tailTrim * pxPerSec, 'right');
+    const finalTrim = await readTrimState();
+    if (!finalTrim.ok) throw fail('REUP_TRIM_NOT_READY', 'Trim editor not readable after trimming ' + task.pageName);
+    const trimResult = {
+      headRequestedSec: headSec,
+      tailRequestedSec: tailSec,
+      actualHeadSec: round2((finalTrim.left.x + finalTrim.left.w - (trimBefore.left.x + trimBefore.left.w)) / pxPerSec),
+      actualTailSec: round2((trimBefore.right.x - finalTrim.right.x) / pxPerSec),
+      initialSec: round2(trimBefore.selectedSec),
+      finalSec: round2(finalTrim.selectedSec),
+      duration: finalTrim.duration,
+    };
+    debug('trimDone', task.pageName, trimResult);
+
+    await clickDialogButton('trim Next ' + task.pageName, '/Create video|Tạo video|Tạo thước phim|Tạo Reel/i', '/^(?:Next|Tiếp)$/i', 'REUP_NEXT_MISSING');
+    await sleep(300);
+
+    const manualOptionExpr = `(() => { ${VIS}
+      const clean = value => String(value == null ? '' : value).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[đĐ]/g, 'd').replace(/\\s+/g, ' ').trim().toLowerCase();
+      const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
+      if (!dlg) return {ok: false};
+      const all = [...dlg.querySelectorAll('*')].filter(visible);
+      let els = all.filter(e => { const t = (e.innerText || '').trim(); return t && t.length < 140 && /Manual Cropping|Cắt thủ công|Cắt khung thủ công|Chỉnh sửa thủ công/i.test(t); });
+      if (!els.length) els = all.filter(e => { const t = (e.innerText || '').trim(); return t && t.length < 140 && /9\\s*[:x]\\s*16/i.test(t) && !/auto|tự động/i.test(clean(t)); });
+      if (!els.length) return {ok: false};
+      els.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
+      const el = els[0];
+      const r = el.getBoundingClientRect();
+      if (!(r.width > 0 && r.height > 0)) return {ok: false};
+      return {ok: true, x: r.x + r.width / 2, y: r.y + r.height / 2, text: (el.innerText || '').trim().slice(0, 80)};
+    })()`;
+    const cropStateExpr = `(() => { ${VIS}
+      const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
+      if (!dlg) return {ok: false, reason: 'no_dialog'};
+      const hs = [...dlg.querySelectorAll('*')].filter(visible).filter(e => /resize/.test(getComputedStyle(e).cursor)).map(e => { const r = e.getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height}; });
+      const video = [...dlg.querySelectorAll('video')].find(visible);
+      const ready = !!video && video.readyState >= 2 && video.videoWidth > 0 && Number.isFinite(video.duration);
+      return {ok: hs.length === 4 && ready, handles: hs, ready};
+    })()`;
+    let crop = null;
+    let lastCropError = null;
+    for (let attempt = 1; attempt <= 3 && !crop; attempt += 1) {
+      try {
+        const manualOption = await waitStage('layout manual cropping option', manualOptionExpr, attempt === 1 ? 20000 : 5000, 'REUP_LAYOUT_NOT_READY', 150);
+        debug('manualOption attempt', attempt, task.pageName, manualOption);
+        await sleep(250);
+        await clickPoint(manualOption.x, manualOption.y);
+        await sleep(350);
+        const deadline = Date.now() + (attempt === 1 ? 12000 : 5000);
+        let lastCropState = null;
+        while (Date.now() < deadline) {
+          const st = await evaluate(cropStateExpr);
+          lastCropState = st;
+          if (st.ok) { crop = st; break; }
+          await assertPageSafe('crop stage ' + task.pageName);
+          await sleep(200);
+        }
+        if (!crop) debug('crop not ready', task.pageName, {attempt, lastCropState});
+        if (crop) break;
+        lastCropError = {stage: 'crop_handles_not_ready', option: manualOption, lastCropState};
+        // Fallback: DOM click on the manual cropping option when the mouse click was missed.
+        const clicked = await evaluate(`(() => { ${VIS}
+          const clean = value => String(value == null ? '' : value).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[đĐ]/g, 'd').replace(/\\s+/g, ' ').trim().toLowerCase();
+          const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
+          if (!dlg) return false;
+          const all = [...dlg.querySelectorAll('*')].filter(visible);
+          let els = all.filter(e => { const t = (e.innerText || '').trim(); return t && t.length < 140 && /Manual Cropping|Cắt thủ công|Cắt khung thủ công|Chỉnh sửa thủ công/i.test(t); });
+          if (!els.length) els = all.filter(e => { const t = (e.innerText || '').trim(); return t && t.length < 140 && /9\\s*[:x]\\s*16/i.test(t) && !/auto|tự động/i.test(clean(t)); });
+          els.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
+          const el = els[0];
+          if (!el) return false;
+          el.click();
+          return true;
+        })()`);
+        if (clicked) {
+          await sleep(400);
+          const deadline2 = Date.now() + 5000;
+          while (Date.now() < deadline2) {
+            const st = await evaluate(cropStateExpr);
+            if (st.ok) { crop = st; break; }
+            await sleep(200);
+          }
+        }
+      } catch (error) {
+        if (error.code === 'CHECKPOINT') throw error;
+        lastCropError = {message: String(error.message || error)};
+      }
+    }
+    if (!crop) throw fail('REUP_CROP_NOT_READY', 'Crop stage did not load for ' + task.pageName + ': ' + JSON.stringify(lastCropError).slice(0, 260));
+    await sleep(250);
+    crop = await evaluate(cropStateExpr);
+    if (!crop.ok) throw fail('REUP_CROP_NOT_READY', 'Crop handles/video not ready for ' + task.pageName);
+
+    const cornerLayout = hs => {
+      const byY = [...hs].sort((a, b) => (a.y + a.h / 2) - (b.y + b.h / 2));
+      const top = byY.slice(0, 2).sort((a, b) => a.x - b.x);
+      const bottom = byY.slice(2, 4).sort((a, b) => a.x - b.x);
+      return [
+        {label: 'top-left', rect: top[0], sx: 1, sy: 1},
+        {label: 'top-right', rect: top[1], sx: -1, sy: 1},
+        {label: 'bottom-left', rect: bottom[0], sx: 1, sy: -1},
+        {label: 'bottom-right', rect: bottom[1], sx: -1, sy: -1},
+      ];
+    };
+    const corners = cornerLayout(crop.handles);
+    const picked = corners[crypto.randomInt(corners.length)];
+    const inch = Math.round((0.15 + Math.random() * 0.15) * 100) / 100;
+    const cropDelta = Math.round(inch * 96);
+    let cropDrag = null;
+    for (let attempt = 1; attempt <= 2 && !cropDrag; attempt += 1) {
+      const factor = attempt === 1 ? 1 : 1.25;
+      const dx = picked.sx * cropDelta * factor;
+      const dy = picked.sy * cropDelta * factor;
+      const drag = await evaluate(`(async () => { ${VIS}
+        const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
+        if (!dlg) return {ok: false, reason: 'no_dialog'};
+        const hs = [...dlg.querySelectorAll('*')].filter(visible).filter(e => /resize/.test(getComputedStyle(e).cursor)).map(e => { const r = e.getBoundingClientRect(); return {el: e, x: r.x, y: r.y, w: r.width, h: r.height}; });
+        if (hs.length !== 4) return {ok: false, reason: 'handles_missing', count: hs.length};
+        const byY = [...hs].sort((a, b) => (a.y + a.h / 2) - (b.y + b.h / 2));
+        const top = byY.slice(0, 2).sort((a, b) => a.x - b.x);
+        const bottom = byY.slice(2, 4).sort((a, b) => a.x - b.x);
+        const map = {'top-left': top[0], 'top-right': top[1], 'bottom-left': bottom[0], 'bottom-right': bottom[1]};
+        const h = map[${JSON.stringify(picked.label)}];
+        if (!h) return {ok: false, reason: 'corner_missing'};
+        const sx = h.x + h.w / 2, sy = h.y + h.h / 2;
+        const dx = ${JSON.stringify(dx)}, dy = ${JSON.stringify(dy)};
+        const mk = (type, x, y, buttons) => new MouseEvent(type, {bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons});
+        h.el.dispatchEvent(mk('mousedown', sx, sy, 1));
+        await new Promise(resolve => setTimeout(resolve, 35));
+        for (let i = 1; i <= 6; i += 1) {
+          const x = sx + dx * i / 6, y = sy + dy * i / 6;
+          window.dispatchEvent(mk('mousemove', x, y, 1));
+          document.dispatchEvent(mk('mousemove', x, y, 1));
+          await new Promise(resolve => setTimeout(resolve, 26));
+        }
+        window.dispatchEvent(mk('mouseup', sx + dx, sy + dy, 0));
+        document.dispatchEvent(mk('mouseup', sx + dx, sy + dy, 0));
+        await new Promise(resolve => setTimeout(resolve, 500));
+        return {ok: true};
+      })()`);
+      if (!drag.ok) continue;
+      await sleep(150);
+      const afterState = await evaluate(cropStateExpr);
+      if (!afterState.ok) continue;
+      const afterCorner = cornerLayout(afterState.handles).find(item => item.label === picked.label);
+      if (!afterCorner) continue;
+      const movedX = afterCorner.rect.x - picked.rect.x;
+      const movedY = afterCorner.rect.y - picked.rect.y;
+      if (movedX * picked.sx > 3 && movedY * picked.sy > 3) {
+        cropDrag = {
+          corner: picked.label,
+          inch,
+          dragPx: cropDelta,
+          dx: round1(dx),
+          dy: round1(dy),
+          before: {x: round1(picked.rect.x), y: round1(picked.rect.y)},
+          after: {x: round1(afterCorner.rect.x), y: round1(afterCorner.rect.y)},
+          movedX: round1(movedX),
+          movedY: round1(movedY),
+        };
+      }
+    }
+    if (!cropDrag) throw fail('REUP_CROP_FAILED', 'Crop corner did not move for ' + task.pageName);
+
+    await clickDialogButton('layout Next ' + task.pageName, '/Create video|Tạo video|Tạo thước phim|Tạo Reel/i', '/^(?:Next|Tiếp)$/i', 'REUP_NEXT_MISSING');
+
+    let pub = null;
+    const pubDeadline = Date.now() + 30000;
+    while (Date.now() < pubDeadline) {
+      pub = await readPublishState();
+      if (pub.ok) break;
+      await assertPageSafe('publish stage ' + task.pageName);
+      await sleep(200);
+    }
+    if (!pub || !pub.ok) throw fail('REUP_PUBLISH_SCREEN_NOT_READY', 'Publish screen did not load for ' + task.pageName);
+
+    if (pub.reels && !pub.reels.checked) {
+      await clickPoint(pub.reels.x, pub.reels.y);
+      await sleep(350);
+      pub = await readPublishState();
+    }
+    if (!pub.reels || !pub.reels.checked) throw fail('REUP_REELS_UNCHECKED', 'Reels checkbox is not ticked for ' + task.pageName);
+    for (let attempt = 0; attempt < 2 && pub.stories && pub.stories.checked; attempt += 1) {
+      await clickPoint(pub.stories.x, pub.stories.y);
+      await sleep(450);
+      pub = await readPublishState();
+    }
+    if (pub.stories && pub.stories.checked) throw fail('REUP_STORIES_UNCHECK_FAILED', 'Could not untick Stories for ' + task.pageName);
+
+    let publishBtn = null;
+    const btnDeadline = Date.now() + 15000;
+    while (Date.now() < btnDeadline) {
+      pub = await readPublishState();
+      if (pub.ok && pub.publish && !pub.publish.disabled) { publishBtn = pub.publish; break; }
+      await sleep(150);
+    }
+    if (!publishBtn) throw fail('REUP_PUBLISH_BUTTON_NOT_FOUND', 'Enabled publish button not found for ' + task.pageName + ': ' + JSON.stringify(pub && {both: pub.bothBtn, publish: pub.publish}).slice(0, 300));
+    await assertPageSafe('before publish ' + task.pageName);
+    submission.clicked = true;
+    const clickAt = Date.now();
+    await clickPoint(publishBtn.x, publishBtn.y);
+
+    const closeDeadline = clickAt + 180000;
+    let closed = false;
+    let lastInfo = null;
+    while (Date.now() < closeDeadline) {
+      await sleep(250);
+      const info = await evaluate(`(() => { ${VIS}
+        const dlgs = [...document.querySelectorAll('[role="dialog"]')].filter(visible).filter(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel|Publish video|Xuất bản video/i.test(d.innerText || ''));
+        const alerts = [...document.querySelectorAll('[role="alert"],[role="dialog"]')].filter(visible).map(e => (e.innerText || '').replace(/\\s+/g, ' ').trim()).filter(Boolean);
+        const errorMatch = /(?:Unable to (?:post|publish|create)|Couldn't (?:post|publish|create)|Something went wrong|Failed to (?:post|publish)|Không thể (?:đăng|xuất bản)|Đã xảy ra lỗi|Vui lòng thử lại|Không đăng được|Lỗi khi đăng)[^\\n]{0,160}/i.exec(alerts.join(' '));
+        return {open: dlgs.length > 0, url: location.href, errorText: errorMatch ? String(errorMatch[0]).trim().slice(0, 220) : '', body: (document.body && document.body.innerText || '').slice(0, 800)};
+      })()`);
+      lastInfo = info;
+      if (isCheckpointPage(info.url, info.body)) throw fail('CHECKPOINT', 'Checkpoint/security verification detected after publishing ' + task.pageName);
+      if (info.errorText) throw fail('REUP_PUBLISH_FAILED', info.errorText);
+      if (!info.open) { closed = true; break; }
+    }
+    if (!closed) throw fail('REUP_TIMEOUT', 'Timed out waiting for Create video panel to close after publishing ' + task.pageName + ': ' + JSON.stringify(lastInfo).slice(0, 300), {uncertain: true});
+    await sleep(1000);
+    return {
+      reel: chosen,
+      candidates,
+      trim: trimResult,
+      crop: cropDrag,
+      publish: {buttonText: publishBtn.text, reelsChecked: !!(pub.reels && pub.reels.checked), storiesChecked: !!(pub.stories && pub.stories.checked), jsDialogs: jsDialogs.slice(-3)},
+      publishedAt: new Date().toISOString(),
+      elapsedMs: Date.now() - startedAt,
+    };
+  };
+
+  const results = [];
+  const errors = [];
+  const noReels = [];
+  let stopped = null;
+  const repeatGuard = createErrorRepeatGuard([]);
+
+  for (const task of tasks) {
+    const submission = {clicked: false};
+    try {
+      await assertPageSafe('start ' + task.pageName);
+      await navigate('https://www.facebook.com/');
+      await waitStage('facebook home for ' + task.pageName, `(() => {
+        ${VIS}
+        const account = document.querySelector('[aria-label="Tài khoản, trang cá nhân của bạn"], [aria-label="Your account, your profile"], [aria-label="Your profile"], [aria-label="Account"]') || [...document.querySelectorAll('button,[role="button"]')].find(e => /^(?:Tài khoản|Your account|Your profile|Account)(?:,|$)/i.test((e.getAttribute('aria-label') || '').trim()));
+        return {ok: document.readyState === 'complete' && !!account};
+      })()`, 30000, 'REUP_FB_HOME_NOT_READY', 150);
+      await assertPageSafe('switch ' + task.pageName);
+      const switchInfo = await ensurePage(task.pageName);
+      await assertPageSafe('switched ' + task.pageName);
+      const businessUrl = 'https://business.facebook.com/latest/posts/published_posts/?asset_id=' + encodeURIComponent(task.pageId);
+      await navigate(businessUrl);
+      await waitStage('business posts page ' + task.pageName, `(() => ({ok: location.href.includes(${JSON.stringify('asset_id=' + task.pageId)}) && document.readyState !== 'loading'}))()`, 30000, 'REUP_PAGE_NOT_READY', 150);
+      const list = await loadReelsForPage(task);
+      if (list.kind === 'none') {
+        noReels.push({ok: true, status: 'no_reels', via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, message: 'Page ' + task.pageName + ' chưa có thước phim nào', switchInfo});
+        await sleep(1000);
+        continue;
+      }
+      const table = list.table;
+      await sleep(450);
+      const sorted = [...table.reels].sort((a, b) => b.views - a.views || a.rowIndex - b.rowIndex);
+      const candidates = sorted.slice(0, Math.min(3, sorted.length)).map(({postId, views, viewsRaw, durationText, dateText, titleText}) => ({postId, views, viewsRaw, durationText, dateText, titleText}));
+      const chosen = candidates[crypto.randomInt(candidates.length)];
+      debug('chosen', task.pageName, chosen, 'candidates', candidates.map(item => ({id: item.postId, views: item.views, duration: item.durationText})));
+      const flow = await runOneReel(task, chosen, candidates, submission);
+      results.push({ok: true, via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, switchInfo, ...flow});
+      await sleep(1000);
+    } catch (error) {
+      let code = error.code || 'REUP_ERROR';
+      if (!error.code) error.code = code;
+      const message = String(error.message || error);
+      if (code === 'CHECKPOINT') {
+        stopped = {reason: 'checkpoint', code, pageName: task.pageName, pageId: task.pageId, via: task.via, message};
+        errors.push({ok: false, code, via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, error: message});
+        break;
+      }
+      errors.push({ok: false, code, via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, error: message});
+      await closeReupEditor();
+      if (error.uncertain || code === 'REUP_TIMEOUT') {
+        stopped = {reason: 'uncertain_after_click', code: code, pageName: task.pageName, pageId: task.pageId, via: task.via, message};
+        break;
+      }
+      const guard = repeatGuard.record(error);
+      if (guard.stop) {
+        stopped = {reason: 'repeated_error', code, signature: guard.signature, count: guard.count, pageName: task.pageName, pageId: task.pageId, via: task.via, message};
+        break;
+      }
+    }
+  }
+  client.close();
+  return {taskCount: tasks.length, results, errors, noReels, stopped, jsDialogs, completedAt: new Date().toISOString(), cdpTarget: target.url};
+}
+
+async function reupToolMate({conversation = null, runDir, cdpPort, tabUrlPart = '', via = null}) {
+  const dir = path.resolve(runDir);
+  const planPath = path.join(dir, REUP_PLAN_FILE);
+  if (!fs.existsSync(planPath)) throw new Error('Reup plan file not found: ' + planPath + ' (run reup-plan first)');
+  const plan = JSON.parse(fs.readFileSync(planPath, 'utf8'));
+  if (!Number.isInteger(Number(cdpPort)) || Number(cdpPort) < 1 || Number(cdpPort) > 65535) throw new Error('Pass --cdp-port PORT for the open MateLogin profile');
+  const tasks = plan.tasks || [];
+  const vias = [...new Set(tasks.map(task => task.via))];
+  const requestedVia = via == null ? null : trimmed(via);
+  if (!requestedVia && vias.length > 1) throw new Error('Plan has multiple Vias (' + vias.join(', ') + '); run reup once per Via with --via <Via> using that Via profile CDP port.');
+  let selectedVia = vias[0] || null;
+  let runningTasks = tasks;
+  if (requestedVia) {
+    const matching = vias.find(name => normalizeNameKey(name) === normalizeNameKey(requestedVia));
+    if (!matching) throw new Error('Via not found in reup plan tasks: ' + requestedVia);
+    selectedVia = matching;
+    runningTasks = tasks.filter(task => normalizeNameKey(task.via) === normalizeNameKey(matching));
+  }
+  const resultPath = path.join(dir, REUP_RESULT_FILE);
+  if (!runningTasks.length) {
+    const empty = {ok: true, planId: plan.planId, taskCount: 0, results: [], errors: [], noReels: [], skipped: plan.skipped || [], stopped: null, completedAt: new Date().toISOString(), via: selectedVia, jsDialogs: []};
+    empty.summary = reupResultSummary(empty, plan);
+    return empty;
+  }
+  const raw = await runReupFlow(runningTasks, Number(cdpPort), {tabUrlPart});
+  let existing = null;
+  if (fs.existsSync(resultPath)) {
+    try {
+      const previous = JSON.parse(fs.readFileSync(resultPath, 'utf8'));
+      if (previous.planId === plan.planId) existing = previous;
+    } catch { existing = null; }
+  }
+  const sameVia = item => !selectedVia || normalizeNameKey(item.via) === normalizeNameKey(selectedVia);
+  let result;
+  if (existing) {
+    result = {
+      ...raw,
+      planId: plan.planId,
+      taskCount: tasks.length,
+      results: [...(existing.results || []).filter(item => !sameVia(item)), ...raw.results],
+      errors: [...(existing.errors || []).filter(item => !sameVia(item)), ...raw.errors],
+      noReels: [...(existing.noReels || []).filter(item => !sameVia(item)), ...raw.noReels],
+      skipped: plan.skipped || [],
+      stopped: raw.stopped || null,
+      via: selectedVia,
+    };
+  } else {
+    result = {...raw, planId: plan.planId, taskCount: tasks.length, skipped: plan.skipped || [], via: selectedVia};
+  }
+  fs.writeFileSync(resultPath, JSON.stringify(result, null, 2) + '\n');
+  result.resultPath = resultPath;
+  result.summary = reupResultSummary(result, plan);
+  result.ok = !result.stopped && !(result.errors || []).length && !(plan.errors || []).length;
+  return result;
+}
+
 function parseArgs(argv) {
   const args = {command: argv[0], positional: [], options: {}};
   const rest = argv.slice(1);
@@ -1764,6 +2694,25 @@ if (require.main === module) {
       if (args.options.json) process.stdout.write(JSON.stringify(result) + '\n');
       else process.stdout.write(result.summary + '\n');
       if (result.stopped) process.exitCode = 2;
+    } else if (args.command === 'reup-plan') {
+      const [conversation, runDir] = args.positional;
+      if (!conversation || !runDir) throw new Error('Usage: node scripts/tool-mate.js reup-plan CONVERSATION RUN_DIR [--via-csv FILE] [--story-csv FILE] [--profiles-json FILE] [--json]');
+      const result = await planReupReel({conversation, runDir, viaCsv: args.options.viaCsv, storyCsv: args.options.storyCsv, profilesJson: args.options.profilesJson});
+      if (args.options.json) process.stdout.write(JSON.stringify(result) + '\n');
+      else {
+        process.stdout.write(`Profile: ${result.profile}\nTasks: ${result.taskCount}\nPlan: ${result.planPath}\n`);
+        for (const group of result.groups) process.stdout.write(`- Via ${group.via} -> ${group.profileName || '(chua ghep profile)'} | ${group.taskCount} page(s)\n`);
+        for (const task of result.tasks) process.stdout.write(`  * ${task.pageName} | STT ${task.stt} | Story ${task.idStory} | page ${task.pageId}\n`);
+        if (result.errors.length) process.stdout.write(`Errors: ${result.errors.length} (see --json)\n`);
+        if (result.skipped.length) process.stdout.write(`Skipped: ${result.skipped.length} (see --json)\n`);
+      }
+    } else if (args.command === 'reup') {
+      const [conversation, runDir] = args.positional;
+      if (!conversation || !runDir || !args.options.cdpPort) throw new Error('Usage: node scripts/tool-mate.js reup CONVERSATION RUN_DIR --cdp-port PORT [--via VIA] [--tab-url PART] [--json]');
+      const result = await reupToolMate({conversation, runDir, cdpPort: args.options.cdpPort, tabUrlPart: args.options.tabUrlPart || '', via: args.options.via || null});
+      if (args.options.json) process.stdout.write(JSON.stringify(result) + '\n');
+      else process.stdout.write(result.summary + '\n');
+      if (result.stopped) process.exitCode = 2;
     } else if (args.command === 'sheet-ping') {
       const [conversation] = args.positional;
       if (!conversation) throw new Error('Usage: node scripts/tool-mate.js sheet-ping CONVERSATION [--json]');
@@ -1781,7 +2730,7 @@ if (require.main === module) {
         if (result.publish) process.stdout.write(`Báo cáo: ${result.publish.status} (runId ${result.runId})\n`);
       }
     } else {
-      throw new Error('Usage: node scripts/tool-mate.js <plan|comment|finalize|post-plan|sheet-ping|post> ...');
+      throw new Error('Usage: node scripts/tool-mate.js <plan|comment|finalize|post-plan|reup-plan|sheet-ping|post|reup> ...');
     }
   }).catch(error => {
     if (args.options.json) process.stdout.write(JSON.stringify({ok: false, error: String(error.message || error)}) + '\n');
@@ -1822,4 +2771,10 @@ module.exports = {
   postResultSummary,
   planPostReel,
   postToolMate,
+  parseViewCount,
+  buildReupReelTasks,
+  planReupReel,
+  runReupFlow,
+  reupResultSummary,
+  reupToolMate,
 };
