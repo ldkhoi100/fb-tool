@@ -478,3 +478,20 @@ test('tool-mate post requires --via for multi-Via plans and skips CDP for zero t
     fs.rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('tool-mate UI automation supports both Vietnamese and English Facebook interfaces', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  const required = [
+    'Tài khoản, trang cá nhân của bạn', 'Your account, your profile',
+    'Xem tất cả trang cá nhân', 'See all profiles', 'Chọn trang cá nhân', 'Choose profile',
+    'Tìm kiếm trang cá nhân và Trang', 'Search profiles and Pages',
+    'Mô tả thước phim', 'Describe your reel', 'Tiếp', 'Next',
+    'Thu ngắn video', 'Trim (?:your )?video', 'Chỉnh sửa thước phim', 'Edit (?:your )?reel',
+    'Đối tượng của bài viết', 'Post audience', 'Audience', 'Công khai', 'Public',
+    'Thêm nhãn AI', 'Add AI label', 'Đăng', 'Post', 'Publish',
+    'Bình luận', 'Comment', 'Đăng bình luận', 'Post comment',
+    'Tạo thước phim', 'Create reel',
+    'thước phim của bạn.*(xử lý', 'your reel.*(processing|posted|published|shared|ready|available)',
+  ];
+  for (const token of required) assert.ok(source.includes(token), 'missing bilingual UI token: ' + token);
+});

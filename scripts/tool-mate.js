@@ -607,29 +607,29 @@ async function createPageDriver(port, tabUrlPart = '') {
 }
 
 function createPageEnsurer({client, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape}) {
-  const accountExpr = `document.querySelector('[aria-label="Tài khoản, trang cá nhân của bạn"]') || [...document.querySelectorAll('button,[role="button"]')].find(e => (e.getAttribute('aria-label') || '') === 'Tài khoản, trang cá nhân của bạn')`;
-  const dialogExpr = `[...document.querySelectorAll('[role="dialog"]')].find(d => /Xem tất cả trang cá nhân|Trang cá nhân của bạn|Chọn trang cá nhân|Chuyển nhanh trang cá nhân/.test(d.innerText || ''))`;
-  const chooserExpr = `[...document.querySelectorAll('[role="dialog"]')].find(d => /Chọn trang cá nhân|Trang & trang cá nhân của bạn|Tìm kiếm trang cá nhân và Trang/.test(d.innerText || ''))`;
+  const accountExpr = `document.querySelector('[aria-label="Tài khoản, trang cá nhân của bạn"], [aria-label="Your account, your profile"], [aria-label="Your profile"], [aria-label="Account"]') || [...document.querySelectorAll('button,[role="button"]')].find(e => /^(?:Tài khoản|Your account|Your profile|Account)(?:,|$)/i.test((e.getAttribute('aria-label') || '').trim()))`;
+  const dialogExpr = `[...document.querySelectorAll('[role="dialog"]')].find(d => /Xem tất cả trang cá nhân|Trang cá nhân của bạn|Chọn trang cá nhân|Chuyển nhanh trang cá nhân|See all profiles|Your profiles|Choose profile|Select profile|Switch profiles?|Switch between profiles|Profiles and Pages/i.test(d.innerText || ''))`;
+  const chooserExpr = `[...document.querySelectorAll('[role="dialog"]')].find(d => /Chọn trang cá nhân|Trang & trang cá nhân của bạn|Tìm kiếm trang cá nhân và Trang|Choose profile|Select profile|Profiles and Pages|Search profiles and Pages|Search profiles/i.test(d.innerText || ''))`;
   return async pageName => {
     await waitFor('account menu button', `(${locator(accountExpr)})`, 12000);
     await clickMatch('account menu button', accountExpr);
     await waitFor('account menu dialog', `(() => ({ok: !!(${dialogExpr})}))()`, 8000);
-    const top = await evaluate(`(() => { const d = ${dialogExpr}; if (!d) return {ok:false}; const links = [...d.querySelectorAll('a,[role="link"]')].map(a => ({text: (a.innerText || a.textContent || '').trim()})); const first = links.find(x => x.text && !/^Xem tất cả/i.test(x.text)); return {ok: !!first, first}; })()`);
+    const top = await evaluate(`(() => { const d = ${dialogExpr}; if (!d) return {ok:false}; const links = [...d.querySelectorAll('a,[role="link"]')].map(a => ({text: (a.innerText || a.textContent || '').trim()})); const first = links.find(x => x.text && !/^(?:Xem tất cả|See all)/i.test(x.text)); return {ok: !!first, first}; })()`);
     if (String(top?.first?.text || '').trim().toLowerCase() === pageName.trim().toLowerCase()) {
       await pressEscape();
       await sleep(160);
       return {skippedSwitch: true, first: top.first.text};
     }
-    const viewAllExpr = `(() => { const d = ${dialogExpr}; if (!d) return null; return [...d.querySelectorAll('button,[role="button"],a,[role="link"]')].find(e => /^Xem tất cả trang cá nhân$/.test(((e.innerText || e.textContent || '') + '').trim())); })()`;
-    await clickMatch('Xem tất cả trang cá nhân', viewAllExpr);
+    const viewAllExpr = `(() => { const d = ${dialogExpr}; if (!d) return null; return [...d.querySelectorAll('button,[role="button"],a,[role="link"]')].find(e => /^(?:Xem tất cả trang cá nhân|See all profiles|See all Pages and profiles|See all)$/i.test(((e.innerText || e.textContent || '') + '').trim())); })()`;
+    await clickMatch('view all profiles', viewAllExpr);
     await waitFor('page chooser panel', `(() => ({ok: !!(${chooserExpr})}))()`, 8000);
     const searchExpr = `(() => {
       const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
-      const roots = [...document.querySelectorAll('[role="dialog"]')].filter(d => /Chọn trang cá nhân|Trang & trang cá nhân của bạn|Tìm kiếm trang cá nhân và Trang/.test(d.innerText || ''));
-      const scope = roots.find(d => /Trang & trang cá nhân|Tìm kiếm trang cá nhân/.test(d.innerText || '')) || roots[0] || document;
+      const roots = [...document.querySelectorAll('[role="dialog"]')].filter(d => /Chọn trang cá nhân|Trang & trang cá nhân của bạn|Tìm kiếm trang cá nhân và Trang|Choose profile|Select profile|Profiles and Pages|Search profiles and Pages|Search profiles/i.test(d.innerText || ''));
+      const scope = roots.find(d => /Trang & trang cá nhân|Tìm kiếm trang cá nhân|Profiles and Pages|Search profiles/i.test(d.innerText || '')) || roots[0] || document;
       const el = [...scope.querySelectorAll('input:not([type="hidden"]), [role="searchbox"], [role="textbox"], textarea')].filter(visible).find(e => {
         const text = [e.getAttribute('aria-label'), e.getAttribute('placeholder'), e.getAttribute('name')].filter(Boolean).join(' ');
-        return /Tìm kiếm trang cá nhân|Tìm kiếm.*Trang|Search.*pages/i.test(text);
+        return /Tìm kiếm trang cá nhân|Tìm kiếm.*Trang|Search profiles|Search.*pages/i.test(text);
       });
       if (!el) return {ok:false};
       el.scrollIntoView({block:'center'});
@@ -654,7 +654,7 @@ function createPageEnsurer({client, evaluate, waitFor, clickPoint, clickMatch, l
     if (search?.ok) {
       searchUsed = true;
       await clickPoint(search.x, search.y);
-      await evaluate(`(() => { const roots = [...document.querySelectorAll('[role="dialog"]')].filter(d => /Chọn trang cá nhân|Trang & trang cá nhân của bạn|Tìm kiếm trang cá nhân và Trang/.test(d.innerText || '')); const scope = roots.find(d => /Trang & trang cá nhân|Tìm kiếm trang cá nhân/.test(d.innerText || '')) || roots[0] || document; const el = [...scope.querySelectorAll('input:not([type="hidden"]), [role="searchbox"], [role="textbox"], textarea')].find(e => { const text = [e.getAttribute('aria-label'), e.getAttribute('placeholder'), e.getAttribute('name')].filter(Boolean).join(' '); return /Tìm kiếm trang cá nhân|Tìm kiếm.*Trang|Search.*pages/i.test(text); }); if (!el) return false; el.focus(); if (typeof el.select === 'function') el.select(); else { const range = document.createRange(); range.selectNodeContents(el); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range); } return true; })()`);
+      await evaluate(`(() => { const roots = [...document.querySelectorAll('[role="dialog"]')].filter(d => /Chọn trang cá nhân|Trang & trang cá nhân của bạn|Tìm kiếm trang cá nhân và Trang|Choose profile|Select profile|Profiles and Pages|Search profiles and Pages|Search profiles/i.test(d.innerText || '')); const scope = roots.find(d => /Trang & trang cá nhân|Tìm kiếm trang cá nhân|Profiles and Pages|Search profiles/i.test(d.innerText || '')) || roots[0] || document; const el = [...scope.querySelectorAll('input:not([type="hidden"]), [role="searchbox"], [role="textbox"], textarea')].find(e => { const text = [e.getAttribute('aria-label'), e.getAttribute('placeholder'), e.getAttribute('name')].filter(Boolean).join(' '); return /Tìm kiếm trang cá nhân|Tìm kiếm.*Trang|Search profiles|Search.*pages/i.test(text); }); if (!el) return false; el.focus(); if (typeof el.select === 'function') el.select(); else { const range = document.createRange(); range.selectNodeContents(el); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range); } return true; })()`);
       await client.call('Input.insertText', {text: pageName});
       await sleep(700);
     }
@@ -690,7 +690,7 @@ async function runCommentFlow(plan, port, options = {}) {
     let last = null;
     while (Date.now() < end) {
       try {
-        const info = await evaluate(`({url: location.href, ready: document.readyState, text: (document.body && document.body.innerText || '').slice(0, 4000), ok: location.href.includes('/reel/${task.reelId}') && document.readyState === 'complete' && (!!document.querySelector('[contenteditable="true"][role="textbox"]') || [...document.querySelectorAll('[aria-label]')].some(e => /^Bình luận/.test(e.getAttribute('aria-label') || '')))})`);
+        const info = await evaluate(`({url: location.href, ready: document.readyState, text: (document.body && document.body.innerText || '').slice(0, 4000), ok: location.href.includes('/reel/${task.reelId}') && document.readyState === 'complete' && (!!document.querySelector('[contenteditable="true"][role="textbox"]') || [...document.querySelectorAll('[aria-label]')].some(e => /^(?:Bình luận|Comment)/i.test(e.getAttribute('aria-label') || '')))})`);
         if (isCheckpointPage(info?.url, info?.text)) {
           const error = new Error('Checkpoint/security verification detected at Reel ' + task.reelId);
           error.code = 'CHECKPOINT';
@@ -709,8 +709,8 @@ async function runCommentFlow(plan, port, options = {}) {
     throw error;
   };
 
-  const composerExpr = `(() => { const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận/.test(e.getAttribute('aria-label') || '')); if (!el) return {ok:false}; return {ok:true, label: el.getAttribute('aria-label') || '', empty: (el.innerText || '').trim() === ''}; })()`;
-  const commentButtonStateExpr = `(() => { const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; }; const btns = [...document.querySelectorAll('[role="button"],button')].filter(e => /^Bình luận(?:,|$)/.test((e.getAttribute('aria-label') || '').trim()) && visible(e)); const btn = btns.find(e => (e.getAttribute('aria-label') || '').trim() === 'Bình luận') || btns[0]; return btn ? {ok:true, found:true, aria:(btn.getAttribute('aria-label') || '').trim(), expanded:btn.getAttribute('aria-expanded')} : {ok:false, found:false}; })()`;
+  const composerExpr = `(() => { const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận|Comment/i.test(e.getAttribute('aria-label') || '')); if (!el) return {ok:false}; return {ok:true, label: el.getAttribute('aria-label') || '', empty: (el.innerText || '').trim() === ''}; })()`;
+  const commentButtonStateExpr = `(() => { const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; }; const btns = [...document.querySelectorAll('[role="button"],button')].filter(e => /^(?:Bình luận|Comment)(?:,|$)/i.test((e.getAttribute('aria-label') || '').trim()) && visible(e)); const btn = btns.find(e => /^(?:Bình luận|Comment)$/i.test((e.getAttribute('aria-label') || '').trim())) || btns[0]; return btn ? {ok:true, found:true, aria:(btn.getAttribute('aria-label') || '').trim(), expanded:btn.getAttribute('aria-expanded')} : {ok:false, found:false}; })()`;
   const openCommentPanelAndRead = async task => {
     await assertNotCheckpoint('Reel ' + task.reelId);
     const panel = await waitFor('comment UI ' + task.reelId, `(() => { const composer = ${composerExpr}; if (composer.ok) return {ok:true, open:true, label: composer.label}; const state = ${commentButtonStateExpr}; if (state.found) return {ok:true, open:false, button:state.aria, expanded:state.expanded}; return {ok:false}; })()`, 15000);
@@ -726,7 +726,7 @@ async function runCommentFlow(plan, port, options = {}) {
         if (state.expanded === 'true') {
           try { await waitFor('composer open ' + task.reelId, composerExpr, 4000); opened = true; break; } catch (error) { if (error.code === 'CHECKPOINT') throw error; continue; }
         }
-        const clicked = await evaluate(`(() => { const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; }; const btns = [...document.querySelectorAll('[role="button"],button')].filter(visible); const b = btns.find(e => (e.getAttribute('aria-label') || '').trim() === 'Bình luận') || btns.find(e => /^Bình luận,/.test(e.getAttribute('aria-label') || '')); if (!b) return false; if (b.getAttribute('aria-expanded') === 'true') return 'already-open'; b.click(); return true; })()`);
+        const clicked = await evaluate(`(() => { const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; }; const btns = [...document.querySelectorAll('[role="button"],button')].filter(visible); const b = btns.find(e => /^(?:Bình luận|Comment)$/i.test((e.getAttribute('aria-label') || '').trim())) || btns.find(e => /^(?:Bình luận|Comment),/i.test((e.getAttribute('aria-label') || '').trim())); if (!b) return false; if (b.getAttribute('aria-expanded') === 'true') return 'already-open'; b.click(); return true; })()`);
         if (clicked === 'already-open') {
           try { await waitFor('composer open ' + task.reelId, composerExpr, 4000); opened = true; break; } catch (error) { if (error.code === 'CHECKPOINT') throw error; continue; }
         }
@@ -767,18 +767,18 @@ async function runCommentFlow(plan, port, options = {}) {
     const slug = (fullTitle.match(/stories\/([a-z0-9-]+)/i) || [])[1] || '';
     const hasNext = /NEXT PART 2/i.test(fullTitle);
     await assertNotCheckpoint('composer ' + task.reelId);
-    await evaluate(`(() => { const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận/.test(e.getAttribute('aria-label') || '')); if (!el) return {ok:false}; el.focus(); const sel = window.getSelection(); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); sel.removeAllRanges(); sel.addRange(r); return {ok:true}; })()`);
+    await evaluate(`(() => { const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận|Comment/i.test(e.getAttribute('aria-label') || '')); if (!el) return {ok:false}; el.focus(); const sel = window.getSelection(); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); sel.removeAllRanges(); sel.addRange(r); return {ok:true}; })()`);
     await client.call('Input.insertText', {text: fullTitle});
     await sleep(250);
-    await waitFor('filled comment draft ' + task.reelId, `(() => { const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận/.test(e.getAttribute('aria-label') || '')); const submit = [...document.querySelectorAll('button,[role="button"]')].find(e => ((e.getAttribute('aria-label') || (e.innerText || e.textContent || '')) + '').trim() === 'Đăng bình luận'); const text = el ? (el.innerText || el.textContent || '') : ''; const enabled = !!submit && !(submit.disabled === true || submit.getAttribute('aria-disabled') === 'true'); return {ok: text.includes(${JSON.stringify(titleSeed)}) && text.includes(${JSON.stringify(closingSeed)}) && enabled, length: text.length, enabled}; })()`, 8000);
+    await waitFor('filled comment draft ' + task.reelId, `(() => { const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận|Comment/i.test(e.getAttribute('aria-label') || '')); const submit = [...document.querySelectorAll('button,[role="button"]')].find(e => /^(?:Đăng bình luận|Post comment|Post|Publish)$/i.test(((e.getAttribute('aria-label') || (e.innerText || e.textContent || '')) + '').trim())); const text = el ? (el.innerText || el.textContent || '') : ''; const enabled = !!submit && !(submit.disabled === true || submit.getAttribute('aria-disabled') === 'true'); return {ok: text.includes(${JSON.stringify(titleSeed)}) && text.includes(${JSON.stringify(closingSeed)}) && enabled, length: text.length, enabled}; })()`, 8000);
     const beforeArts = await evaluate(`[...document.querySelectorAll('div[role="article"]')].map(a => (a.innerText || '').trim())`);
-    const clicked = await evaluate(`(() => { const submit = [...document.querySelectorAll('button,[role="button"]')].find(e => ((e.getAttribute('aria-label') || (e.innerText || e.textContent || '')) + '').trim() === 'Đăng bình luận'); if (!submit) return false; submit.click(); return true; })()`);
+    const clicked = await evaluate(`(() => { const submit = [...document.querySelectorAll('button,[role="button"]')].find(e => /^(?:Đăng bình luận|Post comment|Post|Publish)$/i.test(((e.getAttribute('aria-label') || (e.innerText || e.textContent || '')) + '').trim())); if (!submit) return false; submit.click(); return true; })()`);
     if (!clicked) { const error = new Error('Submit comment button not found'); error.code = 'SUBMIT_NOT_FOUND'; throw error; }
-    const posted = await waitFor('posted comment ' + task.reelId, `(() => { const arts = [...document.querySelectorAll('div[role="article"]')].map(a => (a.innerText || '').trim()); const before = ${JSON.stringify(beforeArts)}; const hit = arts.find(t => t.includes(${JSON.stringify(titleSeed)}) && t.includes(${JSON.stringify(closingSeed)})); if (!hit) return {ok:false, count: arts.length}; if (arts.length <= before.length && before.includes(hit)) return {ok:false, count: arts.length, reason:'not-new'}; const box = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận/.test(e.getAttribute('aria-label') || '')); return {ok: true, count: arts.length, hasTitle: hit.includes(${JSON.stringify(titleSeed)}), hasClosing: hit.includes(${JSON.stringify(closingSeed)}), hasNext: ${hasNext} ? hit.includes('NEXT PART 2') : true, hasSlug: ${JSON.stringify(slug)} ? hit.includes(${JSON.stringify(slug)}) : true, authorPage: hit.includes(${JSON.stringify(task.pageName)}), empty: box ? (box.innerText || '').trim() === '' : true}; })()`, 20000);
+    const posted = await waitFor('posted comment ' + task.reelId, `(() => { const arts = [...document.querySelectorAll('div[role="article"]')].map(a => (a.innerText || '').trim()); const before = ${JSON.stringify(beforeArts)}; const hit = arts.find(t => t.includes(${JSON.stringify(titleSeed)}) && t.includes(${JSON.stringify(closingSeed)})); if (!hit) return {ok:false, count: arts.length}; if (arts.length <= before.length && before.includes(hit)) return {ok:false, count: arts.length, reason:'not-new'}; const box = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận|Comment/i.test(e.getAttribute('aria-label') || '')); return {ok: true, count: arts.length, hasTitle: hit.includes(${JSON.stringify(titleSeed)}), hasClosing: hit.includes(${JSON.stringify(closingSeed)}), hasNext: ${hasNext} ? hit.includes('NEXT PART 2') : true, hasSlug: ${JSON.stringify(slug)} ? hit.includes(${JSON.stringify(slug)}) : true, authorPage: hit.includes(${JSON.stringify(task.pageName)}), empty: box ? (box.innerText || '').trim() === '' : true}; })()`, 20000);
     return {ok: true, via: task.via, pageId: task.pageId, pageName: task.pageName, reelId: task.reelId, composerLabel: composer.label, beforeCount: beforeArts.length, afterCount: posted.count, checks: posted};
   };
 
-  const currentInfo = await evaluate(`({url: location.href, composer: (() => { const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận/.test(e.getAttribute('aria-label') || '')); return el ? {label: el.getAttribute('aria-label') || '', text: (el.innerText || '').trim()} : null; })()})`);
+  const currentInfo = await evaluate(`({url: location.href, composer: (() => { const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận|Comment/i.test(e.getAttribute('aria-label') || '')); return el ? {label: el.getAttribute('aria-label') || '', text: (el.innerText || '').trim()} : null; })()})`);
   const urlContext = parseCurrentContext(currentInfo?.url);
   await assertNotCheckpoint('current page');
   const ordered = groupCurrentFirst(tasks, urlContext);
@@ -902,31 +902,38 @@ async function runPostFlow(tasks, port, options = {}) {
     }
     throw fail(code, 'Timeout waiting for ' + name + ': ' + JSON.stringify(last));
   };
-  const clickButtonDom = async (task, label, code) => {
-    await waitStage('enabled ' + label + ' ' + task.pageName, `(() => { const s = ${buttonStateExpression(label)}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 15000, code);
+  const clickButtonDom = async (task, labels, code) => {
+    const labelList = Array.isArray(labels) ? labels : [labels];
+    const labelText = labelList.join('/');
+    await waitStage('enabled ' + labelText + ' ' + task.pageName, `(() => { const s = ${buttonStateExpression(labelList)}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 15000, code);
     const clicked = await evaluate(`(() => {
       ${VIS}
-      const matches = [...document.querySelectorAll('button,[role="button"]')].filter(visible).filter(el => ((el.getAttribute('aria-label') || '') === ${JSON.stringify(label)} || ((el.innerText || el.textContent || '') + '').trim() === ${JSON.stringify(label)}));
+      const wanted = ${JSON.stringify(labelList)};
+      const matches = [...document.querySelectorAll('button,[role="button"]')].filter(visible).filter(el => wanted.some(label => (el.getAttribute('aria-label') || '') === label || ((el.innerText || el.textContent || '') + '').trim() === label));
       const btn = matches.find(el => !(el.getAttribute('aria-disabled') === 'true' || el.disabled === true));
       if (!btn) return {ok:false};
       try { btn.scrollIntoView({block:'center', inline:'center'}); btn.click(); } catch (error) { return {ok:false, error:String(error)}; }
       return {ok:true, text:(btn.innerText || btn.textContent || '').trim().slice(0,80)};
     })()`);
-    if (!clicked?.ok) throw fail(code, 'Could not click ' + label + ' for ' + task.pageName);
+    if (!clicked?.ok) throw fail(code, 'Could not click ' + labelText + ' for ' + task.pageName);
     return clicked;
   };
-  const buttonStateExpression = label => `(() => {
-    ${VIS}
-    const matches = [...document.querySelectorAll('button,[role="button"]')].filter(visible).filter(el => ((el.getAttribute('aria-label') || '') === ${JSON.stringify(label)} || ((el.innerText || el.textContent || '') + '').trim() === ${JSON.stringify(label)}));
-    if (!matches.length) return {ok:false};
-    const enabled = matches.find(el => !(el.getAttribute('aria-disabled') === 'true' || el.disabled === true));
-    const btn = enabled || matches[0];
-    const r = btn.getBoundingClientRect();
-    return {ok:true, disabled: btn.getAttribute('aria-disabled') === 'true' || btn.disabled === true, x:r.x+r.width/2, y:r.y+r.height/2, text:(btn.innerText || btn.textContent || '').trim().slice(0,80)};
-  })()`;
+  const buttonStateExpression = labels => {
+    const labelList = Array.isArray(labels) ? labels : [labels];
+    return `(() => {
+      ${VIS}
+      const wanted = ${JSON.stringify(labelList)};
+      const matches = [...document.querySelectorAll('button,[role="button"]')].filter(visible).filter(el => wanted.some(label => (el.getAttribute('aria-label') || '') === label || ((el.innerText || el.textContent || '') + '').trim() === label));
+      if (!matches.length) return {ok:false};
+      const enabled = matches.find(el => !(el.getAttribute('aria-disabled') === 'true' || el.disabled === true));
+      const btn = enabled || matches[0];
+      const r = btn.getBoundingClientRect();
+      return {ok:true, disabled: btn.getAttribute('aria-disabled') === 'true' || btn.disabled === true, x:r.x+r.width/2, y:r.y+r.height/2, text:(btn.innerText || btn.textContent || '').trim().slice(0,80)};
+    })()`;
+  };
   const descriptionStateExpression = `(() => {
     ${VIS}
-    const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim/i.test(e.getAttribute('aria-label') || ''));
+    const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim|Describe your reel/i.test(e.getAttribute('aria-label') || ''));
     if (!el) return {ok:false};
     const text = el.innerText || el.textContent || '';
     return {ok:true, length:text.length, empty:text.trim() === ''};
@@ -934,20 +941,20 @@ async function runPostFlow(tasks, port, options = {}) {
 
   const fillDescription = async task => {
     await waitStage('description box ' + task.pageName, descriptionStateExpression, 20000, 'DESCRIPTION_BOX_NOT_FOUND');
-    const focused = await evaluate(`(() => { ${VIS} const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim/i.test(e.getAttribute('aria-label') || '')); if (!el) return false; el.focus(); const sel = window.getSelection(); const r = document.createRange(); r.selectNodeContents(el); sel.removeAllRanges(); sel.addRange(r); return true; })()`);
+    const focused = await evaluate(`(() => { ${VIS} const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim|Describe your reel/i.test(e.getAttribute('aria-label') || '')); if (!el) return false; el.focus(); const sel = window.getSelection(); const r = document.createRange(); r.selectNodeContents(el); sel.removeAllRanges(); sel.addRange(r); return true; })()`);
     if (!focused) throw fail('DESCRIPTION_BOX_NOT_FOUND', 'Description box not found for ' + task.pageName);
     await client.call('Input.insertText', {text: task.description});
     const expected = task.description;
     const head = expected.slice(0, 60);
     const tail = expected.slice(-60);
-    await waitStage('filled description ' + task.pageName, `(() => { ${VIS} const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim/i.test(e.getAttribute('aria-label') || '')); if (!el) return {ok:false}; const text = el.innerText || el.textContent || ''; return {ok: text.trim() === ${JSON.stringify(expected.trim())} || (text.length >= ${Math.max(1, expected.length - 2)} && text.includes(${JSON.stringify(head)}) && text.includes(${JSON.stringify(tail)})), length:text.length, expected:${expected.length}}; })()`, 10000, 'DESCRIPTION_MISMATCH');
+    await waitStage('filled description ' + task.pageName, `(() => { ${VIS} const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim|Describe your reel/i.test(e.getAttribute('aria-label') || '')); if (!el) return {ok:false}; const text = el.innerText || el.textContent || ''; return {ok: text.trim() === ${JSON.stringify(expected.trim())} || (text.length >= ${Math.max(1, expected.length - 2)} && text.includes(${JSON.stringify(head)}) && text.includes(${JSON.stringify(tail)})), length:text.length, expected:${expected.length}}; })()`, 10000, 'DESCRIPTION_MISMATCH');
   };
 
   const ensureAudiencePublic = async task => {
     const audienceExpr = `(() => {
       ${VIS}
       const buttons = [...document.querySelectorAll('button,[role="button"]')].filter(visible);
-      const el = buttons.find(e => /Đối tượng của bài viết/.test(e.innerText || e.textContent || '')) || buttons.find(e => /^(Công khai|Bạn bè|Chỉ mình tôi|Public|Friends|Only me)/i.test((e.innerText || e.textContent || '').trim()));
+      const el = buttons.find(e => /Đối tượng của bài viết|Post audience|Audience/i.test(e.innerText || e.textContent || '')) || buttons.find(e => /^(Công khai|Bạn bè|Chỉ mình tôi|Public|Friends|Only me)/i.test((e.innerText || e.textContent || '').trim()));
       if (!el) return {ok:false};
       const text = (el.innerText || el.textContent || '').trim();
       const r = el.getBoundingClientRect();
@@ -974,7 +981,7 @@ async function runPostFlow(tasks, port, options = {}) {
     const switchExpr = `(() => {
       ${VIS}
       const check = el => { if (!el) return false; if (el.checked === true || el.getAttribute('aria-checked') === 'true') return true; const inp = el.querySelector && el.querySelector('input[role="switch"],input[type="checkbox"]'); return !!(inp && (inp.checked === true || inp.getAttribute('aria-checked') === 'true')); };
-      const matchesLabel = e => /Thêm nhãn AI|AI label/i.test((e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || ''));
+      const matchesLabel = e => /Thêm nhãn AI|Add AI label|AI-generated content|AI label/i.test((e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || ''));
       const all = [...document.querySelectorAll('div[role="switch"],input[role="switch"],[role="switch"]')].filter(matchesLabel);
       const el = all.find(visible) || all[0];
       if (!el) return {ok:false};
@@ -992,7 +999,7 @@ async function runPostFlow(tasks, port, options = {}) {
         return {ok: true, checked: false};
       }
     };
-    const domToggled = await evaluate(`(() => { const matchesLabel = e => /Thêm nhãn AI|AI label/i.test((e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || '')); const el = [...document.querySelectorAll('div[role="switch"],input[role="switch"],[role="switch"]')].find(matchesLabel); if (!el) return false; const inp = el.matches && el.matches('input') ? el : el.querySelector && el.querySelector('input[role="switch"],input[type="checkbox"]'); if (inp) inp.click(); else el.click(); return true; })()`);
+    const domToggled = await evaluate(`(() => { const matchesLabel = e => /Thêm nhãn AI|Add AI label|AI-generated content|AI label/i.test((e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || '')); const el = [...document.querySelectorAll('div[role="switch"],input[role="switch"],[role="switch"]')].find(matchesLabel); if (!el) return false; const inp = el.matches && el.matches('input') ? el : el.querySelector && el.querySelector('input[role="switch"],input[type="checkbox"]'); if (inp) inp.click(); else el.click(); return true; })()`);
     if (domToggled) state = await pollChecked(2500);
     if (!state?.ok || !state.checked) {
       state = await evaluate(switchExpr);
@@ -1006,16 +1013,17 @@ async function runPostFlow(tasks, port, options = {}) {
   };
 
   const postAndWait = async (task, uiVariant, preClickUrl, submission = {clicked: false}) => {
-    const postState = await waitStage('post button ' + task.pageName, buttonStateExpression('Đăng'), 15000, 'POST_BUTTON_NOT_FOUND');
+    const postLabels = ['Đăng', 'Post', 'Publish'];
+    const postState = await waitStage('post button ' + task.pageName, buttonStateExpression(postLabels), 15000, 'POST_BUTTON_NOT_FOUND');
     if (postState.disabled) {
-      await waitStage('enabled post button ' + task.pageName, `(() => { const s = ${buttonStateExpression('Đăng')}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 10000, 'POST_BUTTON_NOT_FOUND');
+      await waitStage('enabled post button ' + task.pageName, `(() => { const s = ${buttonStateExpression(postLabels)}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 10000, 'POST_BUTTON_NOT_FOUND');
     }
-    const ready = await evaluate(buttonStateExpression('Đăng'));
+    const ready = await evaluate(buttonStateExpression(postLabels));
     if (!ready?.ok || ready.disabled) throw fail('POST_BUTTON_NOT_FOUND', 'Post button is not enabled for ' + task.pageName);
     await assertNotCheckpoint('before posting ' + task.pageName);
-    const preError = await evaluate(`(() => { ${VIS} const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(visible).map(d => d.innerText || ''); const statuses = [...document.querySelectorAll('[role="status"],[role="alert"],[aria-live]')].filter(visible).map(e => e.innerText || ''); const text = [...dialogs, ...statuses, document.body.innerText || ''].join('\\n'); const match = text.match(/(Trạng thái không được dài hơn[^\\n]*|Không thể đăng[^\\n]*|Đã xảy ra lỗi[^\\n]*|Something went wrong[^\\n]*|Unable to post[^\\n]*|Couldn't post[^\\n]*)/i); return match ? match[1].trim().slice(0, 200) : ''; })()`);
+    const preError = await evaluate(`(() => { ${VIS} const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(visible).map(d => d.innerText || ''); const statuses = [...document.querySelectorAll('[role="status"],[role="alert"],[aria-live]')].filter(visible).map(e => e.innerText || ''); const text = [...dialogs, ...statuses, document.body.innerText || ''].join('\\n'); const match = text.match(/(Trạng thái không được dài hơn[^\\n]*|Không thể đăng[^\\n]*|Đã xảy ra lỗi[^\\n]*|Something went wrong[^\\n]*|Unable to (?:post|publish)[^\\n]*|Couldn't (?:be )?(?:post|posted|publish|published)[^\\n]*|can(?:'|’)t be longer than[^\\n]*|must be[^\\n]*2,?500[^\\n]*|Please shorten[^\\n]*|failed to (?:post|publish)[^\\n]*)/i); return match ? match[1].trim().slice(0, 200) : ''; })()`);
     if (preError) {
-      if (/dài hơn|2\.500|2500/i.test(preError)) throw fail('DESCRIPTION_TOO_LONG', preError);
+      if (/dài hơn|2[.,]500|2500|longer than|shorten|too long/i.test(preError)) throw fail('DESCRIPTION_TOO_LONG', preError);
       throw fail('PRE_POST_VALIDATION_ERROR', preError);
     }
     submission.clicked = true;
@@ -1031,18 +1039,18 @@ async function runPostFlow(tasks, port, options = {}) {
         const probe = () => {
           const body = document.body.innerText || '';
           const statusTexts = [...document.querySelectorAll('[role="status"],[role="alert"],[aria-live]')].filter(visible).map(e => (e.innerText || e.textContent || '').trim()).filter(Boolean);
-          const toastLines = body.split('\\n').map(x => x.trim()).filter(Boolean).filter(x => /thước phim của bạn.*(xử lý|đăng|hiển thị|chia sẻ)|đang xử lý thước phim|reel.*(processing|posted|shared)/i.test(x));
+          const toastLines = body.split('\\n').map(x => x.trim()).filter(Boolean).filter(x => /thước phim của bạn.*(xử lý|đăng|hiển thị|chia sẻ)|đang xử lý thước phim|your reel.*(processing|posted|published|shared|ready|available)|reel.*(processing|posted|shared|published)/i.test(x));
           const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(visible);
-          const dialogError = dialogs.map(d => (d.innerText || '').split('\\n').map(x => x.trim()).filter(Boolean)).flat().find(x => /không thể đăng|không thành công|đã xảy ra lỗi|vui lòng thử lại|trạng thái không được dài hơn|something went wrong|couldn't post|unable to post/i.test(x)) || statusTexts.find(t => /không thể đăng|không thành công|đã xảy ra lỗi|vui lòng thử lại|trạng thái không được dài hơn|something went wrong|couldn't post|unable to post/i.test(t)) || '';
-          const postBtn = [...document.querySelectorAll('button,[role="button"]')].filter(visible).find(el => ((el.getAttribute('aria-label') || '') === 'Đăng' || ((el.innerText || el.textContent || '') + '').trim() === 'Đăng'));
-          const descBox = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim/i.test(e.getAttribute('aria-label') || ''));
-          const editorDialog = dialogs.some(d => /Tạo thước phim|Cài đặt thước phim/i.test(d.innerText || ''));
+          const dialogError = dialogs.map(d => (d.innerText || '').split('\\n').map(x => x.trim()).filter(Boolean)).flat().find(x => /không thể đăng|không thành công|đã xảy ra lỗi|vui lòng thử lại|trạng thái không được dài hơn|something went wrong|couldn't (?:be )?(?:post|posted|publish|published)|unable to (?:post|publish)|please try again|can(?:'|’)t be longer|must be[^\\n]*2,?500|too long|please shorten|failed to (?:post|publish)/i.test(x)) || statusTexts.find(t => /không thể đăng|không thành công|đã xảy ra lỗi|vui lòng thử lại|trạng thái không được dài hơn|something went wrong|couldn't (?:be )?(?:post|posted|publish|published)|unable to (?:post|publish)|please try again|can(?:'|’)t be longer|must be[^\\n]*2,?500|too long|please shorten|failed to (?:post|publish)/i.test(t)) || '';
+          const postBtn = [...document.querySelectorAll('button,[role="button"]')].filter(visible).find(el => /^(?:Đăng|Post|Publish)$/i.test((el.getAttribute('aria-label') || '').trim() || ((el.innerText || el.textContent || '') + '').trim()));
+          const descBox = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim|Describe your reel/i.test(e.getAttribute('aria-label') || ''));
+          const editorDialog = dialogs.some(d => /Tạo thước phim|Cài đặt thước phim|Create reel|Reel settings|Post settings|Edit reel/i.test(d.innerText || ''));
           return {url: location.href, statusTexts: statusTexts.slice(0, 8), toastLines: toastLines.slice(0, 5), dialogError, editorOpen: !!postBtn || !!descBox || editorDialog, bodySnippet: body.slice(0, 1200)};
         };
         const done = info => {
           if (info.dialogError || /\\/checkpoint(?:\\/|\\?|$)|xác minh bảo mật|security check/i.test(info.url + ' ' + info.bodySnippet)) return true;
           if ((info.toastLines || []).length) return true;
-          if ((info.statusTexts || []).some(t => /thước phim của bạn|đang xử lý|đã đăng|đã hiển thị|đã chia sẻ|being processed|processing|posted|shared/i.test(t))) return true;
+          if ((info.statusTexts || []).some(t => /thước phim của bạn|đang xử lý|đã đăng|đã hiển thị|đã chia sẻ|your reel|being processed|processing|posted|published|shared|ready to view/i.test(t))) return true;
           return Date.now() - startedAt > 500 && (!info.editorOpen || info.url !== preUrl);
         };
         const until = Date.now() + ${slice};
@@ -1057,7 +1065,7 @@ async function runPostFlow(tasks, port, options = {}) {
       if (info && !info.error) {
         if (isCheckpointPage(info.url, info.bodySnippet)) throw fail('CHECKPOINT', 'Checkpoint/security verification detected after posting ' + task.pageName);
         if (info.dialogError) throw fail('POST_FAILED', info.dialogError);
-        const confirmationText = [...(info.toastLines || []), ...(info.statusTexts || [])].find(text => /thước phim của bạn|đang xử lý|đã đăng|đã hiển thị|đã chia sẻ|being processed|processing|posted|shared/i.test(text)) || '';
+        const confirmationText = [...(info.toastLines || []), ...(info.statusTexts || [])].find(text => /thước phim của bạn|đang xử lý|đã đăng|đã hiển thị|đã chia sẻ|your reel|being processed|processing|posted|published|shared|ready to view/i.test(text)) || '';
         if (confirmationText) return {by: 'notice', text: confirmationText.slice(0, 220), url: info.url, elapsedMs: Date.now() - started};
         if ((!info.editorOpen || info.url !== preClickUrl) && Date.now() - started > 500) {
           return {by: info.url !== preClickUrl ? 'url_change' : 'editor_closed', text: '', url: info.url, elapsedMs: Date.now() - started};
@@ -1090,18 +1098,18 @@ async function runPostFlow(tasks, port, options = {}) {
       }
       await assertNotCheckpoint('Page ' + task.pageName);
       await client.call('Page.navigate', {url: 'https://www.facebook.com/reels/create'});
-      await waitStage('create reel page ' + task.pageName, `(() => ({ok: document.readyState !== 'loading' && !!document.querySelector('input[type="file"][accept*="video"]') && /Tạo thước phim|Mô tả thước phim/i.test(document.body.innerText || ''), url:location.href}))()`, 30000, 'CREATE_PAGE_NOT_READY');
+      await waitStage('create reel page ' + task.pageName, `(() => ({ok: document.readyState !== 'loading' && !!document.querySelector('input[type="file"][accept*="video"]') && /Tạo thước phim|Mô tả thước phim|Create reel|Describe your reel|Add video/i.test(document.body.innerText || ''), url:location.href}))()`, 30000, 'CREATE_PAGE_NOT_READY');
       await assertNotCheckpoint('Reels create ' + task.pageName);
       const inputObject = await client.call('Runtime.evaluate', {expression: `(() => { const inputs = [...document.querySelectorAll('input[type="file"]')]; return inputs.find(e => /video/i.test(e.getAttribute('accept') || '')) || inputs[0] || null; })()`});
       if (!inputObject.result?.objectId) throw fail('UPLOAD_FAILED', 'Video file input not found for ' + task.pageName);
       await client.call('DOM.setFileInputFiles', {files: [task.videoPath], objectId: inputObject.result.objectId});
       const uploaded = await waitStage('video upload ' + task.pageName, `(() => {
         ${VIS}
-        const next = [...document.querySelectorAll('button,[role="button"]')].filter(visible).find(el => ((el.getAttribute('aria-label') || '') === 'Tiếp' || ((el.innerText || el.textContent || '') + '').trim() === 'Tiếp'));
+        const next = [...document.querySelectorAll('button,[role="button"]')].filter(visible).find(el => /^(?:Tiếp|Next)$/i.test((el.getAttribute('aria-label') || '').trim()) || /^(?:Tiếp|Next)$/i.test(((el.innerText || el.textContent || '') + '').trim()));
         if (!next) return {ok:false};
         const disabled = next.getAttribute('aria-disabled') === 'true' || next.disabled === true;
         if (disabled) return {ok:false, disabled:true};
-        const desc = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim/i.test(e.getAttribute('aria-label') || ''));
+        const desc = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim|Describe your reel/i.test(e.getAttribute('aria-label') || ''));
         return {ok:true, hasDescription: !!desc, url: location.href};
       })()`, 180000, 'UPLOAD_FAILED', 60);
       let uiVariant;
@@ -1114,15 +1122,15 @@ async function runPostFlow(tasks, port, options = {}) {
       }
       if (uiVariant === 'ui1') {
         await fillDescription(task);
-        await clickButtonDom(task, 'Tiếp', 'NEXT_BUTTON_NOT_FOUND');
-        await waitStage('share settings ' + task.pageName, `(() => { ${VIS} const buttons = [...document.querySelectorAll('button,[role="button"]')].filter(visible); const audience = buttons.some(e => /Đối tượng của bài viết/.test(e.innerText || e.textContent || '')); const post = buttons.some(e => ((e.getAttribute('aria-label') || '') === 'Đăng' || ((e.innerText || e.textContent || '') + '').trim() === 'Đăng')); return {ok: audience && post}; })()`, 20000, 'SCREEN_TRANSITION_TIMEOUT');
+        await clickButtonDom(task, ['Tiếp', 'Next'], 'NEXT_BUTTON_NOT_FOUND');
+        await waitStage('share settings ' + task.pageName, `(() => { ${VIS} const buttons = [...document.querySelectorAll('button,[role="button"]')].filter(visible); const audience = buttons.some(e => /Đối tượng của bài viết|Post audience|Audience/i.test(e.innerText || e.textContent || '') || /^(?:Công khai|Bạn bè|Chỉ mình tôi|Public|Friends|Only me)(?:\\s|$)/i.test(((e.innerText || e.textContent || '') + '').trim())); const post = buttons.some(e => /^(?:Đăng|Post|Publish)$/i.test((e.getAttribute('aria-label') || '').trim()) || /^(?:Đăng|Post|Publish)$/i.test(((e.innerText || e.textContent || '') + '').trim())); return {ok: audience && post}; })()`, 20000, 'SCREEN_TRANSITION_TIMEOUT');
       } else {
-        await clickButtonDom(task, 'Tiếp', 'NEXT_BUTTON_NOT_FOUND');
-        await waitStage('edit screen ' + task.pageName, `(() => { ${VIS} const body = document.body.innerText || ''; const next = [...document.querySelectorAll('button,[role="button"]')].filter(visible).find(el => ((el.getAttribute('aria-label') || '') === 'Tiếp' || ((el.innerText || el.textContent || '') + '').trim() === 'Tiếp')); return {ok: /Thu ngắn video|Chỉnh sửa thước phim/i.test(body) && !!next && !(next.getAttribute('aria-disabled') === 'true' || next.disabled === true)}; })()`, 30000, 'SCREEN_TRANSITION_TIMEOUT');
-        await clickButtonDom(task, 'Tiếp', 'NEXT_BUTTON_NOT_FOUND');
+        await clickButtonDom(task, ['Tiếp', 'Next'], 'NEXT_BUTTON_NOT_FOUND');
+        await waitStage('edit screen ' + task.pageName, `(() => { ${VIS} const body = document.body.innerText || ''; const next = [...document.querySelectorAll('button,[role="button"]')].filter(visible).find(el => /^(?:Tiếp|Next)$/i.test((el.getAttribute('aria-label') || '').trim()) || /^(?:Tiếp|Next)$/i.test(((el.innerText || el.textContent || '') + '').trim())); return {ok: /Thu ngắn video|Chỉnh sửa thước phim|Trim (?:your )?video|Edit (?:your )?reel|Edit video/i.test(body) && !!next && !(next.getAttribute('aria-disabled') === 'true' || next.disabled === true)}; })()`, 30000, 'SCREEN_TRANSITION_TIMEOUT');
+        await clickButtonDom(task, ['Tiếp', 'Next'], 'NEXT_BUTTON_NOT_FOUND');
         await waitStage('settings screen ' + task.pageName, `(() => { const d = ${descriptionStateExpression}; return {ok: !!d.ok}; })()`, 30000, 'SCREEN_TRANSITION_TIMEOUT');
         await fillDescription(task);
-        await waitStage('post settings ' + task.pageName, `(() => { ${VIS} const post = [...document.querySelectorAll('button,[role="button"]')].filter(visible).some(e => ((e.getAttribute('aria-label') || '') === 'Đăng' || ((e.innerText || e.textContent || '') + '').trim() === 'Đăng')); const ai = [...document.querySelectorAll('[role="switch"]')].some(e => /Thêm nhãn AI|AI label/i.test((e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || ''))); return {ok: post && ai}; })()`, 15000, 'SCREEN_TRANSITION_TIMEOUT');
+        await waitStage('post settings ' + task.pageName, `(() => { ${VIS} const post = [...document.querySelectorAll('button,[role="button"]')].filter(visible).some(e => /^(?:Đăng|Post|Publish)$/i.test((e.getAttribute('aria-label') || '').trim()) || /^(?:Đăng|Post|Publish)$/i.test(((e.innerText || e.textContent || '') + '').trim())); const ai = [...document.querySelectorAll('[role="switch"]')].some(e => /Thêm nhãn AI|Add AI label|AI-generated content|AI label/i.test((e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || ''))); return {ok: post && ai}; })()`, 15000, 'SCREEN_TRANSITION_TIMEOUT');
       }
       const audience = await ensureAudiencePublic(task);
       await ensureAiLabel(task);
