@@ -1834,6 +1834,8 @@ function buildReupReelTasks({viaRows, storyRows, profiles = null}) {
     }
     group.taskCount += 1;
   }
+  const viaOrder = new Map(groups.map((group, index) => [group.viaKey, index]));
+  tasks.sort((left, right) => viaOrder.get(left.viaKey) - viaOrder.get(right.viaKey));
   return {tasks, groups, errors, skipped, stats};
 }
 
@@ -1950,7 +1952,7 @@ async function runReupFlow(tasks, port, options = {}) {
     if (isCheckpointPage(info?.url, info?.text)) throw fail('CHECKPOINT', 'Checkpoint/security verification detected at ' + step);
   };
 
-  const waitStage = async (name, expression, timeoutMs, code, intervalMs = 80) => {
+  const waitStage = async (name, expression, timeoutMs, code, intervalMs = 50) => {
     const end = Date.now() + timeoutMs;
     let last = null;
     while (Date.now() < end) {
@@ -1969,18 +1971,18 @@ async function runReupFlow(tasks, port, options = {}) {
 
   const navigate = async url => {
     let result = await client.call('Page.navigate', {url}).catch(error => ({errorText: String(error.message || error)}));
-    await sleep(250);
+    await sleep(100);
     if (result?.errorText && /ERR_ABORTED/i.test(result.errorText)) {
-      await sleep(500);
-      result = await client.call('Page.navigate', {url}).catch(error => ({errorText: String(error.message || error)}));
       await sleep(250);
+      result = await client.call('Page.navigate', {url}).catch(error => ({errorText: String(error.message || error)}));
+      await sleep(100);
     }
     return result;
   };
 
   const dismissTutorial = async () => {
     const hit = await evaluate(`(() => { ${VIS}
-      const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Choose your clip using the transcript|Chọn (?:đoạn )?clip|bản ghi lời thoại|bản chép lời/i.test(d.innerText || ''));
+      const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /^\s*(?:Choose your clip using the transcript|Chọn (?:đoạn )?clip|bản ghi lời thoại|bản chép lời)/i.test(d.innerText || ''));
       if (!dlg) return {ok: false};
       const b = [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).find(e => /^(?:Next|Tiếp)$/i.test((e.innerText || e.textContent || '').trim()));
       if (!b) return {ok: false};
@@ -1989,7 +1991,7 @@ async function runReupFlow(tasks, port, options = {}) {
     })()`);
     if (!hit.ok) return false;
     await clickPoint(hit.x, hit.y);
-    await sleep(350);
+    await sleep(180);
     return true;
   };
 
@@ -2002,12 +2004,12 @@ async function runReupFlow(tasks, port, options = {}) {
       if (!b) return {ok: false, reason: 'no_button'};
       const disabled = b.getAttribute('aria-disabled') === 'true' || b.disabled === true;
       if (disabled) return {ok: false, reason: 'disabled'};
+      const label = (b.innerText || b.textContent || '').trim().slice(0, 80);
       b.scrollIntoView({block: 'center', inline: 'center'});
-      const r = b.getBoundingClientRect();
-      return {ok: true, x: r.x + r.width / 2, y: r.y + r.height / 2, text: (b.innerText || b.textContent || '').trim().slice(0, 80)};
-    })()`, timeoutMs, code);
-    debug('clickDialogButton', name, hit);
-    await clickPoint(hit.x, hit.y);
+      b.click();
+      return {ok: true, text: label, clicked: true};
+    })()`, timeoutMs, code, 50);
+    debug('dom clickDialogButton', name, hit);
     return hit;
   };
 
@@ -2073,7 +2075,7 @@ async function runReupFlow(tasks, port, options = {}) {
       if (table.ok) {
         if (table.reels.length) return {kind: 'reels', table};
         if (headerSeenAt == null) headerSeenAt = Date.now();
-        if (Date.now() - headerSeenAt >= 1500) {
+        if (Date.now() - headerSeenAt >= 700) {
           const again = await readReelsWithCounts();
           if (again.ok && again.reels.length) return {kind: 'reels', table: again};
           return {kind: 'none', table: again.ok ? again : table};
@@ -2082,14 +2084,14 @@ async function runReupFlow(tasks, port, options = {}) {
       } else {
         const empty = await pageLooksEmpty();
         if (empty.ok) {
-          await sleep(1000);
+          await sleep(500);
           const again = await readReelsWithCounts();
           if (again.ok && again.reels.length) return {kind: 'reels', table: again};
           return {kind: 'none', table: again.ok ? again : null, emptyText: empty.match};
         }
         last = table;
       }
-      await sleep(250);
+      await sleep(120);
     }
     if (last && last.ok) return {kind: 'none', table: last};
     throw fail('REUP_LIST_NOT_READY', 'Published posts list did not load for ' + task.pageName + ': ' + JSON.stringify(last).slice(0, 300));
@@ -2111,7 +2113,7 @@ async function runReupFlow(tasks, port, options = {}) {
       const closeBtn = await evaluate(closeExpr);
       if (closeBtn.ok) {
         await clickPoint(closeBtn.x, closeBtn.y);
-        await sleep(450);
+        await sleep(250);
         if (await evaluate(anyOpenExpr)) {
           // Real mouse can miss controls clipped at the viewport edge (narrow window / high DPI); DOM click fallback.
           await evaluate(`(() => { ${VIS}
@@ -2122,7 +2124,7 @@ async function runReupFlow(tasks, port, options = {}) {
             b.click();
             return true;
           })()`);
-          await sleep(450);
+          await sleep(250);
         }
       }
       const confirmExpr = `(() => { ${VIS}
@@ -2136,7 +2138,7 @@ async function runReupFlow(tasks, port, options = {}) {
       const confirm = await evaluate(confirmExpr);
       if (confirm.ok) {
         await clickPoint(confirm.x, confirm.y);
-        await sleep(600);
+        await sleep(300);
         const confirmStill = await evaluate(`(() => { ${VIS} return [...document.querySelectorAll('[role="dialog"]')].filter(visible).some(d => /Xác nhận thoát|Confirm editor exit|exit the editor/i.test(d.innerText || '')); })()`);
         if (confirmStill) {
           await evaluate(`(() => { ${VIS}
@@ -2147,14 +2149,14 @@ async function runReupFlow(tasks, port, options = {}) {
             b.click();
             return true;
           })()`);
-          await sleep(600);
+          await sleep(300);
         }
       } else {
         debug('closeReupEditor confirm not found', confirm);
       }
       if (await evaluate(anyOpenExpr)) {
         await pressEscape().catch(() => {});
-        await sleep(300);
+        await sleep(150);
       }
     } catch { /* best-effort cleanup */ }
   };
@@ -2207,6 +2209,25 @@ async function runReupFlow(tasks, port, options = {}) {
     return {ok: true, reels, stories, publish, bothBtn, boxes, text: (dlg.innerText || '').replace(/\\s+/g, ' ').slice(0, 600)};
   })()`);
 
+  const setPublishBoxDom = async (kind, wanted) => evaluate(`(() => { ${VIS}
+    const clean = value => String(value == null ? '' : value).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[đĐ]/g, 'd').replace(/\\s+/g, ' ').trim().toLowerCase();
+    const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Publish video|Xuất bản video|Đăng video|Review and publish|Xem lại và xuất bản|Publish reels|Publish both|Đăng thước phim|Xuất bản thước phim|Đăng cả hai/i.test(d.innerText || ''));
+    if (!dlg) return {ok: false, reason: 'no_dialog'};
+    const boxes = [...dlg.querySelectorAll('input[type="checkbox"]')].filter(visible).filter(e => e.getAttribute('role') !== 'switch').map((e, i) => {
+      const wrap = e.closest('label') || e.parentElement;
+      return {e, i, cleanLabel: clean((wrap && wrap.innerText) || '')};
+    });
+    const kind = ${JSON.stringify(kind)};
+    const wanted = ${wanted ? 'true' : 'false'};
+    let target = boxes.find(b => kind === 'reels' ? /^(?:reels?|thuoc phim)\\b/.test(b.cleanLabel) : /^(?:stories|tin)\\b/.test(b.cleanLabel));
+    if (!target) target = boxes[kind === 'reels' ? 0 : 1] || null;
+    if (!target) return {ok: false, reason: 'box_missing'};
+    const before = !!target.e.checked;
+    if (before === wanted) return {ok: true, changed: false, checked: before, label: target.cleanLabel.slice(0, 60)};
+    target.e.click();
+    return {ok: true, changed: true, checked: before, label: target.cleanLabel.slice(0, 60)};
+  })()`);
+
   const runOneReel = async (task, chosen, candidates, submission) => {
     const startedAt = Date.now();
     const menuButtonExpr = `(() => { ${VIS}
@@ -2232,11 +2253,11 @@ async function runReupFlow(tasks, port, options = {}) {
     for (let attempt = 1; attempt <= 3 && !createItem; attempt += 1) {
       try {
         if (attempt > 1) await pressEscape().catch(() => {});
-        if (attempt > 1) await sleep(350);
+        if (attempt > 1) await sleep(150);
         const menuBtn = await waitStage('row menu button ' + task.pageName, menuButtonExpr, attempt === 1 ? 12000 : 4000, 'REUP_MENU_BUTTON_NOT_FOUND');
         await clickPoint(menuBtn.x, menuBtn.y);
         try {
-          createItem = await waitStage('Create menu item', createMenuExpr, attempt === 1 ? 3000 : 4500, 'REUP_MENU_NOT_FOUND', 100);
+          createItem = await waitStage('Create menu item', createMenuExpr, attempt === 1 ? 3000 : 4500, 'REUP_MENU_NOT_FOUND', 50);
         } catch (error) {
           if (error.code === 'CHECKPOINT') throw error;
           lastMenuError = error;
@@ -2254,7 +2275,7 @@ async function runReupFlow(tasks, port, options = {}) {
     debug('createItem', task.pageName, createItem);
     for (const [dx, dy] of [[-46, 0], [-8, 0], [0, 0]]) {
       await client.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x: createItem.x + dx, y: createItem.y + dy, button: 'none'});
-      await sleep(120);
+      await sleep(70);
     }
     const submenuExpr = `(() => { ${VIS}
       const els = [...document.querySelectorAll('[role="menuitem"]')].filter(visible).filter(e => /^(?:Create reel|Create Reel|Tạo thước phim|Tạo Reel|Tạo video ngắn)$/i.test((e.innerText || e.textContent || '').trim()));
@@ -2268,13 +2289,13 @@ async function runReupFlow(tasks, port, options = {}) {
     })()`;
     let subItem = null;
     try {
-      subItem = await waitStage('Create reel submenu', submenuExpr, 4000, 'REUP_CREATE_REEL_MISSING', 120);
+      subItem = await waitStage('Create reel submenu', submenuExpr, 4000, 'REUP_CREATE_REEL_MISSING', 60);
     } catch (error) {
       if (error.code === 'CHECKPOINT') throw error;
       await clickPoint(createItem.x, createItem.y);
-      subItem = await waitStage('Create reel submenu after click', submenuExpr, 5000, 'REUP_CREATE_REEL_MISSING', 120);
+      subItem = await waitStage('Create reel submenu after click', submenuExpr, 5000, 'REUP_CREATE_REEL_MISSING', 60);
     }
-    await sleep(120);
+    await sleep(60);
     const freshSub = await evaluate(submenuExpr);
     if (freshSub && freshSub.ok) subItem = freshSub;
     debug('subItem', task.pageName, subItem);
@@ -2290,7 +2311,7 @@ async function runReupFlow(tasks, port, options = {}) {
       })()`);
       if (st.ok) { editorReady = true; break; }
       await assertPageSafe('waiting for Create video ' + task.pageName);
-      await sleep(200);
+      await sleep(100);
     }
     if (!editorReady) throw fail('REUP_EDITOR_NOT_OPEN', 'Create video dialog did not open for ' + task.pageName);
 
@@ -2301,10 +2322,10 @@ async function runReupFlow(tasks, port, options = {}) {
       const st = await readTrimState();
       if (st.ok) { trimBefore = st; break; }
       await assertPageSafe('trim stage ' + task.pageName);
-      await sleep(200);
+      await sleep(100);
     }
     if (!trimBefore) throw fail('REUP_TRIM_NOT_READY', 'Trim editor did not load for ' + task.pageName);
-    await sleep(350);
+    await sleep(120);
     trimBefore = await readTrimState();
     if (!trimBefore.ok) throw fail('REUP_TRIM_NOT_READY', 'Trim editor did not settle for ' + task.pageName);
     debug('trimBefore', task.pageName, {leftX: round1(trimBefore.left.x), rightX: round1(trimBefore.right.x), selectedSec: round2(trimBefore.selectedSec), duration: trimBefore.duration, readyState: trimBefore.readyState});
@@ -2342,20 +2363,20 @@ async function runReupFlow(tasks, port, options = {}) {
           const dx = ${JSON.stringify(dx)};
           const mk = (type, x, y, buttons) => new MouseEvent(type, {bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons});
           el.dispatchEvent(mk('mousedown', sx, sy, 1));
-          await new Promise(resolve => setTimeout(resolve, 35));
+          await new Promise(resolve => setTimeout(resolve, 20));
           for (let i = 1; i <= 6; i += 1) {
             const x = sx + dx * i / 6;
             window.dispatchEvent(mk('mousemove', x, sy, 1));
             document.dispatchEvent(mk('mousemove', x, sy, 1));
-            await new Promise(resolve => setTimeout(resolve, 28));
+            await new Promise(resolve => setTimeout(resolve, 16));
           }
           window.dispatchEvent(mk('mouseup', sx + dx, sy, 0));
           document.dispatchEvent(mk('mouseup', sx + dx, sy, 0));
-          await new Promise(resolve => setTimeout(resolve, 400));
+          await new Promise(resolve => setTimeout(resolve, 180));
           return {ok: true};
         })()`);
         if (!moved.ok) throw fail('REUP_TRIM_FAILED', 'Could not drag ' + label + ' handle: ' + JSON.stringify(moved));
-        await sleep(200);
+        await sleep(100);
         const after = await readTrimState();
         if (!after.ok) continue;
         last = {before: round1(contentOf(before)), after: round1(contentOf(after)), target: round1(targetContentX), dx: round1(dx)};
@@ -2385,7 +2406,7 @@ async function runReupFlow(tasks, port, options = {}) {
     debug('trimDone', task.pageName, trimResult);
 
     await clickDialogButton('trim Next ' + task.pageName, '/Create video|Tạo video|Tạo thước phim|Tạo Reel/i', '/^(?:Next|Tiếp)$/i', 'REUP_NEXT_MISSING');
-    await sleep(300);
+    await sleep(200);
 
     const manualOptionExpr = `(() => { ${VIS}
       const clean = value => String(value == null ? '' : value).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[đĐ]/g, 'd').replace(/\\s+/g, ' ').trim().toLowerCase();
@@ -2414,72 +2435,39 @@ async function runReupFlow(tasks, port, options = {}) {
     })()`;
     let crop = null;
     let lastCropError = null;
-    for (let attempt = 1; attempt <= 3 && !crop; attempt += 1) {
-      try {
-        const manualOption = await waitStage('layout manual cropping option', manualOptionExpr, attempt === 1 ? 20000 : 5000, 'REUP_LAYOUT_NOT_READY', 150);
-        debug('manualOption attempt', attempt, task.pageName, manualOption);
-        await sleep(250);
-        const freshOption = await evaluate(manualOptionExpr);
-        if (freshOption && freshOption.ok) { manualOption.x = freshOption.x; manualOption.y = freshOption.y; }
-        debug('manualOption fresh', attempt, task.pageName, freshOption && {ok: freshOption.ok, x: freshOption.x, y: freshOption.y, reason: freshOption.reason});
-        const domOptionClick = await evaluate(`(() => { ${VIS}
-          const clean = value => String(value == null ? '' : value).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[đĐ]/g, 'd').replace(/\\s+/g, ' ').trim().toLowerCase();
-          const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
-          if (!dlg) return {ok: false, reason: 'no_dialog'};
-          const all = [...dlg.querySelectorAll('*')].filter(visible);
-          let els = all.filter(e => { const t = (e.innerText || '').trim(); return t && t.length < 140 && /Manual Cropping|Cắt thủ công|Cắt khung thủ công|Chỉnh sửa thủ công/i.test(t); });
-          if (!els.length) els = all.filter(e => { const t = (e.innerText || '').trim(); return t && t.length < 140 && /9\\s*[:x]\\s*16/i.test(t) && !/auto|tự động/i.test(clean(t)); });
-          els.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
-          const el = els[0];
-          if (!el) return {ok: false, reason: 'option_missing'};
-          el.scrollIntoView({block: 'center', inline: 'center'});
-          el.click();
-          return {ok: true, text: (el.innerText || '').trim().slice(0, 80)};
-        })()`);
-        debug('manualOption dom click', attempt, task.pageName, domOptionClick);
-        await sleep(350);
-        const deadline = Date.now() + (attempt === 1 ? 12000 : 5000);
-        let lastCropState = null;
-        while (Date.now() < deadline) {
-          const st = await evaluate(cropStateExpr);
-          lastCropState = st;
-          if (st.ok) { crop = st; break; }
-          await assertPageSafe('crop stage ' + task.pageName);
-          await sleep(200);
+    try {
+      const totalDeadline = Date.now() + 30000;
+      await sleep(200);
+      let nextClickAt = 0;
+      let clicks = 0;
+      let lastCropState = null;
+      let lastOption = null;
+      while (Date.now() < totalDeadline && !crop) {
+        if (Date.now() >= nextClickAt) {
+          const manualOption = await waitStage('layout manual cropping option', manualOptionExpr, clicks === 0 ? 20000 : 1500, 'REUP_LAYOUT_NOT_READY', 80);
+          await sleep(120);
+          const freshOption = await evaluate(manualOptionExpr);
+          if (freshOption && freshOption.ok) { manualOption.x = freshOption.x; manualOption.y = freshOption.y; }
+          debug('manualOption click', clicks + 1, task.pageName, {ok: !!(freshOption && freshOption.ok), x: manualOption.x, y: manualOption.y, reason: freshOption && freshOption.reason});
+          await clickPoint(manualOption.x, manualOption.y);
+          lastOption = manualOption;
+          clicks += 1;
+          nextClickAt = Date.now() + 3500;
         }
-        if (!crop) debug('crop not ready', task.pageName, {attempt, lastCropState});
-        if (crop) break;
-        lastCropError = {stage: 'crop_handles_not_ready', option: manualOption, lastCropState};
-        // Fallback: DOM click on the manual cropping option when the mouse click was missed.
-        const clicked = await evaluate(`(() => { ${VIS}
-          const clean = value => String(value == null ? '' : value).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[đĐ]/g, 'd').replace(/\\s+/g, ' ').trim().toLowerCase();
-          const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
-          if (!dlg) return false;
-          const all = [...dlg.querySelectorAll('*')].filter(visible);
-          let els = all.filter(e => { const t = (e.innerText || '').trim(); return t && t.length < 140 && /Manual Cropping|Cắt thủ công|Cắt khung thủ công|Chỉnh sửa thủ công/i.test(t); });
-          if (!els.length) els = all.filter(e => { const t = (e.innerText || '').trim(); return t && t.length < 140 && /9\\s*[:x]\\s*16/i.test(t) && !/auto|tự động/i.test(clean(t)); });
-          els.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
-          const el = els[0];
-          if (!el) return false;
-          el.click();
-          return true;
-        })()`);
-        if (clicked) {
-          await sleep(400);
-          const deadline2 = Date.now() + 5000;
-          while (Date.now() < deadline2) {
-            const st = await evaluate(cropStateExpr);
-            if (st.ok) { crop = st; break; }
-            await sleep(200);
-          }
-        }
-      } catch (error) {
-        if (error.code === 'CHECKPOINT') throw error;
-        lastCropError = {message: String(error.message || error)};
+        await sleep(80);
+        const st = await evaluate(cropStateExpr);
+        lastCropState = st;
+        if (st.ok) { crop = st; break; }
+        await assertPageSafe('crop stage ' + task.pageName);
       }
+      if (!crop) debug('crop not ready', task.pageName, {clicks, lastCropState, lastOption});
+      lastCropError = {stage: 'crop_handles_not_ready', clicks, option: lastOption, lastCropState};
+    } catch (error) {
+      if (error.code === 'CHECKPOINT') throw error;
+      lastCropError = {message: String(error.message || error)};
     }
     if (!crop) throw fail('REUP_CROP_NOT_READY', 'Crop stage did not load for ' + task.pageName + ': ' + JSON.stringify(lastCropError).slice(0, 260));
-    await sleep(250);
+    await sleep(100);
     crop = await evaluate(cropStateExpr);
     if (!crop.ok) throw fail('REUP_CROP_NOT_READY', 'Crop handles/video not ready for ' + task.pageName);
 
@@ -2518,20 +2506,20 @@ async function runReupFlow(tasks, port, options = {}) {
         const dx = ${JSON.stringify(dx)}, dy = ${JSON.stringify(dy)};
         const mk = (type, x, y, buttons) => new MouseEvent(type, {bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons});
         h.el.dispatchEvent(mk('mousedown', sx, sy, 1));
-        await new Promise(resolve => setTimeout(resolve, 35));
+        await new Promise(resolve => setTimeout(resolve, 20));
         for (let i = 1; i <= 6; i += 1) {
           const x = sx + dx * i / 6, y = sy + dy * i / 6;
           window.dispatchEvent(mk('mousemove', x, y, 1));
           document.dispatchEvent(mk('mousemove', x, y, 1));
-          await new Promise(resolve => setTimeout(resolve, 26));
+          await new Promise(resolve => setTimeout(resolve, 16));
         }
         window.dispatchEvent(mk('mouseup', sx + dx, sy + dy, 0));
         document.dispatchEvent(mk('mouseup', sx + dx, sy + dy, 0));
-        await new Promise(resolve => setTimeout(resolve, 500));
+        await new Promise(resolve => setTimeout(resolve, 220));
         return {ok: true};
       })()`);
       if (!drag.ok) continue;
-      await sleep(150);
+      await sleep(80);
       const afterState = await evaluate(cropStateExpr);
       if (!afterState.ok) continue;
       const afterCorner = cornerLayout(afterState.handles).find(item => item.label === picked.label);
@@ -2562,20 +2550,32 @@ async function runReupFlow(tasks, port, options = {}) {
       pub = await readPublishState();
       if (pub.ok) break;
       await assertPageSafe('publish stage ' + task.pageName);
-      await sleep(200);
+      await sleep(100);
     }
     if (!pub || !pub.ok) throw fail('REUP_PUBLISH_SCREEN_NOT_READY', 'Publish screen did not load for ' + task.pageName);
 
     if (pub.reels && !pub.reels.checked) {
-      await clickPoint(pub.reels.x, pub.reels.y);
-      await sleep(350);
+      const toggled = await setPublishBoxDom('reels', true);
+      debug('toggle reels dom', task.pageName, toggled);
+      await sleep(120);
       pub = await readPublishState();
+      if (pub.reels && !pub.reels.checked) {
+        await clickPoint(pub.reels.x, pub.reels.y);
+        await sleep(180);
+        pub = await readPublishState();
+      }
     }
     if (!pub.reels || !pub.reels.checked) throw fail('REUP_REELS_UNCHECKED', 'Reels checkbox is not ticked for ' + task.pageName);
     for (let attempt = 0; attempt < 2 && pub.stories && pub.stories.checked; attempt += 1) {
-      await clickPoint(pub.stories.x, pub.stories.y);
-      await sleep(450);
+      const toggled = await setPublishBoxDom('stories', false);
+      debug('toggle stories dom', task.pageName, toggled);
+      await sleep(120);
       pub = await readPublishState();
+      if (pub.stories && pub.stories.checked) {
+        await clickPoint(pub.stories.x, pub.stories.y);
+        await sleep(180);
+        pub = await readPublishState();
+      }
     }
     if (pub.stories && pub.stories.checked) throw fail('REUP_STORIES_UNCHECK_FAILED', 'Could not untick Stories for ' + task.pageName);
 
@@ -2584,11 +2584,12 @@ async function runReupFlow(tasks, port, options = {}) {
     while (Date.now() < btnDeadline) {
       pub = await readPublishState();
       if (pub.ok && pub.publish && !pub.publish.disabled) { publishBtn = pub.publish; break; }
-      await sleep(150);
+      await sleep(80);
     }
     if (!publishBtn) throw fail('REUP_PUBLISH_BUTTON_NOT_FOUND', 'Enabled publish button not found for ' + task.pageName + ': ' + JSON.stringify(pub && {both: pub.bothBtn, publish: pub.publish}).slice(0, 300));
     await assertPageSafe('before publish ' + task.pageName);
     submission.clicked = true;
+
     const clickAt = Date.now();
     await clickPoint(publishBtn.x, publishBtn.y);
 
@@ -2596,7 +2597,7 @@ async function runReupFlow(tasks, port, options = {}) {
     let closed = false;
     let lastInfo = null;
     while (Date.now() < closeDeadline) {
-      await sleep(250);
+      await sleep(150);
       const info = await evaluate(`(() => { ${VIS}
         const dlgs = [...document.querySelectorAll('[role="dialog"]')].filter(visible).filter(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel|Publish video|Xuất bản video|Đăng video|Đăng thước phim|Xuất bản thước phim|Review and publish|Xem lại và xuất bản/i.test(d.innerText || ''));
         const alerts = [...document.querySelectorAll('[role="alert"],[role="dialog"]')].filter(visible).map(e => (e.innerText || '').replace(/\\s+/g, ' ').trim()).filter(Boolean);
@@ -2638,18 +2639,17 @@ async function runReupFlow(tasks, port, options = {}) {
       const list = await loadReelsForPage(task);
       if (list.kind === 'none') {
         noReels.push({ok: true, status: 'no_reels', via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, message: 'Page ' + task.pageName + ' chưa có thước phim nào'});
-        await sleep(1000);
+        await sleep(300);
         continue;
       }
       const table = list.table;
-      await sleep(450);
+      await sleep(150);
       const sorted = [...table.reels].sort((a, b) => b.views - a.views || a.rowIndex - b.rowIndex);
       const candidates = sorted.slice(0, Math.min(3, sorted.length)).map(({postId, views, viewsRaw, durationText, dateText, titleText}) => ({postId, views, viewsRaw, durationText, dateText, titleText}));
       const chosen = candidates[crypto.randomInt(candidates.length)];
       debug('chosen', task.pageName, chosen, 'candidates', candidates.map(item => ({id: item.postId, views: item.views, duration: item.durationText})));
       const flow = await runOneReel(task, chosen, candidates, submission);
       results.push({ok: true, via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, ...flow});
-      await sleep(1000);
     } catch (error) {
       let code = error.code || 'REUP_ERROR';
       if (!error.code) error.code = code;

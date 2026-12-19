@@ -2,7 +2,7 @@
 
 OpenCode skill for measuring Facebook Fanpage Reels and publishing OnePublish stories.
 
-Version 1.104.
+Version 1.105.
 
 ## Install
 
@@ -31,7 +31,7 @@ Then supply profile data once per conversation: `/set-username` and `/setting` (
 | `/auto-update-link` | Update Linked markers for stored ☣️ Reels. |
 | `/tool-mate: mode: link-reel` | Comment stored `FULL TITLE` on eligible ☣️ Reels via MateLogin; update Linked once. |
 | `/tool-mate: mode: post-reel` | Create Reels from eligible Sheet `Via`/`Story` + `folder_video` via MateLogin; set Status `Đang làm` via Apps Script webhook + gviz verification. |
-| `/tool-mate: mode: reup-reel` | Reupload an existing Page Reel for each eligible `Via.Status = Đang làm` row (matched Story + relative-matched profile): Business Suite Published posts → random top-1–3 viewed Reel → trim/crop slightly → publish Reels only. Multiple `/tool-mate` modes may be combined and run in order. |
+| `/tool-mate: mode: reup-reel` | Reupload an existing Page Reel for each eligible `Via.Status = Đang làm` row (matched Story + relative-matched profile): Business Suite Published posts → random top-1–3 viewed Reel → trim/crop slightly → publish Reels only. Tasks are grouped by Via; finish all Pages on one Via's profile, then next profile. Multiple `/tool-mate` modes may be combined and run in order. |
 | `/link-profile` | Link another chat to an existing profile. |
 | `/help` | Print the Vietnamese quick-reference table. |
 

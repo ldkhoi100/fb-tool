@@ -16,7 +16,7 @@ Show the fb-tool quick reference. Start the timer as usual, print the three tabl
 | `/auto-update-link` | Rà các Reel ☣️ đã lưu, tìm link do Page đăng và đổi sang ✅. Không đo lại Views | `/auto-update-link` |
 | `/tool-mate: mode: link-reel` | Bình luận nội dung `FULL TITLE` cho từng Reel ☣️ theo Sheet `Via`/`Story` bằng profile MateLogin, rồi cập nhật báo cáo ☣️ → ✅ một lần cuối | `/tool-mate: mode: link-reel` |
 | `/tool-mate: mode: post-reel` | Đăng thước phim từ video trong `folder_video` theo Sheet `Via`/`Story` bằng profile MateLogin (tuần tự theo Via), rồi cập nhật cột `Status` thành `Đang làm` qua Apps Script Web App; kết quả báo dạng bảng gọn | `/tool-mate: mode: post-reel` |
-| `/tool-mate: mode: reup-reel` | Reup thước phim đã đăng của Page có `Status = Đang làm` trong tab `Via` (khớp `Id Story` với `Story.STT`, khớp `Via` với profile MateLogin): chọn ngẫu nhiên 1 trong 1–3 Reel có Views cao nhất ở Business Suite → cắt đầu/đuôi + crop góc nhẹ → bỏ tick Stories, chỉ đăng Reels; tự bấm Rời khỏi nếu có bảng xác nhận | `/tool-mate: mode: reup-reel` |
+| `/tool-mate: mode: reup-reel` | Reup thước phim đã đăng của Page có `Status = Đang làm` trong tab `Via` (khớp `Id Story` với `Story.STT`, khớp `Via` với profile MateLogin): chọn ngẫu nhiên 1 trong 1–3 Reel có Views cao nhất ở Business Suite → cắt đầu 0–1s/đuôi 0–3s tính từ mép toàn timeline + crop góc nhẹ → bỏ tick Stories, chỉ đăng Reels; gom toàn bộ Page của 1 Via/chạy cùng profile rồi mới sang Via khác. Tự bấm Rời khỏi nếu có bảng xác nhận | `/tool-mate: mode: reup-reel` |
 
 ## Mode `auto-link` cần gì
 

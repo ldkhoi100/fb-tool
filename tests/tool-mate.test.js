@@ -582,6 +582,19 @@ test('tool-mate reup-plan selects Dang lam Via rows, matches Story Id and relati
   assert.equal(built.tasks.some(task => task.pageId === '60'), false);
 });
 
+test('tool-mate reup-plan groups all Pages of one Via together before the next Via', () => {
+  const profiles = [{id: 'p1', name: 'Nicole Mendez 15k'}, {id: 'p2', name: 'Mỹ Lan'}];
+  const viaRows = [
+    viaRow({STT: '1', Status: 'Đang làm', Via: 'Mỹ Lan', 'Name page': 'Page A', 'Id page': '10', 'Id Story': '210'}),
+    viaRow({STT: '2', Status: 'Đang làm', Via: 'Nicole Mendez', 'Name page': 'Page B', 'Id page': '20', 'Id Story': '210'}),
+    viaRow({STT: '3', Status: 'Đang làm', Via: 'Mỹ Lan', 'Name page': 'Page C', 'Id page': '30', 'Id Story': '210'}),
+    viaRow({STT: '4', Status: 'Đang làm', Via: 'Nicole Mendez', 'Name page': 'Page D', 'Id page': '40', 'Id Story': '210'}),
+  ];
+  const built = buildReupReelTasks({viaRows, storyRows: [{STT: '210'}], profiles});
+  assert.deepEqual(built.groups.map(group => [group.via, group.taskCount]), [['Mỹ Lan', 2], ['Nicole Mendez', 2]]);
+  assert.deepEqual(built.tasks.map(task => task.pageName), ['Page A', 'Page C', 'Page B', 'Page D']);
+});
+
 test('tool-mate reup summary shows published, no-reel and error outcomes', () => {
   const summary = reupResultSummary({
     taskCount: 3,
