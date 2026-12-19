@@ -1746,6 +1746,35 @@ function parseViewCount(value) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function parseDurationSeconds(value) {
+  const match = /(\d+):(\d{2})(?::(\d{2}))?/.exec(String(value == null ? '' : value));
+  if (!match) return null;
+  if (match[3] != null) return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+function chooseReupReel(reels) {
+  const list = Array.isArray(reels) ? reels.filter(Boolean) : [];
+  if (!list.length) return null;
+  const newest = list[0];
+  const original = list[list.length - 1];
+  const newestSec = parseDurationSeconds(newest.durationText);
+  const originalSec = parseDurationSeconds(original.durationText);
+  if (list.length === 1 || !newestSec || !originalSec) {
+    return {chosen: newest, mode: 'newest', newestSec, originalSec, cutSec: 0, cutRatio: 0};
+  }
+  const cutSec = originalSec - newestSec;
+  const restart = cutSec > originalSec * 0.25;
+  return {
+    chosen: restart ? original : newest,
+    mode: restart ? 'restart_from_original' : 'newest',
+    newestSec,
+    originalSec,
+    cutSec,
+    cutRatio: originalSec > 0 ? cutSec / originalSec : 0,
+  };
+}
+
 function computeReupTrimDrag({track, left, right, duration, headSec, tailSec}) {
   const pxPerSec = track.w / duration;
   const trackStart = track.x;
@@ -2228,7 +2257,7 @@ async function runReupFlow(tasks, port, options = {}) {
     return {ok: true, changed: true, checked: before, label: target.cleanLabel.slice(0, 60)};
   })()`);
 
-  const runOneReel = async (task, chosen, candidates, submission) => {
+  const runOneReel = async (task, chosen, candidates, submission, selection = null) => {
     const startedAt = Date.now();
     const menuButtonExpr = `(() => { ${VIS}
       const id = ${JSON.stringify(chosen.postId)};
@@ -2330,9 +2359,8 @@ async function runReupFlow(tasks, port, options = {}) {
     if (!trimBefore.ok) throw fail('REUP_TRIM_NOT_READY', 'Trim editor did not settle for ' + task.pageName);
     debug('trimBefore', task.pageName, {leftX: round1(trimBefore.left.x), rightX: round1(trimBefore.right.x), selectedSec: round2(trimBefore.selectedSec), duration: trimBefore.duration, readyState: trimBefore.readyState});
 
-    const targetHeadSec = crypto.randomInt(0, 101) / 100;
-    let targetTailSec = crypto.randomInt(0, 301) / 100;
-    if (targetHeadSec === 0 && targetTailSec === 0) targetTailSec = 0.05;
+    const targetHeadSec = crypto.randomInt(10, 81) / 100;
+    const targetTailSec = crypto.randomInt(30, 251) / 100;
     const trimPlan = computeReupTrimDrag({
       track: trimBefore.track,
       left: trimBefore.left,
@@ -2406,7 +2434,6 @@ async function runReupFlow(tasks, port, options = {}) {
     debug('trimDone', task.pageName, trimResult);
 
     await clickDialogButton('trim Next ' + task.pageName, '/Create video|Tạo video|Tạo thước phim|Tạo Reel/i', '/^(?:Next|Tiếp)$/i', 'REUP_NEXT_MISSING');
-    await sleep(200);
 
     const manualOptionExpr = `(() => { ${VIS}
       const clean = value => String(value == null ? '' : value).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[đĐ]/g, 'd').replace(/\\s+/g, ' ').trim().toLowerCase();
@@ -2425,6 +2452,22 @@ async function runReupFlow(tasks, port, options = {}) {
       if (!(hit && (hit === el || el.contains(hit) || hit.contains(el)))) return {ok: false, reason: 'not_hittable'};
       return {ok: true, x, y, text: (el.innerText || '').trim().slice(0, 80)};
     })()`;
+    const originalOptionExpr = `(() => { ${VIS}
+      const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
+      if (!dlg) return {ok: false};
+      const all = [...dlg.querySelectorAll('*')].filter(visible);
+      let els = all.filter(e => { const t = (e.innerText || '').trim(); return t && t.length < 60 && /^Original(?:\\s|$)/i.test(t); });
+      els.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
+      const el = els[0];
+      if (!el) return {ok: false};
+      const r = el.getBoundingClientRect();
+      if (!(r.width > 0 && r.height > 0)) return {ok: false};
+      const x = r.x + r.width / 2, y = r.y + r.height / 2;
+      const hit = document.elementFromPoint(x, y);
+      if (!(hit && (hit === el || el.contains(hit) || hit.contains(el)))) return {ok: false, reason: 'not_hittable'};
+      return {ok: true, x, y, text: (el.innerText || '').trim().slice(0, 60)};
+    })()`;
+
     const cropStateExpr = `(() => { ${VIS}
       const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
       if (!dlg) return {ok: false, reason: 'no_dialog'};
@@ -2435,38 +2478,52 @@ async function runReupFlow(tasks, port, options = {}) {
     })()`;
     let crop = null;
     let lastCropError = null;
+    let cropAttempts = 0;
+    let lastCropState = null;
     try {
-      const totalDeadline = Date.now() + 30000;
-      await sleep(200);
-      let nextClickAt = 0;
-      let clicks = 0;
-      let lastCropState = null;
-      let lastOption = null;
-      while (Date.now() < totalDeadline && !crop) {
-        if (Date.now() >= nextClickAt) {
-          const manualOption = await waitStage('layout manual cropping option', manualOptionExpr, clicks === 0 ? 20000 : 1500, 'REUP_LAYOUT_NOT_READY', 80);
-          await sleep(120);
-          const freshOption = await evaluate(manualOptionExpr);
-          if (freshOption && freshOption.ok) { manualOption.x = freshOption.x; manualOption.y = freshOption.y; }
-          debug('manualOption click', clicks + 1, task.pageName, {ok: !!(freshOption && freshOption.ok), x: manualOption.x, y: manualOption.y, reason: freshOption && freshOption.reason});
-          await clickPoint(manualOption.x, manualOption.y);
-          lastOption = manualOption;
-          clicks += 1;
-          nextClickAt = Date.now() + 3500;
+      const firstRaw = await waitStage('layout manual cropping option', manualOptionExpr, 20000, 'REUP_LAYOUT_NOT_READY', 60);
+      const firstFresh = await evaluate(manualOptionExpr).catch(() => null);
+      const firstOption = firstFresh && firstFresh.ok ? firstFresh : firstRaw;
+      debug('manual layout click initial', task.pageName, firstOption);
+      await clickPoint(firstOption.x, firstOption.y);
+      cropAttempts = 1;
+      const selectOriginal = async () => {
+        const raw = await waitStage('layout Original option', originalOptionExpr, 3000, 'REUP_LAYOUT_OPTION_MISSING', 60);
+        const fresh = await evaluate(originalOptionExpr).catch(() => null);
+        const pt = fresh && fresh.ok ? fresh : raw;
+        debug('original layout click', task.pageName, pt);
+        await clickPoint(pt.x, pt.y);
+      };
+      const selectManual = async () => {
+        const raw = await waitStage('layout manual cropping option', manualOptionExpr, 3000, 'REUP_LAYOUT_OPTION_MISSING', 60);
+        const fresh = await evaluate(manualOptionExpr).catch(() => null);
+        const pt = fresh && fresh.ok ? fresh : raw;
+        debug('manual layout click', task.pageName, pt);
+        await clickPoint(pt.x, pt.y);
+      };
+      for (let attempt = 1; attempt <= 6 && !crop; attempt += 1) {
+        const waitEnd = Date.now() + 2000;
+        while (Date.now() < waitEnd) {
+          await sleep(70);
+          const st = await evaluate(cropStateExpr);
+          lastCropState = st;
+          if (st.ok) { crop = st; break; }
+          await assertPageSafe('crop stage ' + task.pageName);
         }
-        await sleep(80);
-        const st = await evaluate(cropStateExpr);
-        lastCropState = st;
-        if (st.ok) { crop = st; break; }
-        await assertPageSafe('crop stage ' + task.pageName);
+        if (crop) break;
+        if (attempt >= 6) break;
+        debug('crop retry original+manual', task.pageName, {retry: attempt, lastCropState});
+        await selectOriginal();
+        await sleep(120);
+        await selectManual();
+        cropAttempts += 1;
       }
-      if (!crop) debug('crop not ready', task.pageName, {clicks, lastCropState, lastOption});
-      lastCropError = {stage: 'crop_handles_not_ready', clicks, option: lastOption, lastCropState};
+      if (!crop) debug('crop not ready', task.pageName, {cropAttempts, lastCropState});
     } catch (error) {
       if (error.code === 'CHECKPOINT') throw error;
       lastCropError = {message: String(error.message || error)};
     }
-    if (!crop) throw fail('REUP_CROP_NOT_READY', 'Crop stage did not load for ' + task.pageName + ': ' + JSON.stringify(lastCropError).slice(0, 260));
+    if (!crop) throw fail('REUP_CROP_NOT_READY', 'Crop stage did not load for ' + task.pageName + ': ' + JSON.stringify({attempts: cropAttempts, lastCropState, lastCropError}).slice(0, 300));
     await sleep(100);
     crop = await evaluate(cropStateExpr);
     if (!crop.ok) throw fail('REUP_CROP_NOT_READY', 'Crop handles/video not ready for ' + task.pageName);
@@ -2484,8 +2541,8 @@ async function runReupFlow(tasks, port, options = {}) {
     };
     const corners = cornerLayout(crop.handles);
     const picked = corners[crypto.randomInt(corners.length)];
-    const inch = Math.round((0.15 + Math.random() * 0.15) * 100) / 100;
-    const cropDelta = Math.round(inch * 96);
+    const inch = crypto.randomInt(5, 21) / 100;
+    const cropDelta = Math.round(inch * 96 * 10) / 10;
     let cropDrag = null;
     for (let attempt = 1; attempt <= 2 && !cropDrag; attempt += 1) {
       const factor = attempt === 1 ? 1 : 1.25;
@@ -2526,7 +2583,7 @@ async function runReupFlow(tasks, port, options = {}) {
       if (!afterCorner) continue;
       const movedX = afterCorner.rect.x - picked.rect.x;
       const movedY = afterCorner.rect.y - picked.rect.y;
-      if (movedX * picked.sx > 3 && movedY * picked.sy > 3) {
+      if (movedX * picked.sx > 1 && movedY * picked.sy > 1) {
         cropDrag = {
           corner: picked.label,
           inch,
@@ -2613,6 +2670,7 @@ async function runReupFlow(tasks, port, options = {}) {
     await sleep(1000);
     return {
       reel: chosen,
+      selection,
       candidates,
       trim: trimResult,
       crop: cropDrag,
@@ -2643,12 +2701,14 @@ async function runReupFlow(tasks, port, options = {}) {
         continue;
       }
       const table = list.table;
-      await sleep(150);
-      const sorted = [...table.reels].sort((a, b) => b.views - a.views || a.rowIndex - b.rowIndex);
-      const candidates = sorted.slice(0, Math.min(3, sorted.length)).map(({postId, views, viewsRaw, durationText, dateText, titleText}) => ({postId, views, viewsRaw, durationText, dateText, titleText}));
-      const chosen = candidates[crypto.randomInt(candidates.length)];
-      debug('chosen', task.pageName, chosen, 'candidates', candidates.map(item => ({id: item.postId, views: item.views, duration: item.durationText})));
-      const flow = await runOneReel(task, chosen, candidates, submission);
+      await sleep(120);
+      const selection = chooseReupReel(table.reels);
+      const chosen = selection.chosen;
+      const candidates = [table.reels[0], table.reels[table.reels.length - 1]]
+        .filter((item, index, arr) => item && arr.findIndex(entry => entry.postId === item.postId) === index)
+        .map(({postId, views, viewsRaw, durationText, dateText, titleText}) => ({postId, views, viewsRaw, durationText, dateText, titleText}));
+      debug('chosen', task.pageName, chosen, 'selection', {mode: selection.mode, newestSec: selection.newestSec, originalSec: selection.originalSec, cutSec: selection.cutSec, cutRatio: selection.cutRatio});
+      const flow = await runOneReel(task, chosen, candidates, submission, selection);
       results.push({ok: true, via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, ...flow});
     } catch (error) {
       let code = error.code || 'REUP_ERROR';
@@ -2867,6 +2927,8 @@ module.exports = {
   planPostReel,
   postToolMate,
   parseViewCount,
+  parseDurationSeconds,
+  chooseReupReel,
   computeReupTrimDrag,
   buildReupReelTasks,
   planReupReel,

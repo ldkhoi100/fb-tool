@@ -29,6 +29,8 @@ const {
   postResultSummary,
   postToolMate,
   parseViewCount,
+  parseDurationSeconds,
+  chooseReupReel,
   computeReupTrimDrag,
   buildReupReelTasks,
   reupResultSummary,
@@ -580,6 +582,37 @@ test('tool-mate reup-plan selects Dang lam Via rows, matches Story Id and relati
   assert.ok(built.skipped.some(item => item.code === 'VIA_PROFILE_NOT_FOUND' && item.pageId === '40'));
   assert.ok(built.skipped.some(item => item.code === 'reup_fields_missing' && item.pageId === '50'));
   assert.equal(built.tasks.some(task => task.pageId === '60'), false);
+});
+
+test('tool-mate reup chooses newest Reel and restarts from original once >25% of original duration is cut', () => {
+  assert.equal(parseDurationSeconds('0:31'), 31);
+  assert.equal(parseDurationSeconds('1:02:03'), 3723);
+  assert.equal(parseDurationSeconds('bad'), null);
+  const keepNewest = chooseReupReel([
+    {postId: 'n', durationText: '0:26'},
+    {postId: 'mid', durationText: '0:28'},
+    {postId: 'o', durationText: '0:31'},
+  ]);
+  assert.equal(keepNewest.chosen.postId, 'n');
+  assert.equal(keepNewest.mode, 'newest');
+  assert.equal(keepNewest.originalSec, 31);
+  assert.equal(keepNewest.newestSec, 26);
+  const restart = chooseReupReel([
+    {postId: 'n', durationText: '0:18'},
+    {postId: 'o', durationText: '0:31'},
+  ]);
+  assert.equal(restart.chosen.postId, 'o');
+  assert.equal(restart.mode, 'restart_from_original');
+  // Exactly 25% is not "more than 25%" → keep newest.
+  const exactQuarter = chooseReupReel([
+    {postId: 'n', durationText: '0:30'},
+    {postId: 'o', durationText: '0:40'},
+  ]);
+  assert.equal(exactQuarter.chosen.postId, 'n');
+  assert.equal(exactQuarter.mode, 'newest');
+  const single = chooseReupReel([{postId: 'only', durationText: '0:31'}]);
+  assert.equal(single.chosen.postId, 'only');
+  assert.equal(chooseReupReel([]), null);
 });
 
 test('tool-mate reup-plan groups all Pages of one Via together before the next Via', () => {
