@@ -160,6 +160,18 @@ function buildPostReelDescription(titleFacebook, limit = POST_UI_LIMIT) {
   };
 }
 
+function buildReupCaption(titleFacebook) {
+  const {blocks, cta} = splitTitleFacebook(titleFacebook);
+  const parts = cta ? [...blocks, cta] : blocks;
+  const caption = parts.join('\n\n').trim();
+  if (!caption) {
+    const error = new Error('Title Facebook has no Part 1 content for reup-reel');
+    error.code = 'DESCRIPTION_EMPTY';
+    throw error;
+  }
+  return {caption, length: caption.length, uiLength: fbUiLength(caption), blocks: parts.length, trimmed: false};
+}
+
 function parseViaCsvRows(text) {
   const rows = parseCsv(String(text || '').replace(/^\uFEFF/, ''));
   if (!rows.length) return [];
@@ -1797,7 +1809,7 @@ function computeReupTrimDrag({track, left, right, duration, headSec, tailSec}) {
 }
 
 function buildReupReelTasks({viaRows, storyRows, profiles = null}) {
-  missingColumns(storyRows, ['STT'], 'Story');
+  missingColumns(storyRows, ['STT', 'Title Facebook'], 'Story');
   const storyByStt = new Map();
   for (const row of storyRows || []) {
     const stt = trimmed(row.STT);
@@ -1836,6 +1848,13 @@ function buildReupReelTasks({viaRows, storyRows, profiles = null}) {
       skipped.push({...base, code: 'story_not_found', message: 'Story ' + idStory + ' not found for Page ' + pageName});
       continue;
     }
+    let captionBuilt;
+    try {
+      captionBuilt = buildReupCaption(story['Title Facebook']);
+    } catch (error) {
+      errors.push({code: error.code || 'DESCRIPTION_ERROR', via, pageId, pageName, sheetRow: row.sheetRow ?? null, stt: trimmed(row.STT), idStory, error: String(error.message || error)});
+      continue;
+    }
     let profile = null;
     if (profiles) {
       profile = matchViaProfile(via, profiles);
@@ -1850,6 +1869,10 @@ function buildReupReelTasks({viaRows, storyRows, profiles = null}) {
       profileId: profile?.profile?.id ?? null,
       profileName: profile?.profileName ?? null,
       storyStt: trimmed(story.STT),
+      caption: captionBuilt.caption,
+      captionLength: captionBuilt.length,
+      captionUiLength: captionBuilt.uiLength,
+      captionBlocks: captionBuilt.blocks,
     });
   }
   const groups = [];
@@ -1878,7 +1901,7 @@ async function planReupReel({conversation, runDir, viaCsv = null, storyCsv = nul
   const storyTextInput = storyCsv ? fs.readFileSync(path.resolve(storyCsv), 'utf8') : null;
   const [viaText, storyText] = await Promise.all([
     viaTextInput != null ? Promise.resolve(viaTextInput) : fetchSheetCsvFresh(sheetMatch[1], 'Via'),
-    storyTextInput != null ? Promise.resolve(storyTextInput) : fetchSheetCsvFresh(sheetMatch[1], 'Story', 'select A'),
+    storyTextInput != null ? Promise.resolve(storyTextInput) : fetchSheetCsvFresh(sheetMatch[1], 'Story', 'select A,E'),
   ]);
   const viaRows = parseViaCsvRows(viaText);
   const storyRows = csvToObjects(storyText);
@@ -2256,6 +2279,63 @@ async function runReupFlow(tasks, port, options = {}) {
     target.e.click();
     return {ok: true, changed: true, checked: before, label: target.cleanLabel.slice(0, 60)};
   })()`);
+
+  const fillPublishCaption = async task => {
+    const caption = String(task.caption == null ? '' : task.caption);
+    if (!caption) return {ok: true, length: 0, skipped: true};
+    const locateExpr = `(() => { ${VIS}
+      const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Publish video|Xuất bản video|Đăng video|Review and publish|Xem lại và xuất bản|Publish reels|Publish both|Đăng thước phim|Xuất bản thước phim|Đăng cả hai/i.test(d.innerText || ''));
+      if (!dlg) return {ok: false, reason: 'no_dialog'};
+      const els = [...dlg.querySelectorAll('textarea,[contenteditable="true"][role="textbox"],input[type="text"]')].filter(visible);
+      const el = els.find(e => /Tạo phụ đề cho thước phim|Caption your reel|Describe your reel|Mô tả thước phim/i.test([e.getAttribute('placeholder'), e.getAttribute('aria-label')].filter(Boolean).join(' '))) || els[0];
+      if (!el) return {ok: false, reason: 'no_field'};
+      el.scrollIntoView({block: 'center', inline: 'center'});
+      el.focus();
+      if (el.tagName === 'TEXTAREA' || el.tagName === 'INPUT') {
+        if (typeof el.select === 'function') el.select();
+      } else {
+        const sel = window.getSelection();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      return {ok: true, tag: el.tagName, placeholder: el.getAttribute('placeholder') || el.getAttribute('aria-label') || ''};
+    })()`;
+    const readBackExpr = `(() => { ${VIS}
+      const expected = ${JSON.stringify(caption)};
+      const norm = value => String(value == null ? '' : value).replace(/\\r\\n/g, '\\n');
+      const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Publish video|Xuất bản video|Đăng video|Review and publish|Xem lại và xuất bản|Publish reels|Publish both|Đăng thước phim|Xuất bản thước phim|Đăng cả hai/i.test(d.innerText || ''));
+      if (!dlg) return {ok: false, reason: 'no_dialog'};
+      const els = [...dlg.querySelectorAll('textarea,[contenteditable="true"][role="textbox"],input[type="text"]')].filter(visible);
+      const el = els.find(e => /Tạo phụ đề cho thước phim|Caption your reel|Describe your reel|Mô tả thước phim/i.test([e.getAttribute('placeholder'), e.getAttribute('aria-label')].filter(Boolean).join(' '))) || els[0];
+      if (!el) return {ok: false, reason: 'no_field'};
+      const text = el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' ? el.value : (el.innerText || el.textContent || '');
+      const actual = norm(text), want = norm(expected);
+      const match = actual === want || (actual.length >= want.length - 2 && actual.length <= want.length + 4 && actual.includes(want.slice(0, 60)) && actual.includes(want.slice(-60)));
+      return {ok: true, tag: el.tagName, match, length: text.length, expectedLength: expected.length};
+    })()`;
+    const field = await waitStage('publish caption field ' + task.pageName, locateExpr, 15000, 'REUP_CAPTION_FIELD_NOT_FOUND', 80);
+    debug('caption field', task.pageName, field);
+    let lastCheck = null;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      if (attempt > 1) {
+        const again = await evaluate(locateExpr);
+        if (!again.ok) throw fail('REUP_CAPTION_FIELD_NOT_FOUND', 'Caption field disappeared while retrying ' + task.pageName + ': ' + JSON.stringify(again));
+      }
+      await client.call('Input.insertText', {text: caption});
+      for (const waitMs of [100, 180, 300]) {
+        await sleep(waitMs);
+        lastCheck = await evaluate(readBackExpr);
+        if (lastCheck && lastCheck.ok && lastCheck.match) {
+          debug('caption inserted', task.pageName, {attempt, length: lastCheck.length, tag: lastCheck.tag});
+          return {ok: true, length: caption.length, tag: lastCheck.tag, attempt, placeholder: field.placeholder};
+        }
+      }
+      debug('caption check mismatch', task.pageName, {attempt, lastCheck});
+    }
+    throw fail('REUP_CAPTION_MISMATCH', 'Caption was not fully inserted for ' + task.pageName + ': ' + JSON.stringify(lastCheck).slice(0, 260));
+  };
 
   const runOneReel = async (task, chosen, candidates, submission, selection = null) => {
     const startedAt = Date.now();
@@ -2636,6 +2716,9 @@ async function runReupFlow(tasks, port, options = {}) {
     }
     if (pub.stories && pub.stories.checked) throw fail('REUP_STORIES_UNCHECK_FAILED', 'Could not untick Stories for ' + task.pageName);
 
+    const captionFill = await fillPublishCaption(task);
+    debug('caption filled', task.pageName, captionFill);
+
     let publishBtn = null;
     const btnDeadline = Date.now() + 15000;
     while (Date.now() < btnDeadline) {
@@ -2674,6 +2757,7 @@ async function runReupFlow(tasks, port, options = {}) {
       candidates,
       trim: trimResult,
       crop: cropDrag,
+      caption: captionFill,
       publish: {buttonText: publishBtn.text, reelsChecked: !!(pub.reels && pub.reels.checked), storiesChecked: !!(pub.stories && pub.stories.checked), jsDialogs: jsDialogs.slice(-3)},
       publishedAt: new Date().toISOString(),
       elapsedMs: Date.now() - startedAt,
@@ -2931,6 +3015,7 @@ module.exports = {
   chooseReupReel,
   computeReupTrimDrag,
   buildReupReelTasks,
+  buildReupCaption,
   planReupReel,
   runReupFlow,
   reupResultSummary,

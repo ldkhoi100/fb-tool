@@ -33,6 +33,7 @@ const {
   chooseReupReel,
   computeReupTrimDrag,
   buildReupReelTasks,
+  buildReupCaption,
   reupResultSummary,
   reupToolMate,
 } = require('../scripts/tool-mate');
@@ -504,6 +505,7 @@ test('tool-mate UI automation supports both Vietnamese and English Facebook inte
     'Confirm editor exit', 'Exit editor', 'Xác nhận thoát',
     'Choose your clip using the transcript', 'bản ghi lời thoại',
     'Tạo video', 'Đăng video', 'Đăng thước phim', 'Thoát(?: công cụ| trình)? chỉnh sửa', 'Mở menu thả xuống', 'bản chép lời',
+    'Tạo phụ đề cho thước phim', 'Caption your reel', 'REUP_CAPTION_MISMATCH',
     'editor_closed', 'Timed out waiting for create reel panel to close after posting',
   ];
   for (const token of required) assert.ok(source.includes(token), 'missing bilingual UI token: ' + token);
@@ -570,12 +572,18 @@ test('tool-mate reup-plan selects Dang lam Via rows, matches Story Id and relati
     viaRow({STT: '57', Status: 'Đang làm', Via: 'Nicole Mendez', 'Id Story': '210', 'Id page': '50', 'Name page': ''}),
     viaRow({STT: '58', Status: 'Chưa làm', Via: 'Nicole Mendez', 'Id Story': '210', 'Id page': '60', 'Name page': 'Page F'}),
   ];
-  const storyRows = [{STT: '210'}, {STT: '228'}];
+  const storyRows = [
+    {STT: '210', 'Title Facebook': 'PART 1:\n\nCaption 210 Part 1.\n\n🔥 PART 2 IS READY! More soon.\n\nPART 2:\n\nHidden 210.'},
+    {STT: '228', 'Title Facebook': 'PART 1:\n\nCaption 228 Part 1.\n\nPART 2:\n\nHidden 228.'},
+  ];
   const built = buildReupReelTasks({viaRows, storyRows, profiles});
   assert.deepEqual(built.tasks.map(task => [task.pageName, task.idStory, task.profileId, task.profileName]), [
     ['Michael Joan', '210', 'p1', 'Nicole Mendez 15k'],
     ['Nash Patricia', '228', 'p1', 'Nicole Mendez 15k'],
   ]);
+  assert.equal(built.tasks[0].caption, 'Caption 210 Part 1.\n\n🔥 PART 2 IS READY! More soon.');
+  assert.equal(built.tasks[1].caption, 'Caption 228 Part 1.');
+  assert.equal(built.tasks[0].caption.includes('Hidden 210.'), false);
   assert.deepEqual(built.groups.map(group => [group.via, group.taskCount]), [['Nicole Mendez', 2]]);
   assert.equal(built.skipped.length, 3);
   assert.ok(built.skipped.some(item => item.code === 'story_not_found' && item.pageId === '30'));
@@ -623,9 +631,24 @@ test('tool-mate reup-plan groups all Pages of one Via together before the next V
     viaRow({STT: '3', Status: 'Đang làm', Via: 'Mỹ Lan', 'Name page': 'Page C', 'Id page': '30', 'Id Story': '210'}),
     viaRow({STT: '4', Status: 'Đang làm', Via: 'Nicole Mendez', 'Name page': 'Page D', 'Id page': '40', 'Id Story': '210'}),
   ];
-  const built = buildReupReelTasks({viaRows, storyRows: [{STT: '210'}], profiles});
+  const built = buildReupReelTasks({viaRows, storyRows: [{STT: '210', 'Title Facebook': 'PART 1:\n\nCaption 210.'}], profiles});
   assert.deepEqual(built.groups.map(group => [group.via, group.taskCount]), [['Mỹ Lan', 2], ['Nicole Mendez', 2]]);
   assert.deepEqual(built.tasks.map(task => task.pageName), ['Page A', 'Page C', 'Page B', 'Page D']);
+});
+
+test('tool-mate reup caption keeps full Part 1 from Title Facebook above 2500 chars', () => {
+  const blocks = Array.from({length: 70}, (_, i) => 'Paragraph ' + i + ' ' + 'x'.repeat(35));
+  const raw = 'PART 1:\n\n' + blocks.join('\n\n') + '\n\n🔥 PART 2 IS READY! Keep reading.\n\nPART 2:\n\nDo not include this.';
+  const built = buildReupCaption(raw);
+  assert.ok(built.length > 2500);
+  assert.equal(built.trimmed, false);
+  assert.ok(built.caption.startsWith('Paragraph 0'));
+  assert.ok(built.caption.includes('\n\nParagraph 69'));
+  assert.ok(built.caption.endsWith('🔥 PART 2 IS READY! Keep reading.'));
+  assert.equal(built.caption.includes('Do not include this.'), false);
+  assert.equal(built.caption.includes('PART 1:'), false);
+  assert.throws(() => buildReupCaption('PART 2:\n\nnothing'), /no Part 1/);
+  assert.throws(() => buildReupCaption('   '), /no Part 1/);
 });
 
 test('tool-mate reup summary shows published, no-reel and error outcomes', () => {
