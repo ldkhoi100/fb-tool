@@ -1746,6 +1746,27 @@ function parseViewCount(value) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function computeReupTrimDrag({track, left, right, duration, headSec, tailSec}) {
+  const pxPerSec = track.w / duration;
+  const trackStart = track.x;
+  const trackEnd = track.x + track.w;
+  const targetHeadSec = Math.max(0, Math.min(headSec, Math.max(0, duration - 1)));
+  const targetTailSec = Math.max(0, Math.min(tailSec, Math.max(0, duration - targetHeadSec - 1)));
+  const targetStartX = trackStart + targetHeadSec * pxPerSec;
+  const targetEndX = trackEnd - targetTailSec * pxPerSec;
+  return {
+    pxPerSec,
+    initialHeadSec: (left.x + left.w - trackStart) / pxPerSec,
+    initialTailSec: (trackEnd - right.x) / pxPerSec,
+    targetHeadSec,
+    targetTailSec,
+    targetStartX,
+    targetEndX,
+    leftDx: targetStartX - (left.x + left.w),
+    rightDx: targetEndX - right.x,
+  };
+}
+
 function buildReupReelTasks({viaRows, storyRows, profiles = null}) {
   missingColumns(storyRows, ['STT'], 'Story');
   const storyByStt = new Map();
@@ -1868,7 +1889,10 @@ function reupResultSummary(result, plan = {}) {
     const details = ['✅ Đã reup'];
     if (item.reel?.durationText) details.push('Reel ' + item.reel.durationText);
     if (item.reel && item.reel.views != null) details.push(item.reel.views + ' views');
-    if (trim.initialSec != null && trim.finalSec != null) details.push(trim.initialSec + 's→' + trim.finalSec + 's');
+    if (trim.finalSec != null) {
+      if (trim.actualHeadSec != null && trim.actualTailSec != null) details.push(trim.finalSec + 's (cắt đầu ' + trim.actualHeadSec + 's, đuôi ' + trim.actualTailSec + 's)');
+      else if (trim.initialSec != null) details.push(trim.initialSec + 's→' + trim.finalSec + 's');
+    }
     if (crop.corner) details.push('crop ' + crop.corner + ' ' + crop.inch + 'in');
     lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ${tableCell(details.join(' · '), 160)} |`);
   }
@@ -2242,17 +2266,27 @@ async function runReupFlow(tasks, port, options = {}) {
     if (!trimBefore.ok) throw fail('REUP_TRIM_NOT_READY', 'Trim editor did not settle for ' + task.pageName);
     debug('trimBefore', task.pageName, {leftX: round1(trimBefore.left.x), rightX: round1(trimBefore.right.x), selectedSec: round2(trimBefore.selectedSec), duration: trimBefore.duration, readyState: trimBefore.readyState});
 
-    const headSec = crypto.randomInt(1, 11) / 10;
-    const tailSec = crypto.randomInt(2, 31) / 10;
-    const maxTrim = Math.max(0, trimBefore.selectedSec - 5);
-    const headTrim = Math.min(headSec, maxTrim / 2);
-    const tailTrim = Math.min(tailSec, Math.max(0, maxTrim - headTrim));
-    const pxPerSec = trimBefore.pxPerSec;
+    const targetHeadSec = crypto.randomInt(0, 101) / 100;
+    let targetTailSec = crypto.randomInt(0, 301) / 100;
+    if (targetHeadSec === 0 && targetTailSec === 0) targetTailSec = 0.05;
+    const trimPlan = computeReupTrimDrag({
+      track: trimBefore.track,
+      left: trimBefore.left,
+      right: trimBefore.right,
+      duration: trimBefore.duration,
+      headSec: targetHeadSec,
+      tailSec: targetTailSec,
+    });
+    const pxPerSec = trimPlan.pxPerSec;
 
-    const dragHandle = async (which, dx, label) => {
-      for (let attempt = 1; attempt <= 2; attempt += 1) {
+    const dragHandle = async (which, targetContentX, label) => {
+      const contentOf = state => which === 'left' ? state.left.x + state.left.w : state.right.x;
+      let last = null;
+      for (let attempt = 1; attempt <= 3; attempt += 1) {
         const before = await readTrimState();
         if (!before.ok) throw fail('REUP_TRIM_NOT_READY', 'Trim editor disappeared during ' + label);
+        const dx = targetContentX - contentOf(before);
+        if (Math.abs(dx) <= 1.25) return before;
         const moved = await evaluate(`(async () => { ${VIS}
           const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
           if (!dlg) return {ok: false, reason: 'no_dialog'};
@@ -2262,7 +2296,7 @@ async function runReupFlow(tasks, port, options = {}) {
           const el = ${which === 'left' ? 'outer[0]' : 'outer[outer.length - 1]'};
           const r = el.getBoundingClientRect();
           const sx = r.x + r.width / 2, sy = r.y + r.height / 2;
-          const dx = ${JSON.stringify(dx * (attempt === 1 ? 1 : 1.15))};
+          const dx = ${JSON.stringify(dx)};
           const mk = (type, x, y, buttons) => new MouseEvent(type, {bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons});
           el.dispatchEvent(mk('mousedown', sx, sy, 1));
           await new Promise(resolve => setTimeout(resolve, 35));
@@ -2281,23 +2315,29 @@ async function runReupFlow(tasks, port, options = {}) {
         await sleep(200);
         const after = await readTrimState();
         if (!after.ok) continue;
-        if (which === 'left' ? after.left.x >= before.left.x + Math.abs(dx) * 0.45 : after.right.x <= before.right.x - Math.abs(dx) * 0.45) return after;
+        last = {before: round1(contentOf(before)), after: round1(contentOf(after)), target: round1(targetContentX), dx: round1(dx)};
+        if (Math.abs(targetContentX - contentOf(after)) <= Math.max(2, Math.abs(dx) * 0.15)) return after;
       }
-      throw fail('REUP_TRIM_FAILED', 'Trim handle did not move for ' + label);
+      throw fail('REUP_TRIM_FAILED', 'Trim handle did not reach target for ' + label + ': ' + JSON.stringify(last));
     };
 
-    await dragHandle('left', headTrim * pxPerSec, 'left');
-    await dragHandle('right', -tailTrim * pxPerSec, 'right');
+    await dragHandle('left', trimPlan.targetStartX, 'left');
+    await dragHandle('right', trimPlan.targetEndX, 'right');
     const finalTrim = await readTrimState();
     if (!finalTrim.ok) throw fail('REUP_TRIM_NOT_READY', 'Trim editor not readable after trimming ' + task.pageName);
+    const trackStart = trimBefore.track.x;
+    const trackEnd = trimBefore.track.x + trimBefore.track.w;
     const trimResult = {
-      headRequestedSec: headSec,
-      tailRequestedSec: tailSec,
-      actualHeadSec: round2((finalTrim.left.x + finalTrim.left.w - (trimBefore.left.x + trimBefore.left.w)) / pxPerSec),
-      actualTailSec: round2((trimBefore.right.x - finalTrim.right.x) / pxPerSec),
+      headRequestedSec: round2(trimPlan.targetHeadSec),
+      tailRequestedSec: round2(trimPlan.targetTailSec),
+      actualHeadSec: round2((finalTrim.left.x + finalTrim.left.w - trackStart) / pxPerSec),
+      actualTailSec: round2((trackEnd - finalTrim.right.x) / pxPerSec),
+      initialHeadSec: round2(trimPlan.initialHeadSec),
+      initialTailSec: round2(trimPlan.initialTailSec),
       initialSec: round2(trimBefore.selectedSec),
       finalSec: round2(finalTrim.selectedSec),
       duration: finalTrim.duration,
+      measuredFrom: 'full_track',
     };
     debug('trimDone', task.pageName, trimResult);
 
@@ -2772,6 +2812,7 @@ module.exports = {
   planPostReel,
   postToolMate,
   parseViewCount,
+  computeReupTrimDrag,
   buildReupReelTasks,
   planReupReel,
   runReupFlow,

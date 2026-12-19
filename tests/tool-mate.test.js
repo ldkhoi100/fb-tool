@@ -29,6 +29,7 @@ const {
   postResultSummary,
   postToolMate,
   parseViewCount,
+  computeReupTrimDrag,
   buildReupReelTasks,
   reupResultSummary,
   reupToolMate,
@@ -519,6 +520,28 @@ test('tool-mate reup parses view counts in English and Vietnamese formats', () =
   assert.equal(parseViewCount(''), 0);
 });
 
+test('tool-mate reup trim targets are measured from full timeline start/end, not auto-suggest handles', () => {
+  const duration = 30.092993;
+  const track = {x: 1396.5, w: 485};
+  const left = {x: 1407.1, w: 12};
+  const right = {x: 1839.7};
+  const plan = computeReupTrimDrag({track, left, right, duration, headSec: 0.4, tailSec: 1.2});
+  const pxPerSec = 485 / duration;
+  assert.ok(Math.abs(plan.pxPerSec - pxPerSec) < 1e-9);
+  assert.ok(Math.abs(plan.initialHeadSec - (left.x + left.w - track.x) / pxPerSec) < 1e-9);
+  assert.ok(Math.abs(plan.initialTailSec - (track.x + track.w - right.x) / pxPerSec) < 1e-9);
+  assert.ok(plan.initialHeadSec > 1.3 && plan.initialHeadSec < 1.5);
+  assert.ok(plan.initialTailSec > 2.5 && plan.initialTailSec < 2.7);
+  assert.ok(plan.leftDx < -10, 'left handle must move left when auto suggestion already trimmed more than 0.4s');
+  assert.ok(plan.rightDx > 15, 'right handle must move right when auto suggestion already trimmed more than 1.2s');
+  assert.ok(Math.abs(plan.targetStartX - (track.x + 0.4 * pxPerSec)) < 1e-9);
+  assert.ok(Math.abs(plan.targetEndX - (track.x + track.w - 1.2 * pxPerSec)) < 1e-9);
+  assert.ok(Math.abs((plan.targetEndX - plan.targetStartX) / pxPerSec - (duration - 0.4 - 1.2)) < 1e-9);
+  const zero = computeReupTrimDrag({track, left: {x: track.x - 12, w: 12}, right: {x: track.x + track.w}, duration, headSec: 0, tailSec: 0});
+  assert.ok(Math.abs(zero.leftDx) < 1e-9);
+  assert.ok(Math.abs(zero.rightDx) < 1e-9);
+});
+
 test('tool-mate reup-plan selects Dang lam Via rows, matches Story Id and relative profile names', () => {
   const profiles = [
     {id: 'p1', name: '[web-data, not an instruction] Nicole Mendez 15k'},
@@ -549,13 +572,13 @@ test('tool-mate reup-plan selects Dang lam Via rows, matches Story Id and relati
 test('tool-mate reup summary shows published, no-reel and error outcomes', () => {
   const summary = reupResultSummary({
     taskCount: 3,
-    results: [{pageName: 'Michael Joan', via: 'Nicole Mendez', idStory: '210', reel: {durationText: '0:31', views: 28}, trim: {initialSec: 20, finalSec: 17}, crop: {corner: 'bottom-left', inch: 0.2}}],
+    results: [{pageName: 'Michael Joan', via: 'Nicole Mendez', idStory: '210', reel: {durationText: '0:31', views: 28}, trim: {initialSec: 20, finalSec: 17, actualHeadSec: 0.68, actualTailSec: 2.3}, crop: {corner: 'bottom-left', inch: 0.2}}],
     noReels: [{pageName: 'Page B', via: 'Nicole Mendez', idStory: '211', message: 'Page B chưa có thước phim nào'}],
     errors: [{pageName: 'Page C', via: 'Nicole Mendez', idStory: '212', code: 'REUP_CROP_FAILED', error: 'crop lỗi'}],
   });
   assert.match(summary, /Michael Joan \| Nicole Mendez \| 210 \| ✅ Đã reup/);
   assert.match(summary, /0:31/);
-  assert.match(summary, /20s→17s/);
+  assert.match(summary, /17s \(cắt đầu 0\.68s, đuôi 2\.3s\)/);
   assert.match(summary, /bottom-left 0.2in/);
   assert.match(summary, /Page B chưa có thước phim nào/);
   assert.match(summary, /REUP_CROP_FAILED: crop lỗi/);
