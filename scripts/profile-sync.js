@@ -248,6 +248,14 @@ function generateSheetSecret() {
   return randomBytes(32).toString('base64url');
 }
 
+const APPS_SCRIPT_TEMPLATE = path.join(__dirname, '..', 'assets', 'apps-script-webhook.gs');
+function appsScriptTemplateForSecret(secret) {
+  const template = fs.readFileSync(APPS_SCRIPT_TEMPLATE, 'utf8');
+  const marker = 'const SECRET = __SECRET__;';
+  if (!template.includes(marker)) throw new Error('Apps Script template is missing the SECRET placeholder');
+  return template.split(marker).join('const SECRET = ' + JSON.stringify(String(secret)) + ';');
+}
+
 function parseSettingsChangesWithMeta(input) {
   let value;
   try { value = JSON.parse(String(input || '{}')); } catch { throw new Error('Settings must be a JSON object.'); }
@@ -307,6 +315,16 @@ async function updateSettings(conversation, changesJson, options = {}) {
   }
   const output = {profile, status: result.reply.status, settings: result.reply.settings};
   if (Object.keys(generated).length) output.generated = generated;
+  if (Object.prototype.hasOwnProperty.call(changes, 'sheet_secret')) {
+    const scriptFile = path.join(path.resolve(conversation), 'apps-script-webhook.gs');
+    if (changes.sheet_secret) {
+      fs.writeFileSync(scriptFile, appsScriptTemplateForSecret(changes.sheet_secret), {mode: 0o600});
+      try { fs.chmodSync(scriptFile, 0o600); } catch { /* Windows */ }
+      output.scriptFile = scriptFile;
+    } else {
+      try { fs.rmSync(scriptFile, {force: true}); } catch { /* best effort */ }
+    }
+  }
   return output;
 }
 
@@ -411,4 +429,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = {profileStatus, setUsername, prepare, publish, requestChatLink, approveChatLink, completeChatLink, updateSettings, parseSettingsChanges, parseSettingsChangesWithMeta, generateSheetSecret, validSheetWebhookUrl, recipientId, recipientFingerprint};
+module.exports = {profileStatus, setUsername, prepare, publish, requestChatLink, approveChatLink, completeChatLink, updateSettings, parseSettingsChanges, parseSettingsChangesWithMeta, generateSheetSecret, appsScriptTemplateForSecret, validSheetWebhookUrl, recipientId, recipientFingerprint};

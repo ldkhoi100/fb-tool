@@ -8,8 +8,10 @@ Skill gọi HTTPS POST từ Node tới webhook đã lưu trong `/setting`; khôn
 
 ## 1. Tạo webhook trên Google Sheet
 
+Khi `/setting` đặt `sheet_secret` mới (nhập tay hoặc `auto`), skill tự gửi thêm file **`apps-script-webhook.gs`** (đã điền sẵn `const SECRET`) trong thư mục cuộc trò chuyện để bạn bấm vào copy toàn bộ nội dung dán vào Apps Script. File mẫu gốc nằm tại `assets/apps-script-webhook.gs`.
+
 1. Mở Google Sheet đã cấu hình trong `/setting` → **Tiện ích mở rộng → Apps Script**.
-2. Dán đoạn code sau; thay `SECRET` bằng chuỗi bí mật dài (tối thiểu 8, nên 32+ ký tự in được). Có thể dùng `/setting` với `sheet_secret: auto` (hoặc chọn `auto` trong form `/setting`) để skill tự tạo secret và trả về cho bạn copy vào đây:
+2. Dán đoạn code sau (hoặc toàn bộ nội dung file `apps-script-webhook.gs` đã nhận); thay `SECRET` bằng chuỗi bí mật dài (tối thiểu 8, nên 32+ ký tự in được). Có thể dùng `/setting` với `sheet_secret: auto` (hoặc chọn `auto` trong form `/setting`) để skill tự tạo secret và trả về cho bạn copy vào đây:
 
 ```js
 const SECRET = 'thay-bang-secret-dai-32-ky-tu';
