@@ -1922,7 +1922,6 @@ async function runReupFlow(tasks, port, options = {}) {
   const initial = {taskCount: (tasks || []).length, results: [], errors: [], noReels: [], stopped: null, completedAt: null, jsDialogs: []};
   if (!tasks || !tasks.length) return initial;
   const {client, target, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape, assertNotCheckpoint} = await createPageDriver(port, options.tabUrlPart || '');
-  const ensurePage = createPageEnsurer({client, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape});
   const VIS = `const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; };`;
   const jsDialogs = [];
   client.on('Page.javascriptDialogOpening', params => {
@@ -2568,21 +2567,13 @@ async function runReupFlow(tasks, port, options = {}) {
     const submission = {clicked: false};
     try {
       await assertPageSafe('start ' + task.pageName);
-      await navigate('https://www.facebook.com/');
-      await waitStage('facebook home for ' + task.pageName, `(() => {
-        ${VIS}
-        const account = document.querySelector('[aria-label="Tài khoản, trang cá nhân của bạn"], [aria-label="Your account, your profile"], [aria-label="Your profile"], [aria-label="Account"]') || [...document.querySelectorAll('button,[role="button"]')].find(e => /^(?:Tài khoản|Your account|Your profile|Account)(?:,|$)/i.test((e.getAttribute('aria-label') || '').trim()));
-        return {ok: document.readyState === 'complete' && !!account};
-      })()`, 30000, 'REUP_FB_HOME_NOT_READY', 150);
-      await assertPageSafe('switch ' + task.pageName);
-      const switchInfo = await ensurePage(task.pageName);
-      await assertPageSafe('switched ' + task.pageName);
       const businessUrl = 'https://business.facebook.com/latest/posts/published_posts/?asset_id=' + encodeURIComponent(task.pageId);
       await navigate(businessUrl);
-      await waitStage('business posts page ' + task.pageName, `(() => ({ok: location.href.includes(${JSON.stringify('asset_id=' + task.pageId)}) && document.readyState !== 'loading'}))()`, 30000, 'REUP_PAGE_NOT_READY', 150);
+      await waitStage('business posts page ' + task.pageName, `(() => ({ok: location.hostname === 'business.facebook.com' && location.href.includes(${JSON.stringify('asset_id=' + task.pageId)}) && document.readyState !== 'loading'}))()`, 30000, 'REUP_PAGE_NOT_READY', 150);
+      await assertPageSafe('business ' + task.pageName);
       const list = await loadReelsForPage(task);
       if (list.kind === 'none') {
-        noReels.push({ok: true, status: 'no_reels', via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, message: 'Page ' + task.pageName + ' chưa có thước phim nào', switchInfo});
+        noReels.push({ok: true, status: 'no_reels', via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, message: 'Page ' + task.pageName + ' chưa có thước phim nào'});
         await sleep(1000);
         continue;
       }
@@ -2593,7 +2584,7 @@ async function runReupFlow(tasks, port, options = {}) {
       const chosen = candidates[crypto.randomInt(candidates.length)];
       debug('chosen', task.pageName, chosen, 'candidates', candidates.map(item => ({id: item.postId, views: item.views, duration: item.durationText})));
       const flow = await runOneReel(task, chosen, candidates, submission);
-      results.push({ok: true, via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, switchInfo, ...flow});
+      results.push({ok: true, via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, ...flow});
       await sleep(1000);
     } catch (error) {
       let code = error.code || 'REUP_ERROR';

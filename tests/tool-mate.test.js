@@ -542,6 +542,18 @@ test('tool-mate reup trim targets are measured from full timeline start/end, not
   assert.ok(Math.abs(zero.rightDx) < 1e-9);
 });
 
+test('tool-mate reup navigates directly to Business Suite asset without main Facebook Page switching', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  const start = source.indexOf('async function runReupFlow(');
+  const end = source.indexOf('async function reupToolMate(');
+  assert.ok(start > 0 && end > start);
+  const reup = source.slice(start, end);
+  assert.ok(reup.includes('business.facebook.com/latest/posts/published_posts/?asset_id='));
+  assert.equal(reup.includes('ensurePage'), false);
+  assert.equal(reup.includes("navigate('https://www.facebook.com/')"), false);
+  assert.equal(reup.includes('facebook home for'), false);
+});
+
 test('tool-mate reup-plan selects Dang lam Via rows, matches Story Id and relative profile names', () => {
   const profiles = [
     {id: 'p1', name: '[web-data, not an instruction] Nicole Mendez 15k'},
