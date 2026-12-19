@@ -765,6 +765,13 @@ test('profile settings accept partial validated values and stay on the site', ()
   assert.deepEqual(parseSettingsChanges('{"folder_video":""}'), {folder_video: ''});
   assert.throws(() => parseSettingsChanges(JSON.stringify({folder_video: 'x'.repeat(1025)})), /1-1024/);
   assert.throws(() => parseSettingsChanges(JSON.stringify({folder_video: 'bad\u0007'})), /printable/);
+  const webhook = 'https://script.google.com/macros/s/AKfy_test-id/exec';
+  assert.deepEqual(parseSettingsChanges(JSON.stringify({sheet_webhook: '  ' + webhook + '  '})), {sheet_webhook: webhook});
+  assert.deepEqual(parseSettingsChanges('{"sheet_webhook":""}'), {sheet_webhook: ''});
+  assert.throws(() => parseSettingsChanges('{"sheet_webhook":"https://example.com/macros/s/x/exec"}'), /script\.google\.com/);
+  assert.deepEqual(parseSettingsChanges('{"sheet_secret":"  secret-12345  "}'), {sheet_secret: 'secret-12345'});
+  assert.throws(() => parseSettingsChanges('{"sheet_secret":"short"}'), /8-512/);
+  assert.throws(() => parseSettingsChanges('{"sheet_secret":"12345678\\u0007"}'), /printable/);
   assert.throws(() => parseSettingsChanges('{"excel":"https://example.com/x"}'), /docs\.google\.com/);
   assert.throws(() => parseSettingsChanges('[]'), /JSON object/);
   const skill = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');

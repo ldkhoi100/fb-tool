@@ -8,14 +8,14 @@ Show the fb-tool quick reference. Start the timer as usual, print the three tabl
 |---|---|---|
 | `/help` | Hiện bảng hướng dẫn này | `/help` |
 | `/set-username` | Đăng ký username mới hoặc đổi tên profile của chat; dữ liệu đi theo tên mới. Tên viết liền, chữ thường a–z và số | `/set-username fanpage01` |
-| `/setting` | Lưu cấu hình của profile: `apiweb` (token OnePublish), `excel` (link Google Sheets), `sheet` (tên tab Excel), `keyproxy` (khóa CloudSale, dùng khi mở profile MateLogin gặp proxy chết để đổi IP gốc), `folder_video` (thư mục lưu video trên máy, tuỳ chọn; bắt buộc để dùng `/tool-mate: mode: post-reel` và `mode: reup-reel`). Gõ `/setting` rồi Enter sẽ mở form nhập | `/setting` |
+| `/setting` | Lưu cấu hình của profile: `apiweb` (token OnePublish), `excel` (link Google Sheets), `sheet` (tên tab Excel), `keyproxy` (khóa CloudSale, dùng khi mở profile MateLogin gặp proxy chết để đổi IP gốc), `folder_video` (thư mục lưu video trên máy, tuỳ chọn; bắt buộc để dùng `/tool-mate: mode: post-reel` và `mode: reup-reel`), `sheet_webhook` (URL Apps Script Web App `/exec`) và `sheet_secret` (secret của Apps Script). Gõ `/setting` rồi Enter sẽ mở form nhập | `/setting` |
 | `/link-profile` | Liên kết chat hoặc phiên OpenCode khác vào profile đang có (chủ profile duyệt) | `/link-profile fanpage01 opencode:SESSION_ID` |
 | `/stats-fanpage` | Đo Views Reel và Followers; dán link Page bên dưới hoặc để trống dùng danh sách đã lưu | `/stats-fanpage https://www.facebook.com/...` |
 | `/stats-fanpage mode: check-name` | Như trên, kèm rà đúng tên Fanpage theo Page ID | `/stats-fanpage mode: check-name` |
 | `/stats-fanpage mode: auto-link` | Thống kê xong tự tạo ảnh + đăng truyện cho Reel ☣️ và ghi link phần 2 vào cột `Link Mới` | `/stats-fanpage mode: auto-link` |
 | `/auto-update-link` | Rà các Reel ☣️ đã lưu, tìm link do Page đăng và đổi sang ✅. Không đo lại Views | `/auto-update-link` |
 | `/tool-mate: mode: link-reel` | Bình luận nội dung `FULL TITLE` cho từng Reel ☣️ theo Sheet `Via`/`Story` bằng profile MateLogin, rồi cập nhật báo cáo ☣️ → ✅ một lần cuối | `/tool-mate: mode: link-reel` |
-| `/tool-mate: mode: post-reel` | Đăng thước phim từ video trong `folder_video` theo Sheet `Via`/`Story` bằng profile MateLogin (tuần tự theo Via), rồi chỉ sửa cột `Status` thành `Đang làm`; kết quả báo dạng bảng gọn | `/tool-mate: mode: post-reel` |
+| `/tool-mate: mode: post-reel` | Đăng thước phim từ video trong `folder_video` theo Sheet `Via`/`Story` bằng profile MateLogin (tuần tự theo Via), rồi cập nhật cột `Status` thành `Đang làm` qua Apps Script Web App; kết quả báo dạng bảng gọn | `/tool-mate: mode: post-reel` |
 
 ## Mode `auto-link` cần gì
 

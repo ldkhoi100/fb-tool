@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 
@@ -22,6 +23,9 @@ const {
   buildPostReelTasks,
   createErrorRepeatGuard,
   buildSheetStatusUpdates,
+  requireSheetWebhookSettings,
+  callSheetWebhook,
+  applySheetStatusUpdates,
   postResultSummary,
   postToolMate,
 } = require('../scripts/tool-mate');
@@ -350,11 +354,108 @@ test('tool-mate post-reel stops when the same page error repeats a second time',
 
 test('tool-mate post-reel builds sheet status updates only from confirmed successes', () => {
   const updates = buildSheetStatusUpdates([
-    {ok: true, dryRun: true, sheetRow: 54, stt: '53', idStory: '210', pageName: 'Michael Joan', via: 'Nicole Mendez'},
-    {ok: true, sheetRow: 60, stt: '59', idStory: '212', pageName: 'Page B', via: 'Mỹ Lan', descriptionTrimmed: true},
-    {ok: false, sheetRow: 61, stt: '60', idStory: '213', pageName: 'Page C', via: 'Mỹ Lan'},
+    {ok: true, dryRun: true, sheetRow: 54, stt: '53', idStory: '210', pageId: 'p0', pageName: 'Michael Joan', via: 'Nicole Mendez'},
+    {ok: true, sheetRow: 60, stt: '59', idStory: '212', pageId: 'p2', pageName: 'Page B', via: 'Mỹ Lan', descriptionTrimmed: true},
+    {ok: false, sheetRow: 61, stt: '60', idStory: '213', pageId: 'p3', pageName: 'Page C', via: 'Mỹ Lan'},
   ]);
-  assert.deepEqual(updates, [{sheetRow: 60, stt: '59', idStory: '212', pageName: 'Page B', via: 'Mỹ Lan', status: 'Đang làm'}]);
+  assert.deepEqual(updates, [{sheetRow: 60, stt: '59', idStory: '212', pageId: 'p2', pageName: 'Page B', via: 'Mỹ Lan', status: 'Đang làm'}]);
+});
+
+test('tool-mate post-reel summary warns when a posted Reel could not update Sheet Status', () => {
+  const summary = postResultSummary({
+    taskCount: 1,
+    results: [{pageName: 'Page A', via: 'Via A', idStory: '210', sheetRow: 54}],
+    sheetErrors: [{pageName: 'Page A', via: 'Via A', idStory: '210', sheetRow: 54, code: 'SHEET_UPDATE_STATUS_MISMATCH', error: 'Sheet Status changed (expected Chưa làm, found Đang làm); not overwritten'}],
+  });
+  assert.match(summary, /Đã đăng: 1\/1 · Lỗi: 0 · Lỗi Status: 1/);
+  assert.match(summary, /\| Page A \| Via A \| 210 \| ⚠️ Đã đăng · Lỗi Status: Sheet Status changed.*not overwritten \|/);
+});
+
+test('tool-mate post-reel Apps Script webhook follows redirects and safely applies Status updates', async () => {
+  let mode = 'ping';
+  let override = null;
+  let received = null;
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      if (req.method === 'POST' && req.url === '/exec') {
+        received = JSON.parse(body || '{}');
+        mode = override || received.action || 'ping';
+        res.writeHead(302, {Location: '/echo/result'});
+        res.end();
+        return;
+      }
+      if (req.method === 'GET' && req.url === '/echo/result') {
+        res.writeHead(200, {'Content-Type': 'application/json'});
+        if (mode === 'ping') res.end(JSON.stringify({ok: true, sheet: 'Via', rows: 89}));
+        else if (mode === 'mismatch') res.end(JSON.stringify({ok: false, results: [{stt: '53', ok: false, error: 'status_mismatch', current: 'Đang làm', row: 54}]}));
+        else if (mode === 'unauthorized') res.end(JSON.stringify({ok: false, error: 'unauthorized'}));
+        else res.end(JSON.stringify({ok: true, results: [{stt: '53', ok: true, row: 54, status: 'Đang làm'}]}));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const url = 'http://127.0.0.1:' + server.address().port + '/exec';
+  const update = [{sheetRow: 54, stt: '53', idStory: '210', pageId: 'p1', pageName: 'Michael Joan', via: 'Nicole Mendez', status: 'Đang làm'}];
+  try {
+    const ping = await callSheetWebhook(url, 'secret-12345', {action: 'ping', sheet: 'Via'}, {retries: 0});
+    assert.deepEqual(ping, {ok: true, sheet: 'Via', rows: 89});
+    assert.deepEqual(received, {action: 'ping', sheet: 'Via', secret: 'secret-12345'});
+
+    const applied = await applySheetStatusUpdates({}, update, {
+      webhookUrl: url,
+      secret: 'secret-12345',
+      retries: 0,
+      verifyStatuses: async () => new Map([['53', 'Đang làm']]),
+    });
+    assert.equal(applied.ok, true);
+    assert.equal(applied.results[0].verified, true);
+    assert.equal(applied.errors.length, 0);
+    assert.equal(received.secret, 'secret-12345');
+    assert.deepEqual(received.updates, [{stt: '53', idStory: '210', expectedStatus: 'Chưa làm', status: 'Đang làm'}]);
+
+    const verifyFailed = await applySheetStatusUpdates({}, update, {
+      webhookUrl: url,
+      secret: 'secret-12345',
+      retries: 0,
+      verifyStatuses: async () => new Map([['53', 'Chưa làm']]),
+    });
+    assert.equal(verifyFailed.ok, false);
+    assert.equal(verifyFailed.errors[0].code, 'SHEET_UPDATE_VERIFY_FAILED');
+
+    override = 'mismatch';
+    const mismatch = await applySheetStatusUpdates({}, update, {
+      webhookUrl: url,
+      secret: 'secret-12345',
+      retries: 0,
+      verifyStatuses: async () => new Map([['53', 'Đang làm']]),
+    });
+    override = null;
+    assert.equal(mismatch.ok, false);
+    assert.equal(mismatch.errors[0].code, 'SHEET_UPDATE_STATUS_MISMATCH');
+    assert.match(mismatch.errors[0].error, /not overwritten/);
+
+    override = 'unauthorized';
+    const unauthorized = await applySheetStatusUpdates({}, update, {
+      webhookUrl: url,
+      secret: 'wrong-secret-12345',
+      retries: 0,
+      verifyStatuses: async () => new Map([['53', 'Đang làm']]),
+    });
+    override = null;
+    assert.equal(unauthorized.errors[0].code, 'SHEET_UPDATE_UNAUTHORIZED');
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+  const settingsOk = requireSheetWebhookSettings({sheet_webhook: 'https://script.google.com/macros/s/AKfy_test-id/exec', sheet_secret: 'secret-12345'});
+  assert.equal(settingsOk.webhook, 'https://script.google.com/macros/s/AKfy_test-id/exec');
+  assert.throws(() => requireSheetWebhookSettings({}), /sheet_webhook/);
+  assert.throws(() => requireSheetWebhookSettings({sheet_webhook: 'https://example.com/x/exec', sheet_secret: 'secret-12345'}), /script\.google\.com/);
+  assert.throws(() => requireSheetWebhookSettings({sheet_webhook: 'https://script.google.com/macros/s/AKfy_test-id/exec'}), /sheet_secret/);
 });
 
 test('tool-mate post requires --via for multi-Via plans and skips CDP for zero tasks', async () => {

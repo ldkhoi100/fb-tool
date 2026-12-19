@@ -6,7 +6,7 @@ const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
 
-const {prepare, publish, updateSettings} = require('./profile-sync');
+const {prepare, publish, updateSettings, validSheetWebhookUrl} = require('./profile-sync');
 const {csvToObjects, parseCsv} = require('./auto-link-publish');
 const {finalizeState} = require('./finalize-state');
 const {validateState, buildChatSummary} = require('./state-lib');
@@ -1209,7 +1209,199 @@ function tableCell(value, max = 140) {
 function buildSheetStatusUpdates(results) {
   return (results || [])
     .filter(item => item && item.ok && !item.dryRun && item.sheetRow != null)
-    .map(item => ({sheetRow: item.sheetRow, stt: item.stt, idStory: item.idStory, pageName: item.pageName, via: item.via, status: POST_STATUS_DONE}));
+    .map(item => ({sheetRow: item.sheetRow, stt: item.stt, idStory: item.idStory, pageId: item.pageId, pageName: item.pageName, via: item.via, status: POST_STATUS_DONE}));
+}
+
+function requireSheetWebhookSettings(settings) {
+  const webhook = trimmed(settings?.sheet_webhook);
+  if (!webhook) throw new Error('Missing sheet_webhook setting; deploy the Apps Script Web App and save it with /setting: sheet_webhook: <URL /exec>');
+  if (!validSheetWebhookUrl(webhook)) throw new Error('sheet_webhook must be an https://script.google.com/macros/s/.../exec Apps Script Web App URL');
+  const secret = String(settings?.sheet_secret ?? '').trim();
+  if (!secret) throw new Error('Missing sheet_secret setting; save the Apps Script SECRET with /setting: sheet_secret: <secret>');
+  if (secret.length < 8 || secret.length > 512 || /[\x00-\x1F\x7F]/.test(secret)) throw new Error('sheet_secret must be 8-512 printable characters');
+  return {webhook, secret};
+}
+
+async function requestSheetWebhookOnce(webhookUrl, payload, timeoutMs = 30000, fetchImpl = fetch) {
+  const body = JSON.stringify(payload);
+  const headers = {'Content-Type': 'application/json'};
+  const requestOptions = method => ({method, headers, body: method === 'POST' ? body : undefined, redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(timeoutMs)});
+  let response = await fetchImpl(webhookUrl, requestOptions('POST'));
+  for (let hop = 0; hop < 5; hop += 1) {
+    if (![301, 302, 303, 307, 308].includes(response.status)) break;
+    const location = response.headers.get('location');
+    if (!location) {
+      const error = new Error('Apps Script webhook redirect missing Location header');
+      error.retryable = false;
+      throw error;
+    }
+    const nextUrl = new URL(location, webhookUrl).toString();
+    response = await fetchImpl(nextUrl, requestOptions(response.status === 307 || response.status === 308 ? 'POST' : 'GET'));
+  }
+  if (!response.ok) {
+    const error = new Error('Apps Script webhook HTTP ' + response.status);
+    error.status = response.status;
+    error.retryable = response.status >= 500;
+    throw error;
+  }
+  const text = await response.text();
+  let data;
+  try { data = JSON.parse(text); } catch {
+    const error = new Error('Apps Script webhook returned non-JSON response; check deployment access is Anyone and URL ends with /exec');
+    error.retryable = false;
+    throw error;
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    const error = new Error('Apps Script webhook returned an invalid JSON object');
+    error.retryable = false;
+    throw error;
+  }
+  return data;
+}
+
+async function callSheetWebhook(webhookUrl, secret, payload, options = {}) {
+  const fetchImpl = options.fetchImpl || fetch;
+  const retries = options.retries === undefined ? 1 : Math.max(0, Number(options.retries) || 0);
+  const attempts = retries + 1;
+  const url = new URL(webhookUrl).toString();
+  let lastError = null;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await requestSheetWebhookOnce(url, {...payload, secret}, options.timeoutMs || 30000, fetchImpl);
+    } catch (error) {
+      lastError = error;
+      const retryable = error.retryable !== false && (error.status === undefined || error.status >= 500);
+      if (attempt >= attempts || !retryable) break;
+      await sleep(700);
+    }
+  }
+  throw lastError;
+}
+
+async function pingSheetWebhook(settings, options = {}) {
+  const {webhook, secret} = requireSheetWebhookSettings(settings);
+  let body;
+  try {
+    body = await callSheetWebhook(webhook, secret, {action: 'ping', sheet: 'Via'}, options);
+  } catch (error) {
+    throw new Error('Apps Script webhook ping failed: ' + (error.message || error));
+  }
+  if (body.ok !== true) {
+    const code = trimmed(body.error) || 'unknown';
+    if (code === 'unauthorized') throw new Error('Apps Script webhook rejected sheet_secret (unauthorized).');
+    if (code === 'sheet_not_found') throw new Error('Apps Script webhook could not open the Via sheet.');
+    throw new Error('Apps Script webhook ping failed: ' + code);
+  }
+  const rows = Number(body.rows);
+  return {ok: true, sheet: typeof body.sheet === 'string' ? body.sheet : 'Via', rows: Number.isFinite(rows) ? rows : null};
+}
+
+async function verifyViaStatuses(settings, stts) {
+  const match = GOOGLE_SHEET.exec(settings?.excel || '');
+  if (!match) throw new Error('Missing or invalid excel setting');
+  const wanted = (stts || []).map(stt => String(stt).trim()).filter(Boolean);
+  let lastError = null;
+  let lastMap = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const text = await fetchSheetCsvFresh(match[1], 'Via', 'select A,B');
+      const map = new Map();
+      for (const row of csvToObjects(text)) {
+        const key = trimmed(row.STT);
+        if (key && !map.has(key)) map.set(key, trimmed(row.Status));
+      }
+      lastMap = map;
+      lastError = null;
+      if (wanted.every(stt => map.get(stt) === POST_STATUS_DONE)) return map;
+    } catch (error) {
+      lastError = error;
+    }
+    if (attempt === 0) await sleep(500);
+  }
+  if (!lastMap && lastError) throw lastError;
+  return lastMap || new Map();
+}
+
+async function applySheetStatusUpdates(settings, updates, options = {}) {
+  const list = Array.isArray(updates) ? updates : [];
+  if (!list.length) return {ok: true, results: [], errors: []};
+  const failAll = (code, message) => {
+    const results = list.map(item => ({...item, ok: false, code, error: message}));
+    return {ok: false, results, errors: results.map(item => ({...item}))};
+  };
+  let credentials;
+  try {
+    credentials = options.webhookUrl && options.secret
+      ? {webhook: options.webhookUrl, secret: options.secret}
+      : requireSheetWebhookSettings(settings);
+  } catch (error) {
+    return failAll('SHEET_UPDATE_NOT_CONFIGURED', String(error.message || error));
+  }
+  let body;
+  try {
+    body = await callSheetWebhook(credentials.webhook, credentials.secret, {
+      action: 'update',
+      sheet: 'Via',
+      updates: list.map(item => ({stt: String(item.stt), idStory: String(item.idStory || ''), expectedStatus: 'Chưa làm', status: POST_STATUS_DONE})),
+    }, options);
+  } catch (error) {
+    return failAll('SHEET_UPDATE_FAILED', 'Apps Script webhook update failed: ' + (error.message || error));
+  }
+  if (!body || (!body.ok && !Array.isArray(body.results))) {
+    const code = trimmed(body?.error) || 'unknown';
+    if (code === 'unauthorized') return failAll('SHEET_UPDATE_UNAUTHORIZED', 'Apps Script webhook rejected sheet_secret (unauthorized).');
+    if (code === 'sheet_not_found') return failAll('SHEET_UPDATE_SHEET_NOT_FOUND', 'Apps Script webhook could not open the Via sheet.');
+    return failAll('SHEET_UPDATE_FAILED', 'Apps Script webhook update failed: ' + code);
+  }
+  const byStt = new Map((body.results || []).map(item => [String(item.stt), item]));
+  const results = [];
+  const errors = [];
+  for (const update of list) {
+    const response = byStt.get(String(update.stt));
+    if (!response) {
+      const item = {...update, ok: false, code: 'SHEET_UPDATE_FAILED', error: 'Apps Script webhook response is missing STT ' + update.stt};
+      results.push(item);
+      errors.push({...item});
+      continue;
+    }
+    if (!response.ok) {
+      const codeMap = {status_mismatch: 'SHEET_UPDATE_STATUS_MISMATCH', row_not_found: 'SHEET_UPDATE_ROW_NOT_FOUND', unauthorized: 'SHEET_UPDATE_UNAUTHORIZED'};
+      const code = codeMap[response.error] || 'SHEET_UPDATE_FAILED';
+      const message = response.error === 'status_mismatch'
+        ? 'Sheet Status changed (expected Chưa làm, found ' + (trimmed(response.current) || '?') + '); not overwritten'
+        : response.error === 'row_not_found'
+          ? 'STT ' + update.stt + ' not found in the Via sheet'
+          : 'Apps Script update failed: ' + (trimmed(response.error) || 'unknown error');
+      const item = {...update, ok: false, code, error: message};
+      results.push(item);
+      errors.push({...item});
+      continue;
+    }
+    results.push({...update, ok: true, verified: false, row: response.row ?? update.sheetRow, status: trimmed(response.status) || POST_STATUS_DONE});
+  }
+  const successful = results.filter(item => item.ok);
+  if (successful.length) {
+    let statusMap = null;
+    let verifyError = null;
+    try {
+      const verify = options.verifyStatuses || (stts => verifyViaStatuses(settings, stts));
+      statusMap = await verify(successful.map(item => item.stt));
+    } catch (error) {
+      verifyError = error;
+    }
+    for (const item of successful) {
+      if (verifyError || !(statusMap instanceof Map) || statusMap.get(String(item.stt).trim()) !== POST_STATUS_DONE) {
+        item.ok = false;
+        item.verified = false;
+        item.code = 'SHEET_UPDATE_VERIFY_FAILED';
+        item.error = verifyError ? 'Could not verify Sheet Status via gviz: ' + (verifyError.message || verifyError) : 'Sheet Status is not Đang làm after webhook update';
+        errors.push({...item});
+      } else {
+        item.verified = true;
+      }
+    }
+  }
+  return {ok: errors.length === 0, results, errors};
 }
 
 function resultSummary(result) {
@@ -1346,17 +1538,40 @@ async function commentToolMate({runDir, cdpPort, tabUrlPart = '', via = null}) {
 function postResultSummary(result) {
   const results = result.results || [];
   const errors = result.errors || [];
+  const sheetErrors = result.sheetErrors || [];
   const total = result.taskCount ?? results.length + errors.length;
+  const sheetErrorKey = item => `${normalizeNameKey(item.via)}|${String(item.idStory ?? item.stt ?? '').trim()}|${item.sheetRow ?? ''}`;
+  const sheetErrorMap = new Map();
+  for (const item of sheetErrors) {
+    const key = sheetErrorKey(item);
+    if (!sheetErrorMap.has(key)) sheetErrorMap.set(key, item);
+  }
+  const matchedSheetKeys = new Set();
+  const statusErrorSuffix = sheetErrors.length ? ` · Lỗi Status: ${sheetErrors.length}` : '';
   const lines = [
     '**Kết quả /tool-mate: post-reel**',
-    `Đã đăng: ${results.length}/${total} · Lỗi: ${errors.length}`,
+    `Đã đăng: ${results.length}/${total} · Lỗi: ${errors.length}${statusErrorSuffix}`,
     '',
     '| Page | Via | STT | Kết quả |',
     '|---|---|---|---|',
   ];
-  if (!results.length && !errors.length) lines.push('| - | - | - | Không có thước phim nào được đăng |');
-  for (const item of results) lines.push(`| ${tableCell(item.pageName)} | ${tableCell(item.via)} | ${tableCell(item.idStory, 30)} | ✅ Đã đăng${item.descriptionTrimmed ? ' (mô tả rút gọn)' : ''} |`);
+  if (!results.length && !errors.length && !sheetErrors.length) lines.push('| - | - | - | Không có thước phim nào được đăng |');
+  for (const item of results) {
+    const key = sheetErrorKey(item);
+    const sheetError = sheetErrorMap.get(key);
+    if (sheetError) {
+      matchedSheetKeys.add(key);
+      lines.push(`| ${tableCell(item.pageName)} | ${tableCell(item.via)} | ${tableCell(item.idStory, 30)} | ⚠️ Đã đăng · Lỗi Status: ${tableCell(sheetError.error || sheetError.code)} |`);
+    } else {
+      lines.push(`| ${tableCell(item.pageName)} | ${tableCell(item.via)} | ${tableCell(item.idStory, 30)} | ✅ Đã đăng${item.descriptionTrimmed ? ' (mô tả rút gọn)' : ''} |`);
+    }
+  }
   for (const item of errors) lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ❌ ${tableCell(item.error || item.code)} |`);
+  for (const item of sheetErrors) {
+    const key = sheetErrorKey(item);
+    if (matchedSheetKeys.has(key)) continue;
+    lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ⚠️ Lỗi Status: ${tableCell(item.error || item.code)} |`);
+  }
   if (result.stopped) {
     const stop = result.stopped;
     lines.push('');
@@ -1372,18 +1587,20 @@ function postResultSummary(result) {
 async function planPostReel({conversation, runDir, viaCsv = null, storyCsv = null, profilesJson = null}) {
   const dir = path.resolve(runDir);
   fs.mkdirSync(dir, {recursive: true});
-  const {profile, settings} = await updateSettings(conversation, '{}');
+  const {profile, settings} = await updateSettings(conversation, '{}', {reveal: true});
   const sheetMatch = GOOGLE_SHEET.exec(settings?.excel || '');
   if (!sheetMatch) throw new Error('Missing or invalid excel setting');
   if (!trimmed(settings?.sheet)) throw new Error('Missing sheet setting');
   const folder = trimmed(settings?.folder_video);
   if (!folder) throw new Error('Missing folder_video setting; save it with /setting: folder_video: <path> before using /tool-mate: mode: post-reel');
+  requireSheetWebhookSettings(settings);
   const scanned = scanVideoFolder(folder);
   const viaTextInput = viaCsv ? fs.readFileSync(path.resolve(viaCsv), 'utf8') : null;
   const storyTextInput = storyCsv ? fs.readFileSync(path.resolve(storyCsv), 'utf8') : null;
-  const [viaText, storyText] = await Promise.all([
+  const [viaText, storyText, ping] = await Promise.all([
     viaTextInput != null ? Promise.resolve(viaTextInput) : fetchSheetCsvFresh(sheetMatch[1], 'Via'),
     storyTextInput != null ? Promise.resolve(storyTextInput) : fetchSheetCsvFresh(sheetMatch[1], trimmed(settings.sheet), 'select A,E'),
+    pingSheetWebhook(settings),
   ]);
   const viaRows = parseViaCsvRows(viaText);
   const storyRows = csvToObjects(storyText);
@@ -1412,6 +1629,7 @@ async function planPostReel({conversation, runDir, viaCsv = null, storyCsv = nul
     sheetId: sheetMatch[1],
     storySheet: trimmed(settings.sheet),
     profilesMatched: !!profiles,
+    webhook: {ok: true, sheet: ping.sheet, rows: ping.rows},
     tasks: built.tasks,
     groups,
     errors: built.errors,
@@ -1420,10 +1638,10 @@ async function planPostReel({conversation, runDir, viaCsv = null, storyCsv = nul
   };
   const planPath = path.join(dir, POST_PLAN_FILE);
   fs.writeFileSync(planPath, JSON.stringify(plan, null, 2) + '\n');
-  return {ok: true, profile, planId, runDir: dir, planPath, taskCount: plan.tasks.length, groups, errors: plan.errors, skipped: plan.skipped, stats: plan.stats, tasks: plan.tasks};
+  return {ok: true, profile, planId, runDir: dir, planPath, taskCount: plan.tasks.length, groups, errors: plan.errors, skipped: plan.skipped, stats: plan.stats, webhook: plan.webhook, tasks: plan.tasks};
 }
 
-async function postToolMate({runDir, cdpPort, tabUrlPart = '', via = null}) {
+async function postToolMate({conversation = null, runDir, cdpPort, tabUrlPart = '', via = null}) {
   const dir = path.resolve(runDir);
   const planPath = path.join(dir, POST_PLAN_FILE);
   if (!fs.existsSync(planPath)) throw new Error('Post plan file not found: ' + planPath + ' (run post-plan first)');
@@ -1444,7 +1662,7 @@ async function postToolMate({runDir, cdpPort, tabUrlPart = '', via = null}) {
     runningPlan = {...plan, tasks: tasks.filter(task => normalizeNameKey(task.via) === normalizeNameKey(matching))};
   }
   if (!runningPlan.tasks.length) {
-    const empty = {ok: true, planId: plan.planId, taskCount: 0, results: [], errors: [], planErrors: plan.errors || [], skipped: plan.skipped || [], sheetUpdates: [], stopped: null, completedAt: new Date().toISOString(), via: selectedVia};
+    const empty = {ok: true, planId: plan.planId, taskCount: 0, results: [], errors: [], planErrors: plan.errors || [], skipped: plan.skipped || [], sheetUpdates: [], sheetUpdateResults: [], sheetErrors: [], stopped: null, completedAt: new Date().toISOString(), via: selectedVia};
     empty.summary = postResultSummary(empty);
     return empty;
   }
@@ -1457,6 +1675,22 @@ async function postToolMate({runDir, cdpPort, tabUrlPart = '', via = null}) {
     } catch { existing = null; }
   }
   const rawResult = await runPostFlow(runningPlan.tasks, Number(cdpPort), {tabUrlPart, priorErrors: existing?.errors || []});
+  const proposedUpdates = buildSheetStatusUpdates(rawResult.results || []);
+  let rawSheetUpdateResults = [];
+  let rawSheetErrors = [];
+  if (proposedUpdates.length) {
+    try {
+      if (!conversation) throw new Error('Missing CONVERSATION directory to load Apps Script webhook settings');
+      const loaded = await updateSettings(conversation, '{}', {reveal: true});
+      const applied = await applySheetStatusUpdates(loaded.settings || {}, proposedUpdates);
+      rawSheetUpdateResults = applied.results;
+      rawSheetErrors = applied.errors;
+    } catch (error) {
+      const message = 'Could not load Apps Script webhook settings: ' + (error.message || error);
+      rawSheetUpdateResults = proposedUpdates.map(item => ({...item, ok: false, verified: false, code: 'SHEET_UPDATE_FAILED', error: message}));
+      rawSheetErrors = rawSheetUpdateResults.map(item => ({...item}));
+    }
+  }
   let result;
   if (existing) {
     const sameVia = item => normalizeNameKey(item.via) === normalizeNameKey(selectedVia);
@@ -1466,19 +1700,33 @@ async function postToolMate({runDir, cdpPort, tabUrlPart = '', via = null}) {
       taskCount: tasks.length,
       results: [...(existing.results || []).filter(item => !sameVia(item)), ...rawResult.results],
       errors: [...(existing.errors || []).filter(item => !sameVia(item)), ...rawResult.errors],
+      sheetUpdateResults: [...(existing.sheetUpdateResults || []).filter(item => !sameVia(item)), ...rawSheetUpdateResults],
+      sheetErrors: [...(existing.sheetErrors || []).filter(item => !sameVia(item)), ...rawSheetErrors],
       planErrors: plan.errors || [],
       skipped: plan.skipped || [],
       stopped: rawResult.stopped || existing.stopped || null,
       via: selectedVia,
     };
   } else {
-    result = {...rawResult, planId: plan.planId, taskCount: tasks.length, planErrors: plan.errors || [], skipped: plan.skipped || [], via: selectedVia};
+    result = {...rawResult, planId: plan.planId, taskCount: tasks.length, planErrors: plan.errors || [], skipped: plan.skipped || [], sheetUpdateResults: rawSheetUpdateResults, sheetErrors: rawSheetErrors, via: selectedVia};
   }
-  result.sheetUpdates = buildSheetStatusUpdates(result.results || []);
+  result.sheetUpdates = (result.sheetUpdateResults || [])
+    .filter(item => item && item.ok && item.verified)
+    .map(item => ({sheetRow: item.sheetRow, stt: item.stt, idStory: item.idStory, pageId: item.pageId, pageName: item.pageName, via: item.via, status: item.status || POST_STATUS_DONE}));
+  if (!result.stopped && rawSheetErrors.length) {
+    const guard = createErrorRepeatGuard(existing?.sheetErrors || []);
+    for (const item of rawSheetErrors) {
+      const info = guard.record(item);
+      if (info.stop) {
+        result.stopped = {reason: 'repeated_error', code: item.code || 'SHEET_UPDATE_FAILED', signature: info.signature, count: info.count, pageName: item.pageName, pageId: item.pageId, via: item.via, message: String(item.error || '')};
+        break;
+      }
+    }
+  }
   fs.writeFileSync(resultPath, JSON.stringify(result, null, 2) + '\n');
   result.resultPath = resultPath;
   result.summary = postResultSummary(result);
-  result.ok = !result.stopped && !(result.errors || []).length;
+  result.ok = !result.stopped && !(result.errors || []).length && !(result.sheetErrors || []).length;
   return result;
 }
 
@@ -1578,12 +1826,19 @@ if (require.main === module) {
         if (result.skipped.length) process.stdout.write(`Skipped: ${result.skipped.length} (see --json)\n`);
       }
     } else if (args.command === 'post') {
-      const [runDir] = args.positional;
-      if (!runDir || !args.options.cdpPort) throw new Error('Usage: node scripts/tool-mate.js post RUN_DIR --cdp-port PORT [--via VIA] [--tab-url PART] [--json]');
-      const result = await postToolMate({runDir, cdpPort: args.options.cdpPort, tabUrlPart: args.options.tabUrlPart || '', via: args.options.via || null});
+      const [conversation, runDir] = args.positional;
+      if (!conversation || !runDir || !args.options.cdpPort) throw new Error('Usage: node scripts/tool-mate.js post CONVERSATION RUN_DIR --cdp-port PORT [--via VIA] [--tab-url PART] [--json]');
+      const result = await postToolMate({conversation, runDir, cdpPort: args.options.cdpPort, tabUrlPart: args.options.tabUrlPart || '', via: args.options.via || null});
       if (args.options.json) process.stdout.write(JSON.stringify(result) + '\n');
       else process.stdout.write(result.summary + '\n');
       if (result.stopped) process.exitCode = 2;
+    } else if (args.command === 'sheet-ping') {
+      const [conversation] = args.positional;
+      if (!conversation) throw new Error('Usage: node scripts/tool-mate.js sheet-ping CONVERSATION [--json]');
+      const loaded = await updateSettings(conversation, '{}', {reveal: true});
+      const ping = await pingSheetWebhook(loaded.settings || {});
+      if (args.options.json) process.stdout.write(JSON.stringify({ok: true, profile: loaded.profile, webhook: ping}) + '\n');
+      else process.stdout.write(`Webhook OK | profile: ${loaded.profile} | sheet: ${ping.sheet} | rows: ${ping.rows ?? '?'}\n`);
     } else if (args.command === 'finalize') {
       const [conversation, runDir] = args.positional;
       if (!conversation || !runDir) throw new Error('Usage: node scripts/tool-mate.js finalize CONVERSATION RUN_DIR [--json]');
@@ -1594,7 +1849,7 @@ if (require.main === module) {
         if (result.publish) process.stdout.write(`Báo cáo: ${result.publish.status} (runId ${result.runId})\n`);
       }
     } else {
-      throw new Error('Usage: node scripts/tool-mate.js <plan|comment|finalize|post-plan|post> ...');
+      throw new Error('Usage: node scripts/tool-mate.js <plan|comment|finalize|post-plan|sheet-ping|post> ...');
     }
   }).catch(error => {
     if (args.options.json) process.stdout.write(JSON.stringify({ok: false, error: String(error.message || error)}) + '\n');
@@ -1625,6 +1880,12 @@ module.exports = {
   buildPostReelTasks,
   createErrorRepeatGuard,
   buildSheetStatusUpdates,
+  requireSheetWebhookSettings,
+  requestSheetWebhookOnce,
+  callSheetWebhook,
+  pingSheetWebhook,
+  verifyViaStatuses,
+  applySheetStatusUpdates,
   runPostFlow,
   postResultSummary,
   planPostReel,

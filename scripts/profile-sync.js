@@ -238,7 +238,12 @@ async function completeChatLink(conversation) {
   return {status: 'profile_linked', profile};
 }
 
-const SETTING_FIELDS = new Set(['apiweb', 'excel', 'sheet', 'keyproxy', 'folder_video']);
+const SETTING_FIELDS = new Set(['apiweb', 'excel', 'sheet', 'keyproxy', 'folder_video', 'sheet_webhook', 'sheet_secret']);
+const SHEET_WEBHOOK_PATTERN = /^https:\/\/script\.google\.com\/(?:a\/macros\/[A-Za-z0-9._-]+\/|macros\/)s\/[A-Za-z0-9_-]+\/exec$/;
+function validSheetWebhookUrl(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text.length > 0 && text.length <= 2048 && SHEET_WEBHOOK_PATTERN.test(text);
+}
 function parseSettingsChanges(input) {
   let value;
   try { value = JSON.parse(String(input || '{}')); } catch { throw new Error('Settings must be a JSON object.'); }
@@ -254,6 +259,8 @@ function parseSettingsChanges(input) {
     const text = raw.trim();
     if (field === 'apiweb' && text && (text.length < 8 || text.length > 512)) throw new Error('API web token must be 8-512 characters.');
     if (field === 'keyproxy' && text && (text.length < 8 || text.length > 512 || /[\x00-\x1F\x7F]/.test(text))) throw new Error('keyproxy must be 8-512 printable characters.');
+    if (field === 'sheet_secret' && text && (text.length < 8 || text.length > 512 || /[\x00-\x1F\x7F]/.test(text))) throw new Error('sheet_secret must be 8-512 printable characters.');
+    if (field === 'sheet_webhook' && text && !validSheetWebhookUrl(text)) throw new Error('sheet_webhook must be an https://script.google.com/macros/s/.../exec Apps Script Web App URL.');
     if (field === 'excel' && text && !/^https:\/\/docs\.google\.com\/spreadsheets\/d\//.test(text)) throw new Error('Excel must be an https://docs.google.com/spreadsheets/d/... link.');
     if (field === 'sheet' && text.length > 100) throw new Error('Sheet name must be at most 100 characters.');
     if (field === 'folder_video' && text && (text.length > 1024 || /[\x00-\x1F\x7F]/.test(text))) throw new Error('folder_video must be 1-1024 printable characters.');
@@ -262,7 +269,7 @@ function parseSettingsChanges(input) {
   return changes;
 }
 
-async function updateSettings(conversation, changesJson) {
+async function updateSettings(conversation, changesJson, options = {}) {
   const binding = activeBinding(conversation);
   const {profile} = binding;
   const changes = parseSettingsChanges(changesJson);
@@ -277,7 +284,9 @@ async function updateSettings(conversation, changesJson) {
       throw new Error('fbtool.site did not save settings (HTTP ' + result.code + ').');
     }
   } else {
-    result = await request('settings', {profile}, binding.key);
+    const parameters = {profile};
+    if (options && options.reveal) parameters.reveal = '1';
+    result = await request('settings', parameters, binding.key);
     if (result.code !== 200 || result.reply.status !== 'settings') {
       throw new Error('fbtool.site did not return settings (HTTP ' + result.code + ').');
     }
@@ -386,4 +395,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = {profileStatus, setUsername, prepare, publish, requestChatLink, approveChatLink, completeChatLink, updateSettings, parseSettingsChanges, recipientId, recipientFingerprint};
+module.exports = {profileStatus, setUsername, prepare, publish, requestChatLink, approveChatLink, completeChatLink, updateSettings, parseSettingsChanges, validSheetWebhookUrl, recipientId, recipientFingerprint};
