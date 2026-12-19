@@ -1005,39 +1005,7 @@ async function runPostFlow(tasks, port, options = {}) {
     return true;
   };
 
-  const readPostNotifications = async () => {
-    const opened = await evaluate(`(() => {
-      ${VIS}
-      const button = [...document.querySelectorAll('[role="button"],button')].filter(visible).find(el => /^Thông báo(?:,|$)/i.test((el.getAttribute('aria-label') || '').trim()));
-      if (!button) return {ok:false};
-      button.click();
-      return {ok:true};
-    })()`);
-    if (!opened?.ok) return {ok:false, reason:'bell_not_found'};
-    let info = null;
-    try {
-      info = await waitFor('post notification panel', `(() => {
-        ${VIS}
-        const dialog = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(el => /Thông báo/i.test(el.innerText || ''));
-        if (!dialog) return {ok:false};
-        const text = dialog.innerText || '';
-        const matches = text.match(/thước phim của bạn đã (?:hiển thị|đăng|được đăng|chia sẻ)[^\\n]*/gi) || [];
-        return {ok:true, count:matches.length, latest: matches[0] || '', sample: text.slice(0, 1200)};
-      })()`, 3500, 80);
-    } catch (error) {
-      if (error.code === 'CHECKPOINT') throw error;
-      info = null;
-    }
-    await pressEscape().catch(() => {});
-    await sleep(180);
-    try {
-      const stillOpen = await evaluate(`(() => { ${VIS} return [...document.querySelectorAll('[role="dialog"]')].filter(visible).some(el => /Thông báo/i.test(el.innerText || '')); })()`);
-      if (stillOpen) { await pressEscape().catch(() => {}); await sleep(180); }
-    } catch { /* ignore */ }
-    return info?.ok ? {ok:true, count: info.count, latest: info.latest} : {ok:false, reason:'panel_not_open'};
-  };
-
-  const postAndWait = async (task, uiVariant, preClickUrl, submission = {clicked: false}, notificationBaseline = null) => {
+  const postAndWait = async (task, uiVariant, preClickUrl, submission = {clicked: false}) => {
     const postState = await waitStage('post button ' + task.pageName, buttonStateExpression('Đăng'), 15000, 'POST_BUTTON_NOT_FOUND');
     if (postState.disabled) {
       await waitStage('enabled post button ' + task.pageName, `(() => { const s = ${buttonStateExpression('Đăng')}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 10000, 'POST_BUTTON_NOT_FOUND');
@@ -1053,33 +1021,29 @@ async function runPostFlow(tasks, port, options = {}) {
     submission.clicked = true;
     await clickPoint(ready.x, ready.y);
     const started = Date.now();
-    const totalTimeoutMs = 180000;
     let last = null;
-    let lastNotificationPollAt = 0;
-    while (Date.now() - started < totalTimeoutMs) {
-      const slice = Math.max(300, Math.min(2500, totalTimeoutMs - (Date.now() - started)));
+    while (Date.now() - started < 90000) {
+      const slice = Math.max(300, Math.min(4000, 90000 - (Date.now() - started)));
       const info = await evaluate(`(async () => {
         ${VIS}
         const preUrl = ${JSON.stringify(preClickUrl)};
-        const simulateStartedAt = ${started};
+        const startedAt = ${started};
         const probe = () => {
           const body = document.body.innerText || '';
           const statusTexts = [...document.querySelectorAll('[role="status"],[role="alert"],[aria-live]')].filter(visible).map(e => (e.innerText || e.textContent || '').trim()).filter(Boolean);
-          const lines = body.split('\\n').map(x => x.trim()).filter(Boolean);
+          const toastLines = body.split('\\n').map(x => x.trim()).filter(Boolean).filter(x => /thước phim của bạn.*(xử lý|đăng|hiển thị|chia sẻ)|đang xử lý thước phim|reel.*(processing|posted|shared)/i.test(x));
           const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(visible);
-          const dialogLines = dialogs.map(d => (d.innerText || '').split('\\n').map(x => x.trim()).filter(Boolean)).flat();
-          const candidates = [...dialogLines, ...statusTexts, ...lines];
-          const successText = candidates.find(text => /thước phim của bạn đã (?:hiển thị|đăng|được đăng|chia sẻ)|đã đăng thành công|reel (?:is )?(?:now )?(?:available|posted|shared)|posted successfully|shared successfully/i.test(text)) || '';
-          const dialogError = dialogLines.find(x => /không thể đăng|không thành công|đã xảy ra lỗi|vui lòng thử lại|trạng thái không được dài hơn|something went wrong|couldn't post|unable to post/i.test(x)) || statusTexts.find(t => /không thể đăng|không thành công|đã xảy ra lỗi|vui lòng thử lại|trạng thái không được dài hơn|something went wrong|couldn't post|unable to post/i.test(t)) || '';
+          const dialogError = dialogs.map(d => (d.innerText || '').split('\\n').map(x => x.trim()).filter(Boolean)).flat().find(x => /không thể đăng|không thành công|đã xảy ra lỗi|vui lòng thử lại|trạng thái không được dài hơn|something went wrong|couldn't post|unable to post/i.test(x)) || statusTexts.find(t => /không thể đăng|không thành công|đã xảy ra lỗi|vui lòng thử lại|trạng thái không được dài hơn|something went wrong|couldn't post|unable to post/i.test(t)) || '';
           const postBtn = [...document.querySelectorAll('button,[role="button"]')].filter(visible).find(el => ((el.getAttribute('aria-label') || '') === 'Đăng' || ((el.innerText || el.textContent || '') + '').trim() === 'Đăng'));
           const descBox = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim/i.test(e.getAttribute('aria-label') || ''));
           const editorDialog = dialogs.some(d => /Tạo thước phim|Cài đặt thước phim/i.test(d.innerText || ''));
-          return {url: location.href, statusTexts: statusTexts.slice(0, 8), successText, dialogError, editorOpen: !!postBtn || !!descBox || editorDialog, bodySnippet: body.slice(0, 1200)};
+          return {url: location.href, statusTexts: statusTexts.slice(0, 8), toastLines: toastLines.slice(0, 5), dialogError, editorOpen: !!postBtn || !!descBox || editorDialog, bodySnippet: body.slice(0, 1200)};
         };
         const done = info => {
-          if (info.dialogError || info.successText) return true;
-          if (/\\/checkpoint(?:\\/|\\?|$)|xác minh bảo mật|security check/i.test(info.url + ' ' + info.bodySnippet)) return true;
-          return Date.now() - simulateStartedAt >= ${totalTimeoutMs - 60};
+          if (info.dialogError || /\\/checkpoint(?:\\/|\\?|$)|xác minh bảo mật|security check/i.test(info.url + ' ' + info.bodySnippet)) return true;
+          if ((info.toastLines || []).length) return true;
+          if ((info.statusTexts || []).some(t => /thước phim của bạn|đang xử lý|đã đăng|đã hiển thị|đã chia sẻ|being processed|processing|posted|shared/i.test(t))) return true;
+          return Date.now() - startedAt > 500 && (!info.editorOpen || info.url !== preUrl);
         };
         const until = Date.now() + ${slice};
         let info = probe();
@@ -1093,22 +1057,16 @@ async function runPostFlow(tasks, port, options = {}) {
       if (info && !info.error) {
         if (isCheckpointPage(info.url, info.bodySnippet)) throw fail('CHECKPOINT', 'Checkpoint/security verification detected after posting ' + task.pageName);
         if (info.dialogError) throw fail('POST_FAILED', info.dialogError);
-        if (info.successText) return {by: 'success_notice', text: info.successText.slice(0, 220), url: info.url, elapsedMs: Date.now() - started};
-        const elapsed = Date.now() - started;
-        if (notificationBaseline && notificationBaseline.ok && !info.editorOpen && elapsed > 1200 && Date.now() - lastNotificationPollAt >= 1500) {
-          lastNotificationPollAt = Date.now();
-          const notified = await readPostNotifications().catch(() => ({ok:false}));
-          if (notified.ok && notified.count > notificationBaseline.count) {
-            let currentUrl = '';
-            try { currentUrl = await evaluate('location.href'); } catch { /* ignore */ }
-            return {by: 'notification', text: (notified.latest || 'Thước phim của bạn đã hiển thị rồi đấy').slice(0, 220), url: currentUrl, elapsedMs: Date.now() - started};
-          }
+        const confirmationText = [...(info.toastLines || []), ...(info.statusTexts || [])].find(text => /thước phim của bạn|đang xử lý|đã đăng|đã hiển thị|đã chia sẻ|being processed|processing|posted|shared/i.test(text)) || '';
+        if (confirmationText) return {by: 'notice', text: confirmationText.slice(0, 220), url: info.url, elapsedMs: Date.now() - started};
+        if ((!info.editorOpen || info.url !== preClickUrl) && Date.now() - started > 500) {
+          return {by: info.url !== preClickUrl ? 'url_change' : 'editor_closed', text: '', url: info.url, elapsedMs: Date.now() - started};
         }
       } else {
         await sleep(100);
       }
     }
-    const timeoutError = fail('POST_TIMEOUT', 'Timed out waiting for post completion for ' + task.pageName + ': ' + JSON.stringify(last));
+    const timeoutError = fail('POST_TIMEOUT', 'Timed out waiting for post confirmation for ' + task.pageName + ': ' + JSON.stringify(last));
     timeoutError.uncertain = true;
     throw timeoutError;
   };
@@ -1131,19 +1089,6 @@ async function runPostFlow(tasks, port, options = {}) {
         lastPageKey = pageKey;
       }
       await assertNotCheckpoint('Page ' + task.pageName);
-      let notificationBaseline = null;
-      if (!options.stopBeforePost) {
-        for (let attempt = 0; attempt < 2 && !(notificationBaseline && notificationBaseline.ok); attempt += 1) {
-          try {
-            const baseline = await readPostNotifications();
-            if (baseline?.ok) notificationBaseline = baseline;
-            else await sleep(450);
-          } catch (error) {
-            if (error.code === 'CHECKPOINT') throw error;
-            await sleep(450);
-          }
-        }
-      }
       await client.call('Page.navigate', {url: 'https://www.facebook.com/reels/create'});
       await waitStage('create reel page ' + task.pageName, `(() => ({ok: document.readyState !== 'loading' && !!document.querySelector('input[type="file"][accept*="video"]') && /Tạo thước phim|Mô tả thước phim/i.test(document.body.innerText || ''), url:location.href}))()`, 30000, 'CREATE_PAGE_NOT_READY');
       await assertNotCheckpoint('Reels create ' + task.pageName);
@@ -1185,7 +1130,7 @@ async function runPostFlow(tasks, port, options = {}) {
       if (options.stopBeforePost) {
         return {ok: true, dryRun: true, via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, uiVariant, descriptionUiLength: fbUiLength(task.description), descriptionTrimmed: !!task.descriptionTrimmed, switchInfo, audience, confirmation: {by: 'dry_run', text: '', url: preClickUrl, elapsedMs: 0}, postedAt: null};
       }
-      const confirmation = await postAndWait(task, uiVariant, preClickUrl, submission, notificationBaseline);
+      const confirmation = await postAndWait(task, uiVariant, preClickUrl, submission);
       return {
         ok: true,
         via: task.via,
