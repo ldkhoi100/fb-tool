@@ -338,9 +338,9 @@ test('tool-mate post-reel stops when the same page error repeats a second time',
   });
   assert.match(summary, /\*\*Kết quả \/tool-mate: post-reel\*\*/);
   assert.match(summary, /Đã đăng: 1\/3 · Lỗi: 1/);
-  assert.match(summary, /\| Page \| Via \| STT \| Kết quả \| Thời gian \|/);
-  assert.match(summary, /\| Page A \| Via A \| 210 \| ✅ Đã đăng \| - \|/);
-  assert.match(summary, /\| Page B \| Via A \| 211 \| ❌ upload lỗi \| - \|/);
+  assert.match(summary, /\| Page \| Via \| STT \| Kết quả \|/);
+  assert.match(summary, /\| Page A \| Via A \| 210 \| ✅ Đã đăng \|/);
+  assert.match(summary, /\| Page B \| Via A \| 211 \| ❌ upload lỗi \|/);
   assert.match(summary, /lỗi lặp lại lần 2/);
   const uncertain = postResultSummary({
     taskCount: 2,
@@ -348,22 +348,8 @@ test('tool-mate post-reel stops when the same page error repeats a second time',
     errors: [{pageName: 'Page B', via: 'Via A', idStory: '211', code: 'POST_TIMEOUT', error: 'Timed out | waiting\nfor confirmation'}],
     stopped: {reason: 'uncertain_after_click', pageName: 'Page B'},
   });
-  assert.match(uncertain, /Page B \| Via A \| 211 \| ❌ Timed out \\\| waiting for confirmation \| - \|/);
+  assert.match(uncertain, /Page B \| Via A \| 211 \| ❌ Timed out \\\| waiting for confirmation/);
   assert.match(uncertain, /Đã dừng: chưa xác nhận sau khi bấm Đăng/);
-});
-
-test('tool-mate post-reel summary reports per-post elapsed and post-click times', () => {
-  const summary = postResultSummary({
-    taskCount: 3,
-    results: [
-      {pageName: 'Page A', via: 'Via A', idStory: '210', elapsedMs: 12340, confirmation: {elapsedMs: 4977}},
-      {pageName: 'Page C', via: 'Via A', idStory: '212', elapsedMs: 65000, confirmation: {elapsedMs: 3000}},
-    ],
-    errors: [{pageName: 'Page B', via: 'Via A', idStory: '211', code: 'UPLOAD_FAILED', error: 'upload lỗi', elapsedMs: 45000}],
-  });
-  assert.match(summary, /\| Page A \| Via A \| 210 \| ✅ Đã đăng \| 12\.3s · bấm Đăng→XN 5\.0s \|/);
-  assert.match(summary, /\| Page C \| Via A \| 212 \| ✅ Đã đăng \| 1m 05\.0s · bấm Đăng→XN 3\.0s \|/);
-  assert.match(summary, /\| Page B \| Via A \| 211 \| ❌ upload lỗi \| 45\.0s \|/);
 });
 
 test('tool-mate post-reel builds sheet status updates only from confirmed successes', () => {
@@ -382,7 +368,7 @@ test('tool-mate post-reel summary warns when a posted Reel could not update Shee
     sheetErrors: [{pageName: 'Page A', via: 'Via A', idStory: '210', sheetRow: 54, code: 'SHEET_UPDATE_STATUS_MISMATCH', error: 'Sheet Status changed (expected Chưa làm, found Đang làm); not overwritten'}],
   });
   assert.match(summary, /Đã đăng: 1\/1 · Lỗi: 0 · Lỗi Status: 1/);
-  assert.match(summary, /\| Page A \| Via A \| 210 \| ⚠️ Đã đăng · Lỗi Status: Sheet Status changed.*not overwritten \| - \|/);
+  assert.match(summary, /\| Page A \| Via A \| 210 \| ⚠️ Đã đăng · Lỗi Status: Sheet Status changed.*not overwritten \|/);
 });
 
 test('tool-mate post-reel Apps Script webhook follows redirects and safely applies Status updates', async () => {

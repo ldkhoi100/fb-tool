@@ -1173,7 +1173,6 @@ async function runPostFlow(tasks, port, options = {}) {
   };
 
   for (const task of tasks) {
-    const taskStartedAt = Date.now();
     let finalError = null;
     let finalAttempt = 1;
     for (let attempt = 1; attempt <= 2; attempt += 1) {
@@ -1181,7 +1180,6 @@ async function runPostFlow(tasks, port, options = {}) {
       try {
         const result = await postTask(task, submission);
         if (attempt > 1) result.retriedBeforeSubmit = true;
-        result.elapsedMs = Date.now() - taskStartedAt;
         results.push(result);
         finalError = null;
         break;
@@ -1199,14 +1197,13 @@ async function runPostFlow(tasks, port, options = {}) {
       }
     }
     if (!finalError) continue;
-    const elapsedMs = Date.now() - taskStartedAt;
     if (finalError.code === 'CHECKPOINT') {
       stopped = {reason: 'checkpoint', code: finalError.code, pageName: task.pageName, pageId: task.pageId, via: task.via, message: String(finalError.message || finalError)};
-      errors.push({ok: false, code: 'CHECKPOINT', via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, error: String(finalError.message || finalError), attempt: finalAttempt, elapsedMs});
+      errors.push({ok: false, code: 'CHECKPOINT', via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, error: String(finalError.message || finalError), attempt: finalAttempt});
       break;
     }
     const guard = repeatGuard.record(finalError);
-    errors.push({ok: false, code: finalError.code || 'POST_ERROR', via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, error: String(finalError.message || finalError), signature: guard.signature, repeatCount: guard.count, attempt: finalAttempt, elapsedMs});
+    errors.push({ok: false, code: finalError.code || 'POST_ERROR', via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, error: String(finalError.message || finalError), signature: guard.signature, repeatCount: guard.count, attempt: finalAttempt});
     await pressEscape().catch(() => {});
     if (finalError.uncertain || finalError.code === 'POST_TIMEOUT') {
       stopped = {reason: 'uncertain_after_click', code: finalError.code || 'POST_TIMEOUT', signature: guard.signature, pageName: task.pageName, pageId: task.pageId, via: task.via, message: String(finalError.message || finalError)};
@@ -1471,25 +1468,6 @@ async function commentToolMate({runDir, cdpPort, tabUrlPart = '', via = null}) {
   return result;
 }
 
-function formatDurationMs(ms) {
-  if (!Number.isFinite(ms) || ms < 0) return '-';
-  if (ms < 1000) return Math.round(ms) + 'ms';
-  if (ms < 60000) return (ms / 1000).toFixed(1) + 's';
-  const mins = Math.floor(ms / 60000);
-  const secs = ((ms % 60000) / 1000).toFixed(1).padStart(4, '0');
-  return mins + 'm ' + secs + 's';
-}
-
-function postTimeCell(item) {
-  const total = item?.elapsedMs;
-  const confirm = item?.confirmation?.elapsedMs;
-  if (!Number.isFinite(total) && !Number.isFinite(confirm)) return '-';
-  const parts = [];
-  if (Number.isFinite(total)) parts.push(formatDurationMs(total));
-  if (Number.isFinite(confirm) && confirm > 0) parts.push('bấm Đăng→XN ' + formatDurationMs(confirm));
-  return tableCell(parts.join(' · '));
-}
-
 function postResultSummary(result) {
   const results = result.results || [];
   const errors = result.errors || [];
@@ -1507,25 +1485,25 @@ function postResultSummary(result) {
     '**Kết quả /tool-mate: post-reel**',
     `Đã đăng: ${results.length}/${total} · Lỗi: ${errors.length}${statusErrorSuffix}`,
     '',
-    '| Page | Via | STT | Kết quả | Thời gian |',
-    '|---|---|---|---|---|',
+    '| Page | Via | STT | Kết quả |',
+    '|---|---|---|---|',
   ];
-  if (!results.length && !errors.length && !sheetErrors.length) lines.push('| - | - | - | Không có thước phim nào được đăng | - |');
+  if (!results.length && !errors.length && !sheetErrors.length) lines.push('| - | - | - | Không có thước phim nào được đăng |');
   for (const item of results) {
     const key = sheetErrorKey(item);
     const sheetError = sheetErrorMap.get(key);
     if (sheetError) {
       matchedSheetKeys.add(key);
-      lines.push(`| ${tableCell(item.pageName)} | ${tableCell(item.via)} | ${tableCell(item.idStory, 30)} | ⚠️ Đã đăng · Lỗi Status: ${tableCell(sheetError.error || sheetError.code)} | ${postTimeCell(item)} |`);
+      lines.push(`| ${tableCell(item.pageName)} | ${tableCell(item.via)} | ${tableCell(item.idStory, 30)} | ⚠️ Đã đăng · Lỗi Status: ${tableCell(sheetError.error || sheetError.code)} |`);
     } else {
-      lines.push(`| ${tableCell(item.pageName)} | ${tableCell(item.via)} | ${tableCell(item.idStory, 30)} | ✅ Đã đăng${item.descriptionTrimmed ? ' (mô tả rút gọn)' : ''} | ${postTimeCell(item)} |`);
+      lines.push(`| ${tableCell(item.pageName)} | ${tableCell(item.via)} | ${tableCell(item.idStory, 30)} | ✅ Đã đăng${item.descriptionTrimmed ? ' (mô tả rút gọn)' : ''} |`);
     }
   }
-  for (const item of errors) lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ❌ ${tableCell(item.error || item.code)} | ${postTimeCell(item)} |`);
+  for (const item of errors) lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ❌ ${tableCell(item.error || item.code)} |`);
   for (const item of sheetErrors) {
     const key = sheetErrorKey(item);
     if (matchedSheetKeys.has(key)) continue;
-    lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ⚠️ Lỗi Status: ${tableCell(item.error || item.code)} | ${postTimeCell(item)} |`);
+    lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ⚠️ Lỗi Status: ${tableCell(item.error || item.code)} |`);
   }
   if (result.stopped) {
     const stop = result.stopped;
