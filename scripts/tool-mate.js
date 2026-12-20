@@ -426,6 +426,14 @@ function groupCurrentFirst(tasks, context = {}) {
   return {pages: [first, ...sameVia, ...otherVias], priorityReelId, priorityPageId: priorityPage.pageId};
 }
 
+function priorStopForVia(existing, selectedVia) {
+  const priorStop = existing && existing.stopped ? existing.stopped : null;
+  if (!priorStop) return null;
+  const stopVia = priorStop.via || (existing && existing.via) || null;
+  if (!stopVia || !selectedVia || normalizeNameKey(stopVia) === normalizeNameKey(selectedVia)) return null;
+  return priorStop;
+}
+
 function buildLinkOnlyCandidate(preparedState, results) {
   const candidate = JSON.parse(JSON.stringify(preparedState));
   delete candidate.runErrors;
@@ -871,7 +879,7 @@ async function runCommentFlow(plan, port, options = {}) {
       }
     } catch (error) {
       if (error.code === 'CHECKPOINT') {
-        stopped = {reason: 'checkpoint', pageId: page.pageId, pageName: page.pageName, message: String(error.message || error)};
+        stopped = {reason: 'checkpoint', via: page.via, pageId: page.pageId, pageName: page.pageName, message: String(error.message || error)};
         errors.push({ok: false, code: 'CHECKPOINT', via: page.via, pageId: page.pageId, pageName: page.pageName, reelId: null, error: String(error.message || error)});
         break;
       }
@@ -901,10 +909,15 @@ async function runPostFlow(tasks, port, options = {}) {
     while (Date.now() < end) {
       const slice = Math.max(200, Math.min(5000, end - Date.now()));
       const wrapped = `(async () => {
-        const check = () => { try { return (${expression}); } catch (error) { return {ok:false, error:String((error && error.message) || error)}; } };
+        const postUploadRejectedMessage = ${postUploadRejectedMessage.toString()};
+        const check = () => { try {
+          const rejected = postUploadRejectedMessage(document.body && document.body.innerText || '');
+          if (rejected) return {ok:false, rejected:true, message:rejected};
+          return (${expression});
+        } catch (error) { return {ok:false, error:String((error && error.message) || error)}; } };
         const until = Date.now() + ${slice};
         let value = check();
-        while (!(value && value.ok) && Date.now() < until) {
+        while (!(value && (value.ok || value.rejected)) && Date.now() < until) {
           await new Promise(resolve => setTimeout(resolve, ${intervalMs}));
           value = check();
         }
@@ -913,17 +926,20 @@ async function runPostFlow(tasks, port, options = {}) {
       try {
         const result = await evaluate(wrapped, slice + 3000);
         last = result;
+        if (result?.rejected) throw fail('UPLOAD_REJECTED', result.message || 'Không thể tải file lên Facebook');
         if (result?.ok) return result;
       } catch (error) {
-        if (error.code === 'CHECKPOINT') throw error;
+        if (error.code === 'CHECKPOINT' || error.code === 'UPLOAD_REJECTED') throw error;
         last = {ok: false, error: String(error.message || error)};
       }
     }
     try {
       const info = await evaluate(`({url: location.href, text: (document.body && document.body.innerText || '').slice(0, 5000)})`);
       if (isCheckpointPage(info?.url, info?.text)) throw fail('CHECKPOINT', 'Checkpoint/security verification detected while waiting for ' + name);
+      const rejected = postUploadRejectedMessage(info?.text || '');
+      if (rejected) throw fail('UPLOAD_REJECTED', rejected);
     } catch (error) {
-      if (error.code === 'CHECKPOINT') throw error;
+      if (error.code === 'CHECKPOINT' || error.code === 'UPLOAD_REJECTED') throw error;
     }
     throw fail(code, 'Timeout waiting for ' + name + ': ' + JSON.stringify(last));
   };
@@ -1044,10 +1060,23 @@ async function runPostFlow(tasks, port, options = {}) {
       await waitStage('enabled post button ' + task.pageName, `(() => { const s = ${buttonStateExpression(postLabels)}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 15000, 'POST_BUTTON_NOT_FOUND');
     }
     await assertNotCheckpoint('before posting ' + task.pageName);
-    const preError = await evaluate(`(() => { ${VIS} const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(visible).map(d => d.innerText || ''); const statuses = [...document.querySelectorAll('[role="status"],[role="alert"],[aria-live]')].filter(visible).map(e => e.innerText || ''); const text = [...dialogs, ...statuses, document.body.innerText || ''].join('\\n'); const match = text.match(/(Trạng thái không được dài hơn[^\\n]*|Không thể đăng[^\\n]*|Đã xảy ra lỗi[^\\n]*|Something went wrong[^\\n]*|Unable to (?:post|publish)[^\\n]*|Couldn't (?:be )?(?:post|posted|publish|published)[^\\n]*|can(?:'|’)t be longer than[^\\n]*|must be[^\\n]*2,?500[^\\n]*|Please shorten[^\\n]*|failed to (?:post|publish)[^\\n]*)/i); return match ? match[1].trim().slice(0, 200) : ''; })()`);
-    if (preError) {
-      if (/dài hơn|2[.,]500|2500|longer than|shorten|too long/i.test(preError)) throw fail('DESCRIPTION_TOO_LONG', preError);
-      throw fail('PRE_POST_VALIDATION_ERROR', preError);
+    const preErrorText = async () => evaluate(`(() => {
+      ${VIS}
+      const postUploadRejectedMessage = ${postUploadRejectedMessage.toString()};
+      const body = document.body && document.body.innerText || '';
+      const rejected = postUploadRejectedMessage(body);
+      if (rejected) return {code: 'UPLOAD_REJECTED', message: rejected.slice(0, 200)};
+      const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(visible).map(d => d.innerText || '');
+      const statuses = [...document.querySelectorAll('[role="status"],[role="alert"],[aria-live]')].filter(visible).map(e => e.innerText || '');
+      const text = [...dialogs, ...statuses, body].join('\\n');
+      const match = text.match(/(Trạng thái không được dài hơn[^\\n]*|Không thể đăng[^\\n]*|Đã xảy ra lỗi[^\\n]*|Something went wrong[^\\n]*|Unable to (?:post|publish)[^\\n]*|Couldn't (?:be )?(?:post|posted|publish|published)[^\\n]*|can(?:'|’)t be longer than[^\\n]*|must be[^\\n]*2,?500[^\\n]*|Please shorten[^\\n]*|failed to (?:post|publish)[^\\n]*)/i);
+      return match ? {code: 'PRE_POST_VALIDATION_ERROR', message: match[1].trim().slice(0, 200)} : null;
+    })()`);
+    const preRejected = await preErrorText();
+    if (preRejected?.code === 'UPLOAD_REJECTED') throw fail('UPLOAD_REJECTED', preRejected.message);
+    if (preRejected) {
+      if (/dài hơn|2[.,]500|2500|longer than|shorten|too long/i.test(preRejected.message)) throw fail('DESCRIPTION_TOO_LONG', preRejected.message);
+      throw fail('PRE_POST_VALIDATION_ERROR', preRejected.message);
     }
     const clickablePostExpr = `(() => {
       ${VIS}
@@ -1064,6 +1093,12 @@ async function runPostFlow(tasks, port, options = {}) {
       return {ok: hittable, hittable, x, y, text: (btn.innerText || btn.textContent || '').trim().slice(0,80), hit: hit ? ((hit.innerText || hit.getAttribute('aria-label') || '') + '').trim().slice(0,80) : ''};
     })()`;
     const clickable = await waitStage('clickable post button ' + task.pageName, clickablePostExpr, 15000, 'POST_BUTTON_NOT_FOUND', 80);
+    const finalReject = await preErrorText();
+    if (finalReject?.code === 'UPLOAD_REJECTED') throw fail('UPLOAD_REJECTED', finalReject.message);
+    if (finalReject) {
+      if (/dài hơn|2[.,]500|2500|longer than|shorten|too long/i.test(finalReject.message)) throw fail('DESCRIPTION_TOO_LONG', finalReject.message);
+      throw fail('PRE_POST_VALIDATION_ERROR', finalReject.message);
+    }
     submission.clicked = true;
     await clickPoint(clickable.x, clickable.y);
     const started = Date.now();
@@ -1073,20 +1108,22 @@ async function runPostFlow(tasks, port, options = {}) {
       const slice = Math.max(300, Math.min(4000, totalTimeoutMs - (Date.now() - started)));
       const info = await evaluate(`(async () => {
         ${VIS}
+        const postUploadRejectedMessage = ${postUploadRejectedMessage.toString()};
         const preUrl = ${JSON.stringify(preClickUrl)};
         const startedAt = ${started};
         const probe = () => {
           const body = document.body.innerText || '';
+          const uploadRejected = postUploadRejectedMessage(body);
           const statusTexts = [...document.querySelectorAll('[role="status"],[role="alert"],[aria-live]')].filter(visible).map(e => (e.innerText || e.textContent || '').trim()).filter(Boolean);
           const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(visible);
           const dialogError = dialogs.map(d => (d.innerText || '').split('\\n').map(x => x.trim()).filter(Boolean)).flat().find(x => /không thể đăng|không thành công|đã xảy ra lỗi|vui lòng thử lại|trạng thái không được dài hơn|something went wrong|couldn't (?:be )?(?:post|posted|publish|published)|unable to (?:post|publish)|please try again|can(?:'|’)t be longer|must be[^\\n]*2,?500|too long|please shorten|failed to (?:post|publish)/i.test(x)) || statusTexts.find(t => /không thể đăng|không thành công|đã xảy ra lỗi|vui lòng thử lại|trạng thái không được dài hơn|something went wrong|couldn't (?:be )?(?:post|posted|publish|published)|unable to (?:post|publish)|please try again|can(?:'|’)t be longer|must be[^\\n]*2,?500|too long|please shorten|failed to (?:post|publish)/i.test(t)) || '';
           const postBtn = [...document.querySelectorAll('button,[role="button"]')].filter(visible).find(el => /^(?:Đăng|Post|Publish)$/i.test((el.getAttribute('aria-label') || '').trim() || ((el.innerText || el.textContent || '') + '').trim()));
           const descBox = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim|Describe your reel/i.test(e.getAttribute('aria-label') || ''));
           const editorDialog = dialogs.some(d => /Tạo thước phim|Cài đặt thước phim|Create reel|Reel settings|Post settings|Edit reel/i.test(d.innerText || ''));
-          return {url: location.href, statusTexts: statusTexts.slice(0, 8), dialogError, editorOpen: !!postBtn || !!descBox || editorDialog, bodySnippet: body.slice(0, 1200)};
+          return {url: location.href, uploadRejected, statusTexts: statusTexts.slice(0, 8), dialogError, editorOpen: !!postBtn || !!descBox || editorDialog, bodySnippet: body.slice(0, 1200)};
         };
         const done = info => {
-          if (info.dialogError || /\\/checkpoint(?:\\/|\\?|$)|xác minh bảo mật|security check/i.test(info.url + ' ' + info.bodySnippet)) return true;
+          if (info.uploadRejected || info.dialogError || /\\/checkpoint(?:\\/|\\?|$)|xác minh bảo mật|security check/i.test(info.url + ' ' + info.bodySnippet)) return true;
           return Date.now() - startedAt > 500 && !info.editorOpen;
         };
         const until = Date.now() + ${slice};
@@ -1100,6 +1137,7 @@ async function runPostFlow(tasks, port, options = {}) {
       last = info;
       if (info && !info.error) {
         if (isCheckpointPage(info.url, info.bodySnippet)) throw fail('CHECKPOINT', 'Checkpoint/security verification detected after posting ' + task.pageName);
+        if (info.uploadRejected) throw fail('UPLOAD_REJECTED', info.uploadRejected);
         if (info.dialogError) throw fail('POST_FAILED', info.dialogError);
         if (!info.editorOpen && Date.now() - started > 500) {
           return {by: info.url !== preClickUrl ? 'url_change' : 'editor_closed', text: '', url: info.url, elapsedMs: Date.now() - started};
@@ -1142,15 +1180,44 @@ async function runPostFlow(tasks, port, options = {}) {
       const inputObject = await client.call('Runtime.evaluate', {expression: `(() => { const inputs = [...document.querySelectorAll('input[type="file"]')]; return inputs.find(e => /video/i.test(e.getAttribute('accept') || '')) || inputs[0] || null; })()`});
       if (!inputObject.result?.objectId) throw fail('UPLOAD_FAILED', 'Video file input not found for ' + task.pageName);
       await client.call('DOM.setFileInputFiles', {files: [task.videoPath], objectId: inputObject.result.objectId});
-      const uploaded = await waitStage('video upload ' + task.pageName, `(() => {
-        ${VIS}
-        const next = [...document.querySelectorAll('button,[role="button"]')].filter(visible).find(el => /^(?:Tiếp|Next)$/i.test((el.getAttribute('aria-label') || '').trim()) || /^(?:Tiếp|Next)$/i.test(((el.innerText || el.textContent || '') + '').trim()));
-        if (!next) return {ok:false};
-        const disabled = next.getAttribute('aria-disabled') === 'true' || next.disabled === true;
-        if (disabled) return {ok:false, disabled:true};
-        const desc = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim|Describe your reel/i.test(e.getAttribute('aria-label') || ''));
-        return {ok:true, hasDescription: !!desc, url: location.href};
-      })()`, 180000, 'UPLOAD_FAILED', 60);
+      const uploadEnd = Date.now() + 180000;
+      let uploadState = null;
+      let uploadError = null;
+      while (Date.now() < uploadEnd) {
+        try {
+          uploadState = await evaluate(`(() => {
+            ${VIS}
+            const postUploadRejectedMessage = ${postUploadRejectedMessage.toString()};
+            const rejected = postUploadRejectedMessage(document.body && document.body.innerText || '');
+            if (rejected) return {ok: false, rejected: true, message: rejected.slice(0, 220)};
+            const next = [...document.querySelectorAll('button,[role="button"]')].filter(visible).find(el => /^(?:Tiếp|Next)$/i.test((el.getAttribute('aria-label') || '').trim()) || /^(?:Tiếp|Next)$/i.test(((el.innerText || el.textContent || '') + '').trim()));
+            if (!next) return {ok:false};
+            const disabled = next.getAttribute('aria-disabled') === 'true' || next.disabled === true;
+            if (disabled) return {ok:false, disabled:true};
+            const desc = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim|Describe your reel/i.test(e.getAttribute('aria-label') || ''));
+            return {ok:true, hasDescription: !!desc, url: location.href};
+          })()`);
+          uploadError = null;
+        } catch (error) {
+          if (error.code === 'CHECKPOINT') throw error;
+          uploadError = error;
+        }
+        if (uploadState?.rejected) throw fail('UPLOAD_REJECTED', uploadState.message || 'Không thể tải file lên Facebook');
+        if (uploadState?.ok) break;
+        await sleep(60);
+      }
+      const uploaded = uploadState?.ok ? uploadState : null;
+      if (!uploaded) {
+        try {
+          const info = await evaluate(`({url: location.href, text: (document.body && document.body.innerText || '').slice(0, 5000)})`);
+          if (isCheckpointPage(info?.url, info?.text)) throw fail('CHECKPOINT', 'Checkpoint/security verification detected while waiting for video upload ' + task.pageName);
+          const rejected = postUploadRejectedMessage(info?.text || '');
+          if (rejected) throw fail('UPLOAD_REJECTED', rejected);
+        } catch (error) {
+          if (error.code === 'CHECKPOINT' || error.code === 'UPLOAD_REJECTED') throw error;
+        }
+        throw fail('UPLOAD_FAILED', 'Timeout waiting for video upload ' + task.pageName + ': ' + JSON.stringify(uploadError ? String(uploadError.message || uploadError) : uploadState).slice(0, 300));
+      }
       let uiVariant;
       if (uploaded.hasDescription) uiVariant = 'ui1';
       else if (/\/reel\/\d+/i.test(uploaded.url || '')) uiVariant = 'ui2';
@@ -1197,7 +1264,7 @@ async function runPostFlow(tasks, port, options = {}) {
       };
     } catch (error) {
       if (!error.code) error.code = 'POST_ERROR';
-      if (submission.clicked && !['POST_FAILED', 'CHECKPOINT'].includes(error.code)) error.uncertain = true;
+      if (submission.clicked && !['POST_FAILED', 'CHECKPOINT', 'UPLOAD_REJECTED'].includes(error.code)) error.uncertain = true;
       throw error;
     }
   };
@@ -1216,7 +1283,7 @@ async function runPostFlow(tasks, port, options = {}) {
       } catch (error) {
         if (!error.code) error.code = 'POST_ERROR';
         if (error.code === 'CHECKPOINT') { finalError = error; finalAttempt = attempt; break; }
-        const retryable = attempt === 1 && !submission.clicked && !['DESCRIPTION_TOO_LONG', 'DESCRIPTION_EMPTY', 'DESCRIPTION_MISMATCH'].includes(error.code);
+        const retryable = attempt === 1 && !submission.clicked && !['DESCRIPTION_TOO_LONG', 'DESCRIPTION_EMPTY', 'DESCRIPTION_MISMATCH', 'UPLOAD_REJECTED'].includes(error.code);
         if (retryable) {
           await sleep(400);
           continue;
@@ -1232,7 +1299,9 @@ async function runPostFlow(tasks, port, options = {}) {
       errors.push({ok: false, code: 'CHECKPOINT', via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, error: String(finalError.message || finalError), attempt: finalAttempt});
       break;
     }
-    const guard = repeatGuard.record(finalError);
+    const guard = finalError.code === 'UPLOAD_REJECTED'
+      ? {signature: 'UPLOAD_REJECTED', count: 1, stop: false}
+      : repeatGuard.record(finalError);
     errors.push({ok: false, code: finalError.code || 'POST_ERROR', via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, error: String(finalError.message || finalError), signature: guard.signature, repeatCount: guard.count, attempt: finalAttempt});
     await pressEscape().catch(() => {});
     if (finalError.uncertain || finalError.code === 'POST_TIMEOUT') {
@@ -1243,6 +1312,9 @@ async function runPostFlow(tasks, port, options = {}) {
       stopped = {reason: 'repeated_error', code: finalError.code || 'POST_ERROR', signature: guard.signature, count: guard.count, pageName: task.pageName, pageId: task.pageId, via: task.via, message: String(finalError.message || finalError)};
       break;
     }
+    // A failed Page can leave the create-Reel modal open; return to main Facebook before the next Page.
+    await client.call('Page.navigate', {url: 'https://www.facebook.com/'}).catch(() => {});
+    await sleep(500);
   }
   client.close();
   return {taskCount: tasks.length, results, errors, stopped, completedAt: new Date().toISOString(), cdpTarget: target.url};
@@ -1492,7 +1564,7 @@ async function commentToolMate({runDir, cdpPort, tabUrlPart = '', via = null}) {
       results: [...(existing.results || []).filter(item => !sameVia(item)), ...rawResult.results],
       errors: [...(existing.errors || []).filter(item => !sameVia(item)), ...rawResult.errors],
       skipped: plan.skipped || [],
-      stopped: rawResult.stopped || existing.stopped || null,
+      stopped: rawResult.stopped || priorStopForVia(existing, selectedVia) || null,
       via: selectedVia,
     };
   } else {
@@ -1673,7 +1745,7 @@ async function postToolMate({conversation = null, runDir, cdpPort, tabUrlPart = 
       sheetErrors: [...(existing.sheetErrors || []).filter(item => !sameVia(item)), ...rawSheetErrors],
       planErrors: plan.errors || [],
       skipped: plan.skipped || [],
-      stopped: rawResult.stopped || existing.stopped || null,
+      stopped: rawResult.stopped || priorStopForVia(existing, selectedVia) || null,
       via: selectedVia,
     };
   } else {
@@ -1796,6 +1868,11 @@ function resolveReupTableColumns(headers) {
 function parseReupDurationText(text) {
   const match = /(?:^|[^\d])(\d{1,2}:\d{2})(?![\d:])/.exec(String(text == null ? '' : text));
   return match ? match[1] : null;
+}
+
+function postUploadRejectedMessage(text) {
+  const match = String(text == null ? '' : text).match(/(?:Không thể tải file của bạn lên|Không thể tải tệp của bạn lên|Your file can't be uploaded|Your file can’t be uploaded|Unable to upload your file)(?:\s*:\s*[^\s\r\n]{1,160})?/i);
+  return match ? match[0].replace(/\s+/g, ' ').trim().slice(0, 220) : '';
 }
 
 function chooseReupReel(reels) {
@@ -2921,9 +2998,7 @@ async function reupToolMate({conversation = null, runDir, cdpPort, tabUrlPart = 
     } catch { existing = null; }
   }
   const sameVia = item => !selectedVia || normalizeNameKey(item.via) === normalizeNameKey(selectedVia);
-  const priorStop = existing?.stopped || null;
-  const priorStopVia = priorStop && priorStop.via ? priorStop.via : (existing?.via || null);
-  const carryPriorStop = priorStop && (!priorStopVia || !selectedVia || normalizeNameKey(priorStopVia) !== normalizeNameKey(selectedVia)) ? priorStop : null;
+  const carryPriorStop = priorStopForVia(existing, selectedVia);
   let result;
   if (existing) {
     result = {
@@ -3085,6 +3160,8 @@ module.exports = {
   parseDurationSeconds,
   resolveReupTableColumns,
   parseReupDurationText,
+  postUploadRejectedMessage,
+  priorStopForVia,
   chooseReupReel,
   computeReupTrimDrag,
   buildReupReelTasks,

@@ -32,6 +32,8 @@ const {
   parseDurationSeconds,
   resolveReupTableColumns,
   parseReupDurationText,
+  postUploadRejectedMessage,
+  priorStopForVia,
   chooseReupReel,
   computeReupTrimDrag,
   buildReupReelTasks,
@@ -511,6 +513,7 @@ test('tool-mate UI automation supports both Vietnamese and English Facebook inte
     'Tạo video', 'Đăng video', 'Đăng thước phim', 'Thoát(?: công cụ| trình)? chỉnh sửa', 'Mở menu thả xuống', 'bản chép lời',
     'Tạo phụ đề cho thước phim', 'Caption your reel', 'REUP_CAPTION_MISMATCH',
     'editor_closed', 'Timed out waiting for create reel panel to close after posting',
+    'Không thể tải file của bạn lên', "Your file can't be uploaded", 'Unable to upload your file', 'UPLOAD_REJECTED',
   ];
   for (const token of required) assert.ok(source.includes(token), 'missing bilingual UI token: ' + token);
 });
@@ -579,6 +582,37 @@ test('tool-mate reup maps Business Suite columns by header instead of fixed posi
   assert.match(source, /REUP_TABLE_LAYOUT_UNSUPPORTED/);
   assert.match(source, /resolveReupTableColumns\.toString\(\)/);
   assert.match(source, /parseReupDurationText\.toString\(\)/);
+});
+
+test('tool-mate merge clears a stale stop when rerunning the same Via and keeps another Via stop', () => {
+  assert.equal(priorStopForVia(null, 'Via A'), null);
+  assert.equal(priorStopForVia({stopped: {reason: 'repeated_error', via: 'Via A'}, via: 'Via A'}, 'Via A'), null);
+  assert.equal(priorStopForVia({stopped: {reason: 'repeated_error'}, via: 'Via A'}, 'Via A'), null);
+  assert.deepEqual(priorStopForVia({stopped: {reason: 'repeated_error', via: 'Via A'}, via: 'Via A'}, 'Via B'), {reason: 'repeated_error', via: 'Via A'});
+  assert.deepEqual(priorStopForVia({stopped: {reason: 'uncertain_after_click'}, via: 'Via A'}, 'Via B'), {reason: 'uncertain_after_click'});
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  assert.equal((source.match(/stopped: rawResult\.stopped \|\| existing\.stopped \|\| null/g) || []).length, 0);
+  assert.equal((source.match(/stopped: rawResult\.stopped \|\| priorStopForVia\(existing, selectedVia\) \|\| null/g) || []).length, 2);
+  assert.match(source, /const carryPriorStop = priorStopForVia\(existing, selectedVia\);/);
+  assert.match(source, /stopped: raw\.stopped \|\| carryPriorStop \|\| null/);
+});
+
+test('tool-mate post-reel reports localized upload rejection per Page without retry', () => {
+  assert.equal(postUploadRejectedMessage('Không thể tải file của bạn lên: 210.mp4'), 'Không thể tải file của bạn lên: 210.mp4');
+  assert.equal(postUploadRejectedMessage("Your file can't be uploaded: 210.mp4"), "Your file can't be uploaded: 210.mp4");
+  assert.equal(postUploadRejectedMessage('Your file can’t be uploaded: 228.mp4'), 'Your file can’t be uploaded: 228.mp4');
+  assert.equal(postUploadRejectedMessage('Unable to upload your file: 210.mp4'), 'Unable to upload your file: 210.mp4');
+  assert.equal(postUploadRejectedMessage('Mô tả thước phim\nKhông thể tải file của bạn lên: 210.mp4\nĐăng'), 'Không thể tải file của bạn lên: 210.mp4');
+  assert.equal(postUploadRejectedMessage('Không có lỗi tải file'), '');
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  assert.match(source, /UPLOAD_REJECTED/);
+  assert.match(source, /postUploadRejectedMessage\.toString\(\)/);
+  assert.match(source, /'UPLOAD_REJECTED'\]\.includes\(error\.code\)/);
+  assert.match(source, /finalError\.code === 'UPLOAD_REJECTED'\s*\n\s*\? \{signature: 'UPLOAD_REJECTED', count: 1, stop: false\}/);
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
+  assert.match(doc, /Không thể tải file của bạn lên: <file>/);
+  assert.match(doc, /Your file can't be uploaded: <file>/);
+  assert.match(doc, /does not trigger the repeated-error stop/);
 });
 
 test('tool-mate post-reel opens main facebook.com before any Page switching', () => {
