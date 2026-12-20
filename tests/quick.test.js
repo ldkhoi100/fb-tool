@@ -126,6 +126,21 @@ test('stats Code Mode runner assets are packaged and referenced for every stats 
   assert.match(reader, /pageNameSource/);
 });
 
+test('all slash output rules forbid internal metadata in user-facing replies', () => {
+  const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const state = read('references/state-and-output.md');
+  assert.match(state, /User-facing reply hygiene/);
+  assert.match(state, /Never include internal metadata/);
+  for (const token of ['runId', 'runKey', 'payloadHash', 'statePath', 'deliveryPaths', 'error codes/slugs', 'HTTP/API status codes']) assert.ok(state.includes(token), token);
+  for (const file of ['SKILL.md', 'slash/stats-fanpage.md', 'slash/auto-update-link.md', 'slash/tool-mate.md', 'slash/setting.md', 'references/profiles.md', 'references/auto-link-publishing.md']) {
+    const text = read(file);
+    assert.match(text, /runId|internal metadata|plain Vietnamese|plain-language|không in|never print/i, file);
+  }
+  const tool = read('slash/tool-mate.md');
+  assert.doesNotMatch(tool, /publish run ID\/status/);
+  assert.match(tool, /never print `runId`/);
+});
+
 test('link Code Mode runner assets are packaged and referenced for auto-update-link', () => {
   const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   const skill = read('SKILL.md'), auto = read('slash/auto-update-link.md'), direct = read('references/direct-dom-reading.md');

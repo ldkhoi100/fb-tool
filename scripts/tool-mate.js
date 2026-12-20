@@ -1376,8 +1376,15 @@ function resultSummary(result) {
   ];
   if (!results.length && !errors.length) lines.push('| - | - | - | Không có Reel nào được bình luận |');
   for (const item of results) lines.push(`| ${tableCell(item.pageName)} | ${tableCell(item.via)} | ${tableCell(item.reelId, 40)} | ✅ Đã bình luận |`);
-  for (const item of errors) lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.reelId || '?', 40)} | ❌ ${tableCell(item.error || item.code)} |`);
-  if (result.stopped) lines.push('', `Đã dừng: ${result.stopped.reason} tại ${result.stopped.pageName || '-'} — giữ profile mở cho người dùng xử lý.`);
+  for (const item of errors) lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.reelId || '?', 40)} | ❌ ${tableCell(item.error || 'Lỗi không xác định')} |`);
+  if (result.stopped) {
+    const stop = result.stopped;
+    lines.push('');
+    if (stop.reason === 'checkpoint') lines.push(`Đã dừng: Facebook yêu cầu xác minh tại ${stop.pageName || '-'} — giữ profile mở cho người dùng xử lý.`);
+    else if (stop.reason === 'uncertain_after_click') lines.push(`Đã dừng: chưa xác nhận sau khi bấm Đăng tại ${stop.pageName || '-'} — kiểm tra thủ công trước khi chạy lại.`);
+    else if (stop.reason === 'repeated_error') lines.push(`Đã dừng: lỗi lặp lại lần 2 tại ${stop.pageName || '-'}${stop.message ? ' — ' + tableCell(stop.message, 100) : ''}`);
+    else lines.push(`Đã dừng tại ${stop.pageName || '-'}.`);
+  }
   if (result.skipped?.length) lines.push(`Bỏ qua không đủ điều kiện: ${result.skipped.length} mục.`);
   return lines.join('\n');
 }
@@ -1519,26 +1526,26 @@ function postResultSummary(result) {
     const sheetError = sheetErrorMap.get(key);
     if (sheetError) {
       matchedSheetKeys.add(key);
-      lines.push(`| ${tableCell(item.pageName)} | ${tableCell(item.via)} | ${tableCell(item.idStory, 30)} | ⚠️ Đã đăng · Lỗi Status: ${tableCell(sheetError.error || sheetError.code)} |`);
+      lines.push(`| ${tableCell(item.pageName)} | ${tableCell(item.via)} | ${tableCell(item.idStory, 30)} | ⚠️ Đã đăng · Lỗi Status: ${tableCell(sheetError.error || 'Không cập nhật được Status')} |`);
     } else {
       lines.push(`| ${tableCell(item.pageName)} | ${tableCell(item.via)} | ${tableCell(item.idStory, 30)} | ✅ Đã đăng${item.descriptionTrimmed ? ' (mô tả rút gọn)' : ''} |`);
     }
   }
-  for (const item of errors) lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ❌ ${tableCell(item.error || item.code)} |`);
+  for (const item of errors) lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ❌ ${tableCell(item.error || 'Lỗi không xác định')} |`);
   for (const item of sheetErrors) {
     const key = sheetErrorKey(item);
     if (matchedSheetKeys.has(key)) continue;
-    lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ⚠️ Lỗi Status: ${tableCell(item.error || item.code)} |`);
+    lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ⚠️ Lỗi Status: ${tableCell(item.error || 'Không cập nhật được Status')} |`);
   }
   if (result.stopped) {
     const stop = result.stopped;
     lines.push('');
-    if (stop.reason === 'repeated_error') lines.push(`Đã dừng: lỗi lặp lại lần 2 (${stop.code || stop.signature}) tại ${stop.pageName || '-'} — ${tableCell(stop.message, 100)}`);
-    else if (stop.reason === 'checkpoint') lines.push(`Đã dừng: checkpoint tại ${stop.pageName || '-'} — giữ profile mở cho người dùng xử lý.`);
+    if (stop.reason === 'repeated_error') lines.push(`Đã dừng: lỗi lặp lại lần 2 tại ${stop.pageName || '-'} — ${tableCell(stop.message, 100)}`);
+    else if (stop.reason === 'checkpoint') lines.push(`Đã dừng: Facebook yêu cầu xác minh tại ${stop.pageName || '-'} — giữ profile mở cho người dùng xử lý.`);
     else if (stop.reason === 'uncertain_after_click') lines.push(`Đã dừng: chưa xác nhận sau khi bấm Đăng tại ${stop.pageName || '-'} — kiểm tra thủ công trước khi chạy lại.`);
-    else lines.push(`Đã dừng: ${stop.reason} tại ${stop.pageName || '-'}.`);
+    else lines.push(`Đã dừng tại ${stop.pageName || '-'}${stop.message ? ' — ' + tableCell(stop.message, 100) : ''}.`);
   }
-  if (result.planErrors?.length) lines.push(`Lỗi chuẩn bị nội dung: ${result.planErrors.length} mục (xem plan).`);
+  if (result.planErrors?.length) lines.push(`Lỗi chuẩn bị nội dung: ${result.planErrors.length} mục.`);
   return lines.join('\n');
 }
 
@@ -1975,20 +1982,20 @@ function reupResultSummary(result, plan = {}) {
     lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ⏭️ ${tableCell(item.message || ('Page ' + (item.pageName || '') + ' chưa có thước phim nào'), 150)} |`);
   }
   for (const item of skipped) {
-    lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ⏭️ ${tableCell(item.message || item.code, 140)} |`);
+    lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ⏭️ ${tableCell(item.message || item.error || 'Không đủ điều kiện', 140)} |`);
   }
   for (const item of errors) {
-    lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ❌ ${tableCell((item.code ? item.code + ': ' : '') + (item.error || ''), 160)} |`);
+    lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ❌ ${tableCell(item.error || 'Lỗi không xác định', 160)} |`);
   }
   const total = result?.taskCount ?? (results.length + noReels.length + errors.length);
   lines.push('');
   lines.push(`Tổng: Đã reup ${results.length}/${total} · Chưa có reel: ${noReels.length} · Lỗi: ${errors.length}${skipped.length ? ' · Bỏ qua: ' + skipped.length : ''}`);
   if (result?.stopped) {
     const stop = result.stopped;
-    if (stop.reason === 'repeated_error') lines.push(`Đã dừng: lỗi lặp lại lần 2 (${stop.code || stop.signature}) tại ${stop.pageName || '-'} - ${tableCell(stop.message, 120)}`);
-    else if (stop.reason === 'checkpoint') lines.push(`Đã dừng: checkpoint tại ${stop.pageName || '-'} - giữ profile mở cho người dùng xử lý.`);
-    else if (stop.reason === 'uncertain_after_click') lines.push(`Đã dừng: chưa xác nhận sau khi bấm Publish tại ${stop.pageName || '-'} - kiểm tra thủ công trước khi chạy lại.`);
-    else lines.push(`Đã dừng: ${stop.reason} tại ${stop.pageName || '-'}.`);
+    if (stop.reason === 'repeated_error') lines.push(`Đã dừng: lỗi lặp lại lần 2 tại ${stop.pageName || '-'} — ${tableCell(stop.message, 120)}`);
+    else if (stop.reason === 'checkpoint') lines.push(`Đã dừng: Facebook yêu cầu xác minh tại ${stop.pageName || '-'} — giữ profile mở cho người dùng xử lý.`);
+    else if (stop.reason === 'uncertain_after_click') lines.push(`Đã dừng: chưa xác nhận sau khi bấm Đăng tại ${stop.pageName || '-'} — kiểm tra thủ công trước khi chạy lại.`);
+    else lines.push(`Đã dừng tại ${stop.pageName || '-'}${stop.message ? ' — ' + tableCell(stop.message, 120) : ''}.`);
   }
   return lines.join('\n');
 }
@@ -3025,7 +3032,7 @@ if (require.main === module) {
       if (args.options.json) process.stdout.write(JSON.stringify(result) + '\n');
       else {
         process.stdout.write(result.summary + '\n');
-        if (result.publish) process.stdout.write(`Báo cáo: ${result.publish.status} (runId ${result.runId})\n`);
+        if (result.publish) process.stdout.write((result.publish.status === 'duplicate' ? 'Báo cáo đã có trên fbtool.site.' : 'Đã cập nhật báo cáo lên fbtool.site.') + '\n');
       }
     } else {
       throw new Error('Usage: node scripts/tool-mate.js <plan|comment|finalize|post-plan|reup-plan|sheet-ping|post|reup> ...');

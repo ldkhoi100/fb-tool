@@ -424,7 +424,9 @@ if (require.main === module) {
     process.exitCode = 2;
   } else {
     Promise.resolve().then(() => operations[action].run(...args))
-      .then(result => console.log(JSON.stringify(result)))
+      .then(result => console.log(action === 'publish'
+        ? (result.status === 'duplicate' ? 'Báo cáo đã có trên fbtool.site.' : 'Đã cập nhật báo cáo lên fbtool.site.')
+        : JSON.stringify(result)))
       .catch(error => { console.error(error.message); process.exitCode = 1; });
   }
 }

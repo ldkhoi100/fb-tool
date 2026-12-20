@@ -359,7 +359,12 @@ function buildChatSummary(state) {
   const completion = hasUnconfirmedGrid(state)
     ? `Đã ghi số liệu ${current.rawTotals.pageCount} Page${errors.length ? `, bỏ qua ${errors.length} Page` : ''}:`
     : !errors.length ? `Đã quét đủ ${current.rawTotals.pageCount} Page:` : measurementSkipped(state) ? `Đã đo ${current.rawTotals.pageCount} Page; bỏ qua ${errors.length} Page:` : `Số liệu đã lưu: ${current.rawTotals.pageCount} Page; lượt kiểm tra link bỏ qua ${errors.length} Page:`;
-  const errorText = errors.length ? '\n\nPage bỏ qua / Lỗi truy cập:\n' + errors.map(error => `- ${error.pageName || error.pageId} (Page ${error.pageId}): ${error.pageUrl}${error.reelUrl ? ` · Reel ${error.reelId || '?'}: ${error.reelUrl}` : ''} — ${error.message} (${dashboardCheckedAt(error.checkedAt)}, giờ Việt Nam)`).join('\n') : '';
+  const errorText = errors.length ? '\n\nPage bỏ qua / Lỗi truy cập:\n' + errors.map(error => {
+    const label = error.pageName || error.pageUrl || 'Page không xác định';
+    const where = error.pageName && error.pageUrl ? `: ${error.pageUrl}` : '';
+    const reel = error.reelUrl ? ` · Reel: ${error.reelUrl}` : '';
+    return `- ${label}${where}${reel} — ${error.message} (${dashboardCheckedAt(error.checkedAt)}, giờ Việt Nam)`;
+  }).join('\n') : '';
   return `Cập nhật: ${dashboardCheckedAt(current.checkedAt)} (giờ Việt Nam)\n${chatComparison(state)}\n\n${completion}\n\n- ${current.rawTotals.reelCount} Reel · ${totalViews} Views (${chatViewsChange(state)})\n- Linked: ${linked['✅']} ✅ · ${linked['❌']} ❌ · ${linked['☣️']} ☣️${errorText}`;
 }
 function dashboardComparisonText(state) { const current = state.current; const note = String(current.meta?.comparisonText || current.comparisonText || '').trim(); const supplied = isLegacyGridComparison(note) ? '' : note; const previous = dashboardHistoryEntries(state)[0]; const duration = previous ? dashboardElapsedHuman(current.checkedAt, previous.checkedAt) : ''; const generic = !supplied || (/so\s*với\s*lần\s*trước/i.test(supplied) && !/\d/.test(supplied)); return duration && generic ? `So với lần trước: ${duration}` : supplied; }

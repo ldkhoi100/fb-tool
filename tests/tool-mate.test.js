@@ -184,8 +184,10 @@ test('tool-mate result summary lists successes, failures and checkpoint stop', (
   assert.match(summary, /\| Michael Joan \| Nicole Mendez \| 101 \| ✅ Đã bình luận \|/);
   assert.match(summary, /\| Nash Patricia \| Nicole Mendez \| 201 \| ❌ lỗi thử \|/);
   const stopped = resultSummary({taskCount: 2, results: [], errors: [], stopped: {reason: 'checkpoint', pageName: 'Michael Joan'}});
-  assert.match(stopped, /Đã dừng: checkpoint/);
+  assert.match(stopped, /Đã dừng: Facebook yêu cầu xác minh/);
   assert.match(stopped, /\| - \| - \| - \| Không có Reel nào được bình luận \|/);
+  assert.doesNotMatch(summary, /COMMENT_ERROR|runId|statePath/);
+  assert.doesNotMatch(stopped, /checkpoint/);
 });
 
 test('tool-mate comment requires --via when a plan contains multiple Vias', async () => {
@@ -695,7 +697,8 @@ test('tool-mate reup summary shows published, no-reel and error outcomes', () =>
   assert.match(summary, /17s \(cắt đầu 0\.68s, đuôi 2\.3s\)/);
   assert.match(summary, /bottom-left 0.2in/);
   assert.match(summary, /Page B chưa có thước phim nào/);
-  assert.match(summary, /REUP_CROP_FAILED: crop lỗi/);
+  assert.match(summary, /crop lỗi/);
+  assert.doesNotMatch(summary, /REUP_CROP_FAILED|runId|statePath/);
   assert.match(summary, /Đã reup 1\/3 · Chưa có reel: 1 · Lỗi: 1/);
 });
 

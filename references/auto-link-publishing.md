@@ -139,9 +139,9 @@ Keep the returned story id and parts. Take the part with `number: 2` for the lin
 
 When `sheet_webhook` + `sheet_secret` are configured, `publish` already called the shared Apps Script with `action: "update_links"` and fixed `sheet = "Story"`, passing `stt` + `link = partUrl` for every `status: "published"` result. The Apps Script finds the row by **STT in column A**, writes only column K (`Link Mới`) when the cell is currently empty, and returns `link_present` without overwriting a manual value. The script then verifies each written STT with a fresh gviz query and records `output.sheetWrite = {mode: "apps-script", ok, results, errors}` plus `linkWritten: true/false` and `linkWriteCode/linkWriteError` on each result.
 
-- When `sheetWrite.mode === "apps-script"`, **do not open the spreadsheet tab and do not write `Link Mới` via DOM**. Report `linkWritten: true` results as verified; report any `sheetWrite.errors` (`link_present`, `row_not_found`, `invalid_link`, `unauthorized`, `verify_failed`, network) for the matching STT and keep the existing/manual cell untouched.
+- When `sheetWrite.mode === "apps-script"`, **do not open the spreadsheet tab and do not write `Link Mới` via DOM**. Tell the user briefly in Vietnamese which stories had `Link Mới` updated and which failed; keep the raw `sheetWrite` objects (`linkWritten`, `sheetWrite.errors`, codes) in the output files for diagnostics.
 - Close the document tab and Facebook Reel tabs of each Reel as required; no spreadsheet tab is needed for webhook mode.
-- A published result with `linkWritten: false` in Apps Script mode is an error to report, not a cue to fall back to DOM.
+- A published result with `linkWritten: false` in Apps Script mode is an error to report briefly to the user in plain Vietnamese, not a cue to fall back to DOM.
 
 ### Fallback: browser DOM (`sheetWrite.mode === "browser-dom"`)
 
@@ -191,7 +191,7 @@ The browser fallback run creates one spreadsheet tab, one document tab per repai
 | `no_chapters` | The tab has no `CHAPTER`/`PART` heading; check the tab id. |
 | `doc_chapter_fix_required` | Repair with `repair.steps`, verify the export, run `publish` again. |
 | `image_failed` | Image job timed out (60s) or failed; the timed-out `job` id is cached for the next `publish` to recheck. Check `image_key_missing`, provider IP allowlist, and key quota. |
-| `publish_failed` | The one retry already ran; report the HTTP status and stop. |
+| `publish_failed` | The one retry already ran; tell the user briefly that publishing failed and stop; omit raw HTTP status unless the user asks for technical diagnostics. |
 | `LINK_UPDATE_LINK_PRESENT` | `Link Mới` already has a manual value; webhook left it unchanged — report it. |
 | `LINK_UPDATE_ROW_NOT_FOUND` | STT missing in fixed `Story` tab. |
 | `LINK_UPDATE_VERIFY_FAILED` | Cell K did not match the published URL on gviz verification; report it. |
@@ -199,4 +199,4 @@ The browser fallback run creates one spreadsheet tab, one document tab per repai
 
 ## Final summary
 
-Keep the normal `/stats-fanpage` summary and append, per Reel that received a link: Reel id, Fanpage name, resolved Via row/`Id Story` STT, story id, part-2 URL and the verification result. List skipped Reels with the reason (`no ☣️`, `page_not_found`, `multiple_via_rows`, `missing_id_story`, `invalid_id_story`, `link already present`, or the failing step).
+Keep the normal `/stats-fanpage` `chatSummary`; append only user-meaningful results for Reels that received a link: Page name, link (part-2 URL), and a short plain result. For skipped/failed Reels, state a short plain Vietnamese reason (for example “không đủ điều kiện”, “không tìm thấy Page trong bảng Via”, “Link Mới đã có sẵn”, or a plain description of the failing step). Do not print raw Reel/Story IDs, internal Via row numbers, webhook verification codes, HTTP statuses, or internal error slugs.
