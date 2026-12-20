@@ -2,7 +2,7 @@
 
 OpenCode skill for measuring Facebook Fanpage Reels and publishing OnePublish stories.
 
-Version 1.108.
+Version 1.109.
 
 ## Install
 

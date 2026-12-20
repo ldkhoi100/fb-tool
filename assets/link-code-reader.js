@@ -252,12 +252,19 @@ function readActiveReel(args) {
       return /^(?:SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/i.test(el.tagName || '');
     };
     const textParts = [];
+    const excludedTextAnchor = parent => {
+      const anchor = parent.closest && parent.closest('a[href]');
+      if (!anchor) return false;
+      if (anchor === authorAnchor || isTimestampHref(hrefOf(anchor))) return true;
+      if (!headerRoot && isProfileLikeHref(hrefOf(anchor)) && /[?&]comment_id=/.test(hrefOf(anchor))) return true;
+      return false;
+    };
     if (document.createTreeWalker) {
       const walker = document.createTreeWalker(article, NodeFilter.SHOW_TEXT);
       let textNode = walker.nextNode();
       while (textNode) {
         const parent = textNode.parentElement;
-        if (parent && !skipped(parent) && visible(parent)) {
+        if (parent && !skipped(parent) && !excludedTextAnchor(parent) && visible(parent)) {
           const part = clean(textNode.nodeValue);
           if (part) textParts.push(part);
         }
@@ -270,10 +277,15 @@ function readActiveReel(args) {
       if (authorName && rawText.startsWith(authorName)) bodyTextValue = clean(rawText.slice(authorName.length));
     }
     const bodyAnchors = [];
+    const isTimestampAnchor = anchor => isTimestampHref(hrefOf(anchor));
+    const isCommentProfileAnchor = anchor => isProfileLikeHref(hrefOf(anchor)) && /[?&]comment_id=/.test(hrefOf(anchor));
+    const timestampAnchors = anchors.filter(isTimestampAnchor);
     for (const anchor of anchors) {
       if (headerRoot && headerRoot.contains(anchor)) continue;
       if (actionRoot && actionRoot.contains(anchor)) continue;
       if (avatarRoot && avatarRoot.contains(anchor)) continue;
+      if (anchor === authorAnchor || isTimestampAnchor(anchor)) continue;
+      if (!headerRoot && isCommentProfileAnchor(anchor)) continue;
       const target = hrefOf(anchor);
       if (!/^https?:\/\//i.test(target)) continue;
       let normalized = target;
@@ -299,10 +311,15 @@ function readActiveReel(args) {
       visible(el) && /^(?:Tác giả|Author)$/i.test(clean(el.innerText || el.textContent)));
 
     let commentId = '';
-    for (const anchor of anchors) {
-      const raw = hrefOf(anchor);
-      const match = raw.match(/[?&]comment_id=(\d+)/);
+    for (const anchor of timestampAnchors) {
+      const match = hrefOf(anchor).match(/[?&]comment_id=(\d+)/);
       if (match) { commentId = match[1]; break; }
+    }
+    if (!commentId) {
+      for (const anchor of anchors) {
+        const match = hrefOf(anchor).match(/[?&]comment_id=(\d+)/);
+        if (match) { commentId = match[1]; break; }
+      }
     }
     const id = commentId || ('c_' + hashText(ariaLabel + '|' + authorName + '|' + clean(article.innerText || article.textContent).slice(0, 160)));
     return {

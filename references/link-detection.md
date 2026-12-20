@@ -8,7 +8,7 @@ For `/auto-update-link`, collect those DOM observations through the shared direc
 
 In one DOM read, collect obvious URL candidates from the currently displayed comment-body text and body-level anchors. Accept a simple `http://`, `https://`, `www.`, bare-domain URL, or body-level clickable HTTP(S) destination as soon as it can be normalized locally. A shortened, redirected, tracking, Facebook-wrapped, or Facebook-hosted URL qualifies without resolving or opening it. Use expanded text or preview-card destinations only when no URL is already visible and the comment needs one `Xem thêm` / `See more` expansion.
 
-A Reel is `✅` when at least one such URL exists in a verified Page-authored comment. Do not test reachability, inspect the landing page, judge the target domain, compare the visible text against the anchor destination, require a preview card, or verify redirect chains. Do not count the current Reel URL or Facebook-generated profile/author/interface anchors outside the comment body. Ignore only non-web schemes and text that cannot reasonably be recognized as a URL. Stop at the first qualifying URL and never open it.
+A Reel is `✅` when at least one such URL exists in a verified Page-authored comment. Do not test reachability, inspect the landing page, judge the target domain, compare the visible text against the anchor destination, require a preview card, or verify redirect chains. Do not count the current Reel URL (including its `/reels/`, `/video/`, `?comment_id=`, `__tn__` or other tracking variants) or Facebook-generated profile/author/interface anchors outside the comment body. Ignore only non-web schemes and text that cannot reasonably be recognized as a URL. Stop at the first qualifying URL and never open it.
 
 ## Preview cards
 

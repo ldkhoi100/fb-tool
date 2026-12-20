@@ -256,6 +256,15 @@ test('link rules ignore file names and Vietnamese abbreviations while keeping re
     hasSeeMore: false,
     currentReelUrl: 'https://www.facebook.com/reel/1760781692287194'
   }), {action: 'linked'});
+  for (const text of [
+    'https://www.facebook.com/reel/1760781692287194/?comment_id=123&__tn__=R',
+    'https://www.facebook.com/reels/1760781692287194/?comment_id=123',
+    'https://www.facebook.com/video/1760781692287194/'
+  ]) {
+    assert.deepEqual(pageCommentLinkDecision({authorQualified: true, text, hasSeeMore: false, currentReelUrl: 'https://www.facebook.com/reel/1760781692287194'}), {action: 'continue'}, text);
+    assert.deepEqual(collectQualifyingUrls({text, currentReelUrl: 'https://www.facebook.com/reel/1760781692287194'}), [], text);
+  }
+  assert.deepEqual(pageCommentLinkDecision({authorQualified: true, text: 'https://www.facebook.com/reel/1760781692287195/?comment_id=123', hasSeeMore: false, currentReelUrl: 'https://www.facebook.com/reel/1760781692287194'}), {action: 'linked'});
   assert.deepEqual(collectQualifyingUrls({
     text: 'NEXT PART 2 https://l.facebook.com/l.php?u=https://thelefamily.thenineagency.com/stories/part-2',
     anchors: ['https://l.facebook.com/l.php?u=https%3A%2F%2Fthelefamily.thenineagency.com%2Fstories%2Fpart-2'],
@@ -494,6 +503,29 @@ test('link Code Mode runner handles explicit zero comments, page unavailable, an
   assert.equal(blocked.out.checkpoint.resolved.length, 0);
   assert.equal(blocked.out.summary.pendingCount, 1);
   assert.equal(blocked.out.summary.hasMore, true);
+});
+
+test('link Code Mode runner opens closed comments once and avoids a redundant post-open read', async () => {
+  const closed = linkState({
+    commentPanel: {open: false, loaded: false, loading: false, busy: false, emptyState: false, articleCount: 0, comments: [], hasMoreComments: false, moreControlText: '', moreLoaded: null, moreTotal: null, sortControlText: ''}
+  });
+  const open = linkState({commentPanel: {
+    open: true, loaded: true, loading: false, busy: false, emptyState: false, articleCount: 1, comments: [linkComment()],
+    hasMoreComments: true, moreControlText: 'Xem thêm bình luận', moreLoaded: 1, moreTotal: 2, sortControlText: ''
+  }});
+  const mock = createLinkMock({
+    statesByReel: {'1760781692287194': [closed, open]},
+    findResponses: {'Bình luận, 257 bình luận': {content: '@e99 [button] "Bình luận, 257 bình luận" expanded=false\n', truncated: false}}
+  });
+  const {out} = await runLinkRunner({candidates: [referenceCandidate]}, mock);
+  assert.equal(out.ok, true);
+  assert.equal(out.results[0].result, 'linked');
+  const clicks = mock.calls.filter(call => call.method === 'click');
+  assert.equal(clicks.length, 1);
+  assert.equal(clicks[0].ref, 'e99');
+  assert.equal(mock.calls.filter(call => call.method === 'read').length, 2);
+  const clickIndex = mock.calls.findIndex(call => call.method === 'click');
+  assert.equal(mock.calls.slice(0, clickIndex).reverse().find(call => call.method === 'wait' && call.delayMs === 300)?.delayMs, 300);
 });
 
 test('link Code Mode runner bounds each call and resumes from checkpoint without rescanning', async () => {

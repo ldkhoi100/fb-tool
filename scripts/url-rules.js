@@ -89,10 +89,23 @@ function extractTextCandidates(text) {
   }
   return candidates;
 }
+function facebookReelKey(value) {
+  const canonical = canonicalize(value);
+  if (!canonical) return '';
+  try {
+    const url = new URL(canonical);
+    if (!FACEBOOK_HOST.test(url.hostname)) return '';
+    const match = url.pathname.match(/^\/(?:reels?|videos?)\/(\d+)(?:\/|$)/i);
+    return match ? match[1] : '';
+  } catch (_) { return ''; }
+}
 function isQualifying(url, currentReelUrl = '') {
   const canonical = canonicalize(url); if (!canonical) return false;
   const current = canonicalize(currentReelUrl);
   if (current && canonical === current) return false;
+  const reelKey = facebookReelKey(canonical);
+  const currentReelKey = current ? facebookReelKey(current) : '';
+  if (reelKey && currentReelKey && reelKey === currentReelKey) return false;
   return true;
 }
 function collectQualifyingUrls({text = '', anchors = [], previews = [], currentReelUrl = ''} = {}) {
@@ -109,13 +122,20 @@ function collectQualifyingUrls({text = '', anchors = [], previews = [], currentR
 function pageCommentLinkDecision({authorQualified = false, text = '', anchors = [], previews = [], hasSeeMore = false, currentReelUrl = ''} = {}) {
   if (!authorQualified) return {action: 'continue'};
   const current = canonicalize(currentReelUrl);
+  const currentReelKey = current ? facebookReelKey(current) : '';
   // A visible URL counts even when it is truncated or a wrapper's destination is
   // unresolvable; only a value that canonicalizes to the active Reel is excluded.
   const qualifies = value => {
     const url = visibleUrl(value);
     if (!url) return false;
     const canonical = canonicalize(value);
-    return !((canonical && canonical === current) || (!canonical && current && url === current));
+    if (canonical) {
+      if (current && canonical === current) return false;
+      const reelKey = facebookReelKey(canonical);
+      if (reelKey && currentReelKey && reelKey === currentReelKey) return false;
+      return true;
+    }
+    return !(current && url === current);
   };
   for (const candidate of extractTextCandidates(text)) {
     if (qualifies(candidate)) return {action: 'linked'};

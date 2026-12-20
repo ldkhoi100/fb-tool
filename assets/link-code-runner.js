@@ -389,7 +389,9 @@ async function openComments(tabID, candidate, state) {
     const choices = await findClickable(tabID, queries, commentControlMatcher);
     if (choices.length) {
       await tools.browser.click({tabID, ref: choices[0].ref});
-      latest = await waitForState(tabID, candidate, current => Boolean(current.commentPanel && current.commentPanel.open), renderTimeoutMs);
+      latest = await waitForState(tabID, candidate, current =>
+        Boolean(current.commentPanel && current.commentPanel.open && (current.commentPanel.loaded || current.commentPanel.emptyState))
+      , renderTimeoutMs);
       if (latest.commentPanel && latest.commentPanel.open) return latest;
     }
     if (Date.now() >= deadline) throw stopError('UNRESOLVED_PANEL', 'Comment panel did not open for Reel ' + candidate.reelId);
@@ -451,8 +453,9 @@ async function expandComment(tabID, candidate, state, target) {
   }
 }
 
-async function trySwitchAllComments(tabID, candidate) {
+async function trySwitchAllComments(tabID, candidate, state) {
   assertActive();
+  if (!state || !state.commentPanel || !state.commentPanel.sortControlText) return false;
   await actionPause(tabID);
   const optionMatcher = item =>
     /button|menuitem|option|combobox|radio/i.test(item.role) &&
@@ -547,9 +550,8 @@ async function processCandidate(tabID, candidate) {
     state = confirmed;
   }
   if (!state.commentPanel.open) state = await openComments(tabID, candidate, state);
-  state = await waitForState(tabID, candidate, current =>
-    Boolean(current.commentPanel && current.commentPanel.open && (current.commentPanel.loaded || current.commentPanel.emptyState))
-  , renderTimeoutMs);
+  const panelReady = current => Boolean(current.commentPanel && current.commentPanel.open && (current.commentPanel.loaded || current.commentPanel.emptyState));
+  if (!panelReady(state)) state = await waitForState(tabID, candidate, panelReady, renderTimeoutMs);
   if (state.commentPanel && state.commentPanel.emptyState && !(state.commentPanel.comments || []).length) {
     return makeResult(candidate, 'preserved', 'empty-comments', 0, 0, 0);
   }
@@ -596,7 +598,7 @@ async function processCandidate(tabID, candidate) {
     if (!pageAuthoredLoaded && !sortTried) {
       sortTried = true;
       assertActive();
-      const clicked = await trySwitchAllComments(tabID, candidate);
+      const clicked = await trySwitchAllComments(tabID, candidate, current);
       if (clicked) {
         current = await waitForState(tabID, candidate, next =>
           Boolean(next.commentPanel && next.commentPanel.open && (next.commentPanel.loaded || next.commentPanel.emptyState))
