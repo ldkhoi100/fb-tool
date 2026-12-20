@@ -814,6 +814,13 @@ async function runCommentFlow(plan, port, options = {}) {
   const currentInfo = await evaluate(`({url: location.href, composer: (() => { const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận|Comment/i.test(e.getAttribute('aria-label') || '')); return el ? {label: el.getAttribute('aria-label') || '', text: (el.innerText || '').trim()} : null; })()})`);
   const urlContext = parseCurrentContext(currentInfo?.url);
   await assertNotCheckpoint('current page');
+  if (!/^https:\/\/www\.facebook\.com\//i.test(String(urlContext.url || ''))) {
+    // A leftover Business Suite tab has no main-Facebook account menu; open main Facebook before switching Page.
+    await client.call('Page.bringToFront').catch(() => {});
+    await client.call('Page.navigate', {url: 'https://www.facebook.com/'});
+    await waitFor('main Facebook', `(() => ({ok: location.origin === 'https://www.facebook.com' && document.readyState !== 'loading'}))()`, 30000);
+    await assertNotCheckpoint('main Facebook');
+  }
   const ordered = groupCurrentFirst(tasks, urlContext);
   const results = [];
   const errors = [];
@@ -1055,6 +1062,11 @@ async function runPostFlow(tasks, port, options = {}) {
 
   const postAndWait = async (task, uiVariant, preClickUrl, submission = {clicked: false}) => {
     const postLabels = ['Đăng', 'Post', 'Publish'];
+    await waitStage('video upload settled ' + task.pageName, `(() => {
+      const postUploadBusyState = ${postUploadBusyState.toString()};
+      const busy = postUploadBusyState(document, window);
+      return busy ? {ok: false, busy: true, reason: busy} : {ok: true};
+    })()`, 180000, 'UPLOAD_FAILED', 80);
     const postState = await waitStage('post button ' + task.pageName, buttonStateExpression(postLabels), 15000, 'POST_BUTTON_NOT_FOUND');
     if (postState.disabled) {
       await waitStage('enabled post button ' + task.pageName, `(() => { const s = ${buttonStateExpression(postLabels)}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 15000, 'POST_BUTTON_NOT_FOUND');
@@ -1188,8 +1200,11 @@ async function runPostFlow(tasks, port, options = {}) {
           uploadState = await evaluate(`(() => {
             ${VIS}
             const postUploadRejectedMessage = ${postUploadRejectedMessage.toString()};
+            const postUploadBusyState = ${postUploadBusyState.toString()};
             const rejected = postUploadRejectedMessage(document.body && document.body.innerText || '');
             if (rejected) return {ok: false, rejected: true, message: rejected.slice(0, 220)};
+            const busy = postUploadBusyState(document, window);
+            if (busy) return {ok: false, busy: true, busyReason: busy};
             const next = [...document.querySelectorAll('button,[role="button"]')].filter(visible).find(el => /^(?:Tiếp|Next)$/i.test((el.getAttribute('aria-label') || '').trim()) || /^(?:Tiếp|Next)$/i.test(((el.innerText || el.textContent || '') + '').trim()));
             if (!next) return {ok:false};
             const disabled = next.getAttribute('aria-disabled') === 'true' || next.disabled === true;
@@ -1873,6 +1888,47 @@ function parseReupDurationText(text) {
 function postUploadRejectedMessage(text) {
   const match = String(text == null ? '' : text).match(/(?:Không thể tải file của bạn lên|Không thể tải tệp của bạn lên|Your file can't be uploaded|Your file can’t be uploaded|Unable to upload your file)(?:\s*:\s*[^\s\r\n]{1,160})?/i);
   return match ? match[0].replace(/\s+/g, ' ').trim().slice(0, 220) : '';
+}
+
+function postUploadBusyState(doc, win) {
+  if (!doc || !win) return '';
+  const getStyle = el => { try { return win.getComputedStyle(el); } catch { return null; } };
+  const visible = el => {
+    if (!el || typeof el.getBoundingClientRect !== 'function') return false;
+    const r = el.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0)) return false;
+    const s = getStyle(el);
+    return !s || (s.display !== 'none' && s.visibility !== 'hidden' && Number(s.opacity == null ? 1 : s.opacity) > 0);
+  };
+  const body = doc.body || {};
+  const text = String(body.innerText || body.textContent || '');
+  const progressText = text.match(/(?:Uploading|Đang tải|Đang xử lý|Processing|Đang mã hóa)[^\n\r]{0,40}?\b\d{1,3}\s*%/i);
+  if (progressText) return 'upload_progress:' + progressText[0].replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (typeof doc.querySelector === 'function') {
+    const bar = doc.querySelector('[role="progressbar"],progress');
+    if (bar && visible(bar)) return 'progressbar';
+  }
+  const statuses = typeof doc.querySelectorAll === 'function'
+    ? [...doc.querySelectorAll('[role="status"],[aria-busy="true"]')].filter(visible)
+    : [];
+  for (const el of statuses) {
+    const label = String((el.getAttribute && el.getAttribute('aria-label')) || '') + ' ' + String(el.innerText || el.textContent || '');
+    if (/Loading|Đang tải|Uploading|Processing|Đang xử lý|Đang mã hóa/i.test(label)) return 'status_loading';
+    const s = getStyle(el);
+    if (s && s.animationName && s.animationName !== 'none') return 'status_spinner';
+  }
+  const scope = (typeof doc.querySelector === 'function' && doc.querySelector('[role="main"]')) || doc.body;
+  if (scope && typeof scope.querySelectorAll === 'function') {
+    const tiny = [...scope.querySelectorAll('*')].some(el => {
+      if (!visible(el)) return false;
+      const r = el.getBoundingClientRect();
+      if (r.width > 24 || r.height > 24) return false;
+      const s = getStyle(el);
+      return !!(s && s.animationName && s.animationName !== 'none');
+    });
+    if (tiny) return 'animated_spinner';
+  }
+  return '';
 }
 
 function chooseReupReel(reels) {
@@ -2697,9 +2753,7 @@ async function runReupFlow(tasks, port, options = {}) {
       const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
       if (!dlg) return {ok: false, reason: 'no_dialog'};
       const hs = [...dlg.querySelectorAll('*')].filter(visible).filter(e => /resize/.test(getComputedStyle(e).cursor)).map(e => { const r = e.getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height}; });
-      const video = [...dlg.querySelectorAll('video')].find(visible);
-      const ready = !!video && video.readyState >= 2 && video.videoWidth > 0 && Number.isFinite(video.duration);
-      return {ok: hs.length === 4 && ready, handles: hs, ready};
+      return {ok: hs.length === 4, handles: hs, reason: hs.length === 4 ? '' : 'corners_missing'};
     })()`;
     let crop = null;
     let lastCropError = null;
@@ -2748,10 +2802,10 @@ async function runReupFlow(tasks, port, options = {}) {
       if (error.code === 'CHECKPOINT') throw error;
       lastCropError = {message: String(error.message || error)};
     }
-    if (!crop) throw fail('REUP_CROP_NOT_READY', 'Crop stage did not load for ' + task.pageName + ': ' + JSON.stringify({attempts: cropAttempts, lastCropState, lastCropError}).slice(0, 300));
+    if (!crop) throw fail('REUP_CROP_NOT_READY', 'Crop frame with 4 corners did not appear for ' + task.pageName);
     await sleep(100);
     crop = await evaluate(cropStateExpr);
-    if (!crop.ok) throw fail('REUP_CROP_NOT_READY', 'Crop handles/video not ready for ' + task.pageName);
+    if (!crop.ok) throw fail('REUP_CROP_NOT_READY', 'Crop frame with 4 corners not ready for ' + task.pageName);
 
     const cornerLayout = hs => {
       const byY = [...hs].sort((a, b) => (a.y + a.h / 2) - (b.y + b.h / 2));
@@ -3161,6 +3215,7 @@ module.exports = {
   resolveReupTableColumns,
   parseReupDurationText,
   postUploadRejectedMessage,
+  postUploadBusyState,
   priorStopForVia,
   chooseReupReel,
   computeReupTrimDrag,

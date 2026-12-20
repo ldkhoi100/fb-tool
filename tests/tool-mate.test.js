@@ -33,6 +33,7 @@ const {
   resolveReupTableColumns,
   parseReupDurationText,
   postUploadRejectedMessage,
+  postUploadBusyState,
   priorStopForVia,
   chooseReupReel,
   computeReupTrimDrag,
@@ -613,6 +614,77 @@ test('tool-mate post-reel reports localized upload rejection per Page without re
   assert.match(doc, /Không thể tải file của bạn lên: <file>/);
   assert.match(doc, /Your file can't be uploaded: <file>/);
   assert.match(doc, /does not trigger the repeated-error stop/);
+});
+
+test('tool-mate post-reel waits until upload progress and spinners settle before posting', () => {
+  const style = (over = {}) => ({display: 'block', visibility: 'visible', opacity: '1', animationName: 'none', ...over});
+  const el = ({w = 10, h = 10, s = style(), label = '', text = ''} = {}) => ({
+    _s: s,
+    innerText: text,
+    textContent: text,
+    getBoundingClientRect: () => ({width: w, height: h, x: 0, y: 0}),
+    getAttribute: key => key === 'aria-label' ? (label || null) : null,
+  });
+  const docFor = ({text = '', bar = null, statuses = [], scope = []} = {}) => {
+    const scopeNode = {querySelectorAll: () => scope};
+    return {
+      body: {innerText: text, textContent: text},
+      querySelector(sel) {
+        if (sel === '[role="progressbar"],progress') return bar;
+        if (sel === '[role="main"]') return scopeNode;
+        return null;
+      },
+      querySelectorAll(sel) { return /role="status"/.test(sel) ? statuses : []; },
+    };
+  };
+  const win = {getComputedStyle: node => node._s || style()};
+  assert.match(postUploadBusyState(docFor({text: 'Uploaded media\nUploading 5%'}), win), /^upload_progress/);
+  assert.match(postUploadBusyState(docFor({text: 'Đang tải video lên 12%'}), win), /^upload_progress/);
+  assert.equal(postUploadBusyState(docFor({bar: el({w: 200, h: 4})}), win), 'progressbar');
+  assert.equal(postUploadBusyState(docFor({statuses: [el({label: 'Loading video preview'})]}), win), 'status_loading');
+  assert.equal(postUploadBusyState(docFor({scope: [el({w: 8, h: 8, s: style({animationName: 'spin'})})]}), win), 'animated_spinner');
+  assert.equal(postUploadBusyState(docFor({
+    text: 'Uploaded media\nPost',
+    statuses: [el({label: 'Loading...', s: style({display: 'none'})})],
+    scope: [el({w: 100, h: 100, s: style({animationName: 'spin'})})],
+  }), win), '');
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  assert.ok(source.includes('const postUploadBusyState = ${postUploadBusyState.toString()};'));
+  assert.match(source, /video upload settled /);
+  assert.match(source, /if \(busy\) return \{ok: false, busy: true, busyReason: busy\};/);
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
+  assert.match(doc, /no `%` upload progress text and no loading spinner/);
+});
+
+test('tool-mate reup crop waits only for 4-corner crop frame, not video readiness', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  const start = source.indexOf('const cropStateExpr =');
+  const end = source.indexOf('let crop = null;', start);
+  assert.ok(start > 0 && end > start);
+  const block = source.slice(start, end);
+  assert.match(block, /ok: hs\.length === 4/);
+  assert.doesNotMatch(block, /readyState|videoWidth|Number\.isFinite\(video\.duration\)/);
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
+  assert.match(doc, /4 corner resize handles/);
+  assert.match(doc, /do NOT require the video frame\/image to be loaded/);
+});
+
+test('tool-mate link-reel opens main Facebook before page switching from a leftover Business Suite tab', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  const start = source.indexOf('async function runCommentFlow(');
+  const end = source.indexOf('async function runPostFlow(', start);
+  assert.ok(start > 0 && end > start);
+  const flow = source.slice(start, end);
+  const navigateIdx = flow.indexOf("Page.navigate', {url: 'https://www.facebook.com/'}");
+  const ensureIdx = flow.indexOf('ensurePage(page.pageName)');
+  const loopIdx = flow.indexOf('for (const page of ordered.pages)');
+  assert.ok(navigateIdx > 0 && ensureIdx > navigateIdx && loopIdx > navigateIdx);
+  assert.ok(flow.includes("if (!/^https:"));
+  assert.ok(flow.includes("urlContext.url || ''))) {"));
+  assert.match(flow, /waitFor\('main Facebook'/);
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
+  assert.match(doc, /Start on main Facebook/);
+  assert.match(doc, /leftover `business\.facebook\.com` Business Suite tab/);
 });
 
 test('tool-mate post-reel opens main facebook.com before any Page switching', () => {
