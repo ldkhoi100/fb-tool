@@ -2126,11 +2126,21 @@ async function runReupFlow(tasks, port, options = {}) {
       const table = await readReelsWithCounts();
       if (table.ok) {
         if (table.reels.length) return {kind: 'reels', table};
-        if (headerSeenAt == null) headerSeenAt = Date.now();
-        if (Date.now() - headerSeenAt >= 700) {
-          const again = await readReelsWithCounts();
-          if (again.ok && again.reels.length) return {kind: 'reels', table: again};
-          return {kind: 'none', table: again.ok ? again : table};
+        if (table.totalRows > 0) {
+          if (headerSeenAt == null) headerSeenAt = Date.now();
+          if (Date.now() - headerSeenAt >= 700) {
+            const again = await readReelsWithCounts();
+            if (again.ok && again.reels.length) return {kind: 'reels', table: again};
+            return {kind: 'none', table: again.ok ? again : table};
+          }
+        } else {
+          const empty = await pageLooksEmpty();
+          if (empty.ok) {
+            await sleep(500);
+            const again = await readReelsWithCounts();
+            if (again.ok && again.reels.length) return {kind: 'reels', table: again};
+            return {kind: 'none', table: again.ok ? again : null, emptyText: empty.match};
+          }
         }
         last = table;
       } else {
@@ -2145,7 +2155,7 @@ async function runReupFlow(tasks, port, options = {}) {
       }
       await sleep(120);
     }
-    if (last && last.ok) return {kind: 'none', table: last};
+    if (last && last.ok && last.totalRows > 0 && !last.reels.length) return {kind: 'none', table: last};
     throw fail('REUP_LIST_NOT_READY', 'Published posts list did not load for ' + task.pageName + ': ' + JSON.stringify(last).slice(0, 300));
   };
 
@@ -2799,19 +2809,19 @@ async function runReupFlow(tasks, port, options = {}) {
       if (!error.code) error.code = code;
       const message = String(error.message || error);
       if (code === 'CHECKPOINT') {
-        stopped = {reason: 'checkpoint', code, pageName: task.pageName, pageId: task.pageId, via: task.via, message};
+        stopped = {reason: 'checkpoint', code, via: task.via, pageName: task.pageName, pageId: task.pageId, message};
         errors.push({ok: false, code, via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, error: message});
         break;
       }
       errors.push({ok: false, code, via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, error: message});
       await closeReupEditor();
       if (error.uncertain || code === 'REUP_TIMEOUT') {
-        stopped = {reason: 'uncertain_after_click', code: code, pageName: task.pageName, pageId: task.pageId, via: task.via, message};
+        stopped = {reason: 'uncertain_after_click', code: code, via: task.via, pageName: task.pageName, pageId: task.pageId, message};
         break;
       }
       const guard = repeatGuard.record(error);
       if (guard.stop) {
-        stopped = {reason: 'repeated_error', code, signature: guard.signature, count: guard.count, pageName: task.pageName, pageId: task.pageId, via: task.via, message};
+        stopped = {reason: 'repeated_error', code, signature: guard.signature, count: guard.count, via: task.via, pageName: task.pageName, pageId: task.pageId, message};
         break;
       }
     }
@@ -2853,6 +2863,9 @@ async function reupToolMate({conversation = null, runDir, cdpPort, tabUrlPart = 
     } catch { existing = null; }
   }
   const sameVia = item => !selectedVia || normalizeNameKey(item.via) === normalizeNameKey(selectedVia);
+  const priorStop = existing?.stopped || null;
+  const priorStopVia = priorStop && priorStop.via ? priorStop.via : (existing?.via || null);
+  const carryPriorStop = priorStop && (!priorStopVia || !selectedVia || normalizeNameKey(priorStopVia) !== normalizeNameKey(selectedVia)) ? priorStop : null;
   let result;
   if (existing) {
     result = {
@@ -2863,7 +2876,7 @@ async function reupToolMate({conversation = null, runDir, cdpPort, tabUrlPart = 
       errors: [...(existing.errors || []).filter(item => !sameVia(item)), ...raw.errors],
       noReels: [...(existing.noReels || []).filter(item => !sameVia(item)), ...raw.noReels],
       skipped: plan.skipped || [],
-      stopped: raw.stopped || null,
+      stopped: raw.stopped || carryPriorStop || null,
       via: selectedVia,
     };
   } else {

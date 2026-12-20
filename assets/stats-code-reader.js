@@ -68,7 +68,8 @@ function readStatsGrid(args) {
   const main = document.querySelector('[role="main"]') || document.body;
   const bodyText = document.body && document.body.innerText || '';
   const mainText = main && main.innerText || '';
-  const unavailableMatch = bodyText.match(/(?:Bạn hiện không xem được nội dung này|Nội dung này hiện không hiển thị|This content isn't available right now)/i);
+  const unavailableMatch = bodyText.match(/(?:Bạn hiện không xem được nội dung này|Nội dung này hiện không hiển thị|This content isn't available right now|This content isn’t available right now)/i);
+  const temporaryUnavailableMatch = bodyText.match(/(?:Trang này hiện không hiển thị|This Page Isn't Available Right Now|This Page isn’t available right now|This Page is not available right now)/i);
   const accessBlockMatch = bodyText.match(/(?:Bạn tạm thời bị chặn|bạn đang thao tác quá nhanh|you(?:'|’)re posting too fast|we temporarily blocked|tạm thời không thể thực hiện|action block|too-fast-use)/i);
   const checkpointMatch = /\/checkpoint(?:\/|\?|$)/i.test(location.href) || /(xác minh bảo mật|security check|confirm your identity|we need to confirm|enter the security code|tài khoản của bạn đã bị khóa|your account has been locked)/i.test(bodyText);
 
@@ -128,6 +129,7 @@ function readStatsGrid(args) {
     gridConfirmed: cards.length > 0 && cards.length <= limit && (Boolean(pageName) || reelsSection),
     pendingNextReel: false,
     unavailableMessage: unavailableMatch ? clean(unavailableMatch[0]) : '',
+    temporaryUnavailableMessage: temporaryUnavailableMatch ? clean(temporaryUnavailableMatch[0]) : '',
     accessBlockMessage: accessBlockMatch ? clean(accessBlockMatch[0]) : '',
     checkpointMessage: checkpointMatch ? 'Checkpoint/security verification detected' : '',
     identityMismatch: Boolean(args.pageId && urlId && urlId !== String(args.pageId)),

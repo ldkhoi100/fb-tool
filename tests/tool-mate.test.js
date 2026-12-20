@@ -547,6 +547,22 @@ test('tool-mate reup trim targets are measured from full timeline start/end, not
   assert.ok(Math.abs(zero.rightDx) < 1e-9);
 });
 
+test('tool-mate reup waits for rows or an explicit empty page before marking no reels', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  const start = source.indexOf('const loadReelsForPage = async task => {');
+  const end = source.indexOf('const closeReupEditor = async () =>', start);
+  assert.ok(start > 0 && end > start);
+  const loader = source.slice(start, end);
+  assert.match(loader, /table\.totalRows > 0/);
+  assert.match(loader, /pageLooksEmpty\(\)/);
+  assert.match(loader, /REUP_LIST_NOT_READY/);
+  assert.match(loader, /last\.totalRows > 0 && !last\.reels\.length/);
+  const full = source.slice(source.indexOf('async function runReupFlow('), source.indexOf('async function reupToolMate('));
+  assert.match(full, /stopped = \{reason: 'checkpoint', code, via: task\.via/);
+  const merge = source.slice(source.indexOf('async function reupToolMate('), source.indexOf('function parseArgs('));
+  assert.match(merge, /carryPriorStop/);
+});
+
 test('tool-mate reup navigates directly to Business Suite asset without main Facebook Page switching', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
   const start = source.indexOf('async function runReupFlow(');

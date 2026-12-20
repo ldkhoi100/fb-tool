@@ -40,12 +40,13 @@ if (new Set(pages.map(page => page.pageId)).size !== pages.length) throw new Err
 if (!SOURCE_RUN_ID) throw new Error('Replace __FB_TOOL_SOURCE_RUN_ID__ with the prepared sourceRunId (or "initial")');
 
 const rules = Object.assign(
-  {reelsPerPage: 5, reelCardScanLimit: 12, statsActionPauseMs: 600, statsZeroGridWaitMs: 2000, gridOperationTimeoutMs: 10000},
+  {reelsPerPage: 5, reelCardScanLimit: 12, statsActionPauseMs: 600, statsZeroGridWaitMs: 2000, gridOperationTimeoutMs: 10000, retryLimit: 1},
   RULES || {}
 );
 const actionPauseMs = Number(rules.statsActionPauseMs);
 const zeroGridWaitMs = Number(rules.statsZeroGridWaitMs);
 const gridWaitMs = Number(rules.gridOperationTimeoutMs);
+const localRereads = Math.max(0, Number(rules.retryLimit == null ? 1 : rules.retryLimit) || 0);
 const checkedAt = new Date().toISOString();
 const runKey = 'stats-code-' + Date.now();
 const filename = 'fb-tool-stats-batch-' + Date.now() + '.json';
@@ -135,12 +136,13 @@ const summarize = result => {
 };
 
 for (const page of pages) {
+  try {
   await pause();
   await tools.browser.navigate({tabID: TAB_ID, url: 'https://www.facebook.com/profile.php?id=' + encodeURIComponent(page.pageId) + '&sk=reels_tab'});
   await tools.browser.wait({tabID: TAB_ID, selector: '[role="main"]', timeout: Number.isFinite(gridWaitMs) ? gridWaitMs : 10000});
   let snap = await readPage(page);
   const zeroStarted = Date.now();
-  while ((!snap.cards || snap.cards.length === 0) && !snap.explicitEmpty && !snap.unavailableMessage && !snap.accessBlockMessage && !snap.checkpointMessage) {
+  while ((!snap.cards || snap.cards.length === 0) && !snap.explicitEmpty && !snap.unavailableMessage && !snap.temporaryUnavailableMessage && !snap.accessBlockMessage && !snap.checkpointMessage) {
     const elapsed = Date.now() - zeroStarted;
     if (elapsed >= zeroGridWaitMs) break;
     await pause();
@@ -148,14 +150,15 @@ for (const page of pages) {
     snap = await readPage(page);
   }
   if (snap.cards && snap.cards.length > 0 && snap.cards.some(card => !cardComplete(card))) {
-    for (let retry = 0; retry < 2 && snap.cards.some(card => !cardComplete(card)); retry += 1) {
+    for (let retry = 0; retry < localRereads && snap.cards.some(card => !cardComplete(card)); retry += 1) {
       await pause();
       snap = await readPage(page);
     }
   }
-  if (snap.checkpointMessage) { stopped = {code: 'CHECKPOINT', message: snap.checkpointMessage}; break; }
-  if (snap.accessBlockMessage) { stopped = {code: 'ACCESS_BLOCK', message: snap.accessBlockMessage}; break; }
-  if (snap.identityMismatch) { stopped = {code: 'IDENTITY_MISMATCH', message: 'Page identity mismatch for ' + page.pageId}; break; }
+  if (snap.checkpointMessage) { stopped = {code: 'CHECKPOINT', message: snap.checkpointMessage, pageId: page.pageId}; break; }
+  if (snap.accessBlockMessage) { stopped = {code: 'ACCESS_BLOCK', message: snap.accessBlockMessage, pageId: page.pageId}; break; }
+  if (snap.identityMismatch) { stopped = {code: 'IDENTITY_MISMATCH', message: 'Page identity mismatch for ' + page.pageId, pageId: page.pageId}; break; }
+  if (snap.temporaryUnavailableMessage) { stopped = {code: 'PAGE_NOT_AVAILABLE', message: snap.temporaryUnavailableMessage, pageId: page.pageId}; break; }
   if (snap.unavailableMessage) {
     const result = {page: {pageId: page.pageId}, kind: 'skipped', reason: 'unavailable', message: snap.unavailableMessage, observedAt: snap.observedAt || new Date().toISOString()};
     results.push(result);
@@ -197,6 +200,10 @@ for (const page of pages) {
   if (!result.reason) delete result.reason;
   results.push(result);
   pageSummaries.push(summarize(result));
+  } catch (error) {
+    if (!stopped) stopped = {code: error && error.code ? error.code : 'PAGE_ERROR', message: 'Page ' + page.pageId + ': ' + String(error && error.message || error), pageId: page.pageId};
+    break;
+  }
 }
 
 const summary = {

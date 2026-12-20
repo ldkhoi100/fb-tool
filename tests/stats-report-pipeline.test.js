@@ -469,3 +469,43 @@ test('stats Code Mode runner handles reader fallback, empty/unavailable, zero-gr
   assert.equal(stoppedMock.calls.filter(call => call.method === 'navigate').length, 2);
   assert.equal(stopped.out.summary.skipped, 0);
 });
+
+test('stats Code Mode runner preserves partial batch on temporary-page panel and thrown page errors', async () => {
+  const readerSource = fs.readFileSync(path.join(__dirname, '../assets/stats-code-reader.js'), 'utf8');
+  assert.match(readerSource, /temporaryUnavailableMessage/);
+  const rulesOff = {reelsPerPage:5, reelCardScanLimit:12, statsActionPauseMs:0, statsZeroGridWaitMs:8, gridOperationTimeoutMs:1000, retryLimit:1};
+  const tempMock = codeModeGridBrowser({
+    '101': gridSnap('Page One', [3], {baseId:10100}),
+    '202': gridSnap('Temp Page', [], {temporaryUnavailableMessage:'Trang này hiện không hiển thị'}),
+    '303': gridSnap('Never Visited', [4], {baseId:30300}),
+  });
+  const temp = await runTemplate({TAB_ID:'tab-fb', PAGES_JSON:[
+    {pageId:'101', name:'Page One', url:'https://www.facebook.com/profile.php?id=101'},
+    {pageId:'202', name:'Temp Page', url:'https://www.facebook.com/profile.php?id=202'},
+    {pageId:'303', name:'Never Visited', url:'https://www.facebook.com/profile.php?id=303'},
+  ], SOURCE_RUN_ID:'prev', RULES_JSON:rulesOff}, tempMock.browser);
+  assert.equal(temp.out.ok, false);
+  assert.equal(temp.out.stopped.code, 'PAGE_NOT_AVAILABLE');
+  assert.equal(temp.out.stopped.pageId, '202');
+  assert.equal(tempMock.downloads.length, 1);
+  assert.deepEqual(tempMock.downloads[0].payload.results.map(result => result.page.pageId), ['101']);
+  assert.equal(tempMock.calls.filter(call => call.method === 'navigate').length, 2);
+
+  const errorMock = codeModeGridBrowser({
+    '101': gridSnap('Page One', [3], {baseId:10100}),
+    '404': () => { throw new Error('evaluate boom'); },
+    '505': gridSnap('Never Visited', [4], {baseId:50500}),
+  });
+  const failed = await runTemplate({TAB_ID:'tab-fb', PAGES_JSON:[
+    {pageId:'101', name:'Page One', url:'https://www.facebook.com/profile.php?id=101'},
+    {pageId:'404', name:'Broken Page', url:'https://www.facebook.com/profile.php?id=404'},
+    {pageId:'505', name:'Never Visited', url:'https://www.facebook.com/profile.php?id=505'},
+  ], SOURCE_RUN_ID:'prev', RULES_JSON:rulesOff}, errorMock.browser);
+  assert.equal(failed.out.ok, false);
+  assert.equal(failed.out.stopped.code, 'PAGE_ERROR');
+  assert.equal(failed.out.stopped.pageId, '404');
+  assert.match(failed.out.stopped.message, /Page 404: evaluate boom/);
+  assert.equal(errorMock.downloads.length, 1);
+  assert.deepEqual(errorMock.downloads[0].payload.results.map(result => result.page.pageId), ['101']);
+  assert.equal(errorMock.calls.filter(call => call.method === 'navigate').length, 2);
+});
