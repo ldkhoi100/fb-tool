@@ -581,6 +581,22 @@ test('tool-mate reup maps Business Suite columns by header instead of fixed posi
   assert.match(source, /parseReupDurationText\.toString\(\)/);
 });
 
+test('tool-mate post-reel opens main facebook.com before any Page switching', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  const start = source.indexOf('async function runPostFlow(');
+  const end = source.indexOf('function tableCell(');
+  assert.ok(start > 0 && end > start);
+  const flow = source.slice(start, end);
+  const homeIdx = flow.indexOf("Page.navigate', {url: 'https://www.facebook.com/'}");
+  const postTaskIdx = flow.indexOf('const postTask = async');
+  assert.ok(homeIdx > 0 && postTaskIdx > homeIdx);
+  assert.ok(flow.indexOf("https://www.facebook.com/reels/create") > postTaskIdx);
+  assert.equal(flow.slice(0, postTaskIdx).includes('business.facebook.com'), false);
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
+  assert.match(doc, /Start on main Facebook/);
+  assert.match(doc, /never start page switching from a leftover `business\.facebook\.com`/);
+});
+
 test('tool-mate reup navigates directly to Business Suite asset without main Facebook Page switching', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
   const start = source.indexOf('async function runReupFlow(');

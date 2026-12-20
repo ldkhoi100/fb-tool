@@ -1114,6 +1114,11 @@ async function runPostFlow(tasks, port, options = {}) {
   };
 
   let lastPageKey = null;
+  // post-reel always starts from the main Facebook interface, never a leftover Business Suite tab.
+  await client.call('Page.bringToFront').catch(() => {});
+  await client.call('Page.navigate', {url: 'https://www.facebook.com/'});
+  await waitStage('Facebook home ' + tasks[0].pageName, `(() => ({ok: location.origin === 'https://www.facebook.com' && document.readyState !== 'loading'}))()`, 30000, 'FACEBOOK_HOME_NOT_READY', 150);
+  await assertNotCheckpoint('Facebook home');
   const postTask = async (task, submission = {clicked: false}) => {
     try {
       await assertNotCheckpoint('current page');
@@ -1782,7 +1787,7 @@ function resolveReupTableColumns(headers) {
   const find = patterns => list.findIndex(header => patterns.some(pattern => pattern.test(header)));
   return {
     type: find([/^type$/, /^post type$/, /^format$/, /^loai(?: bai dang)?$/, /^dinh dang$/]),
-    title: find([/^post details$/, /^details$/, /^post$/, /^post text$/, /^title$/, /^noi dung(?: bai dang)?$/, /^mo ta$/, /^chi tiet$/]),
+    title: find([/^post details$/, /^details$/, /^post$/, /^post text$/, /^title$/, /^tieu de$/, /^noi dung(?: bai dang)?$/, /^mo ta$/, /^chi tiet$/]),
     date: find([/^date$/, /^published$/, /^publish date$/, /^date published$/, /^ngay(?: dang)?$/, /^thoi gian(?: dang)?$/]),
     views: find([/^views?$/, /^luot xem$/, /^luot xem video$/, /^views? video$/, /^view count$/])
   };
@@ -2157,7 +2162,7 @@ async function runReupFlow(tasks, port, options = {}) {
 
   const pageLooksEmpty = () => evaluate(`(() => {
     const text = (document.body && document.body.innerText || '').replace(/\\s+/g, ' ');
-    const m = text.match(/(?:No posts(?: to (?:show|display))?|You haven['’]t published[^.]{0,80}|Nothing (?:has been )?published|No reels(?: yet)?|Chưa có bài (?:đăng|viết) nào|Không có bài (?:đăng|viết) nào|Chưa xuất bản[^.]{0,80}|Không có thước phim nào|Chưa có thước phim nào)/i);
+    const m = text.match(/(?:No posts(?: to (?:show|display))?|You haven['’]t published[^.]{0,80}|Nothing (?:has been )?published|No reels(?: yet)?|No activity in (?:this|the selected) date range|Please select (?:a )?different date range|Chưa có bài (?:đăng|viết) nào|Không có bài (?:đăng|viết) nào|Chưa xuất bản[^.]{0,80}|Không có thước phim nào|Chưa có thước phim nào|Không có hoạt động nào trong khoảng ngày này|Vui lòng chọn khoảng ngày khác)/i);
     return {ok: !!m, match: m ? m[0] : null};
   })()`);
 
