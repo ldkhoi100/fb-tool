@@ -1,6 +1,6 @@
 {
   "reelsPerPage": 5,
-  "maxPageWorkers": 4,
+  "maxPageWorkers": 3,
   "linkMaxWorkers": 4,
   "reelCardScanLimit": 12,
   "retryLimit": 1,
@@ -11,6 +11,8 @@
   "uiPollIntervalMs": 150,
   "commentRenderTimeoutMs": 8000,
   "statsActionPauseMs": 600,
+  "statsRecoveryDelayMs": 1000,
+  "statsRunnerRetryBudgetMs": 20000,
   "linkActionPauseMs": 300,
   "linkBlockBackoffMs": 2000,
   "linkRunnerBatchReels": 8,

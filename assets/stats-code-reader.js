@@ -73,10 +73,46 @@ function readStatsGrid(args) {
   const accessBlockMatch = bodyText.match(/(?:Bạn tạm thời bị chặn|bạn đang thao tác quá nhanh|you(?:'|’)re posting too fast|we temporarily blocked|tạm thời không thể thực hiện|action block|too-fast-use)/i);
   const checkpointMatch = /\/checkpoint(?:\/|\?|$)/i.test(location.href) || /(xác minh bảo mật|security check|confirm your identity|we need to confirm|enter the security code|tài khoản của bạn đã bị khóa|your account has been locked)/i.test(bodyText);
 
+  const urlId = (() => {
+    try {
+      const u = new URL(location.href);
+      return u.searchParams.get('id') || (u.pathname.match(/\/profile\/(\d+)/) || [])[1] || '';
+    } catch {
+      return '';
+    }
+  })();
+  const cleanTitleSuffix = value => clean(value).replace(/\s*[|\-–—]\s*Facebook\s*$/i, '').trim();
   const lines = mainText.split('\n').map(x => x.trim()).filter(Boolean);
   const followLine = lines.find(x => /^\d[\d.,]*\s*(?:K|M|B|T|NGHÌN|NGÀN|TRIỆU|TỶ|TỈ)?\s*(?:người theo dõi|followers?)\b/i.test(x));
   const followIdx = followLine ? lines.indexOf(followLine) : -1;
-  let pageName = followIdx > 0 ? sanitizePageName(lines[followIdx - 1]) : '';
+  let pageName = '';
+  let pageNameSource = '';
+  for (const heading of [...main.querySelectorAll('h1')].filter(visible)) {
+    const leadingNode = [...(heading.childNodes || [])].find(node => node.nodeType === 3 && clean(node.nodeValue)) || null;
+    const candidate = sanitizePageName(cleanTitleSuffix(leadingNode ? leadingNode.nodeValue : (heading.innerText || heading.textContent || '')));
+    if (candidate) { pageName = candidate; pageNameSource = 'heading'; break; }
+  }
+  if (!pageName) {
+    const ogTitle = cleanTitleSuffix(document.querySelector('meta[property="og:title"]')?.getAttribute('content') || '');
+    const ogUrl = String(document.querySelector('meta[property="og:url"]')?.getAttribute('content') || '');
+    const ogId = (() => {
+      if (!ogUrl) return '';
+      try {
+        const u = new URL(ogUrl, location.href);
+        return u.searchParams.get('id') || (u.pathname.match(/\/profile\/(\d+)/) || [])[1] || '';
+      } catch { return ''; }
+    })();
+    const expected = args.pageId == null ? '' : String(args.pageId);
+    const verifiedOgTitle = expected && ogTitle && ((ogId && ogId === expected) || (!ogId && urlId === expected));
+    if (verifiedOgTitle) {
+      const candidate = sanitizePageName(ogTitle);
+      if (candidate) { pageName = candidate; pageNameSource = 'og:title'; }
+    }
+  }
+  if (!pageName && followIdx > 0) {
+    const candidate = sanitizePageName(lines[followIdx - 1]);
+    if (candidate) { pageName = candidate; pageNameSource = 'followers-line'; }
+  }
   if (!pageName) {
     const candidates = [...main.querySelectorAll('span,a,strong')].filter(visible).filter(el => {
       const r = el.getBoundingClientRect();
@@ -84,7 +120,7 @@ function readStatsGrid(args) {
       const text = clean(el.textContent);
       return r.y < 320 && parseFloat(s.fontSize) >= 20 && Number(s.fontWeight) >= 600 && text.length > 0 && text.length <= 64;
     }).map(el => sanitizePageName(el.textContent)).filter(Boolean);
-    pageName = candidates[0] || '';
+    if (candidates[0]) { pageName = candidates[0]; pageNameSource = 'bold-span'; }
   }
   let followers = null;
   if (followLine) {
@@ -112,16 +148,9 @@ function readStatsGrid(args) {
   }
   const explicitEmpty = cards.length === 0 && /(?:chưa có thước phim|chưa đăng thước phim|no reels|no videos yet|hasn't shared any reels)/i.test(mainText + ' ' + bodyText);
   const reelsSection = /(?:thước phim của|reels\b)/i.test(mainText);
-  const urlId = (() => {
-    try {
-      const u = new URL(location.href);
-      return u.searchParams.get('id') || (u.pathname.match(/\/profile\/(\d+)/) || [])[1] || '';
-    } catch {
-      return '';
-    }
-  })();
   return {
     pageName,
+    pageNameSource,
     followers,
     cards,
     observedAt: now,

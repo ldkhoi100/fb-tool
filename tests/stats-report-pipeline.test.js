@@ -295,7 +295,15 @@ test('stats active-status reads Via rows with Status Dang lam, deduplicates Page
 const statsReaderSource = fs.readFileSync(path.join(__dirname, '../assets/stats-code-reader.js'), 'utf8');
 function loadRunnerTemplate(values) {
   let code = fs.readFileSync(path.join(__dirname, '../assets/stats-code-runner.js'), 'utf8');
-  for (const [token, value] of Object.entries(values)) {
+  const replacements = {
+    TAB_IDS_JSON: values.TAB_IDS_JSON !== undefined ? values.TAB_IDS_JSON : (values.TAB_ID ? [values.TAB_ID] : undefined),
+    PAGES_JSON: values.PAGES_JSON,
+    SOURCE_RUN_ID: values.SOURCE_RUN_ID,
+    RUN_META_JSON: values.RUN_META_JSON === undefined ? null : values.RUN_META_JSON,
+    RULES_JSON: values.RULES_JSON
+  };
+  for (const [token, value] of Object.entries(replacements)) {
+    if (value === undefined) throw new Error('Missing runner template value: ' + token);
     code = code.split('__FB_TOOL_' + token + '__').join(JSON.stringify(value));
   }
   assert.doesNotMatch(code, /__FB_TOOL_[A-Z_]+__/);
@@ -470,42 +478,152 @@ test('stats Code Mode runner handles reader fallback, empty/unavailable, zero-gr
   assert.equal(stopped.out.summary.skipped, 0);
 });
 
-test('stats Code Mode runner preserves partial batch on temporary-page panel and thrown page errors', async () => {
+test('stats Code Mode runner preserves partial batch and retry pages on temporary-page/error failures', async () => {
   const readerSource = fs.readFileSync(path.join(__dirname, '../assets/stats-code-reader.js'), 'utf8');
   assert.match(readerSource, /temporaryUnavailableMessage/);
   const rulesOff = {reelsPerPage:5, reelCardScanLimit:12, statsActionPauseMs:0, statsZeroGridWaitMs:8, gridOperationTimeoutMs:1000, retryLimit:1};
+  const retryRules = {...rulesOff, statsRecoveryDelayMs:1, statsRunnerRetryBudgetMs:20};
   const tempMock = codeModeGridBrowser({
     '101': gridSnap('Page One', [3], {baseId:10100}),
     '202': gridSnap('Temp Page', [], {temporaryUnavailableMessage:'Trang này hiện không hiển thị'}),
-    '303': gridSnap('Never Visited', [4], {baseId:30300}),
+    '303': gridSnap('Page Three', [4], {baseId:30300}),
   });
   const temp = await runTemplate({TAB_ID:'tab-fb', PAGES_JSON:[
     {pageId:'101', name:'Page One', url:'https://www.facebook.com/profile.php?id=101'},
     {pageId:'202', name:'Temp Page', url:'https://www.facebook.com/profile.php?id=202'},
-    {pageId:'303', name:'Never Visited', url:'https://www.facebook.com/profile.php?id=303'},
-  ], SOURCE_RUN_ID:'prev', RULES_JSON:rulesOff}, tempMock.browser);
+    {pageId:'303', name:'Page Three', url:'https://www.facebook.com/profile.php?id=303'},
+  ], SOURCE_RUN_ID:'prev', RULES_JSON:retryRules}, tempMock.browser);
   assert.equal(temp.out.ok, false);
-  assert.equal(temp.out.stopped.code, 'PAGE_NOT_AVAILABLE');
-  assert.equal(temp.out.stopped.pageId, '202');
+  assert.equal(temp.out.stopped.code, 'RETRY_LATER');
+  assert.deepEqual(temp.out.retryPages.map(page => page.pageId), ['202']);
   assert.equal(tempMock.downloads.length, 1);
-  assert.deepEqual(tempMock.downloads[0].payload.results.map(result => result.page.pageId), ['101']);
-  assert.equal(tempMock.calls.filter(call => call.method === 'navigate').length, 2);
+  assert.deepEqual(tempMock.downloads[0].payload.results.map(result => result.page.pageId), ['101', '303']);
+  assert.ok(tempMock.calls.filter(call => call.method === 'navigate').length >= 3);
+  assert.ok(temp.out.diagnostics.some(item => item.pageId === '202' && item.code === 'PAGE_NOT_AVAILABLE' && item.outcome === 'deferred'));
 
   const errorMock = codeModeGridBrowser({
     '101': gridSnap('Page One', [3], {baseId:10100}),
     '404': () => { throw new Error('evaluate boom'); },
-    '505': gridSnap('Never Visited', [4], {baseId:50500}),
+    '505': gridSnap('Page Three', [4], {baseId:50500}),
   });
   const failed = await runTemplate({TAB_ID:'tab-fb', PAGES_JSON:[
     {pageId:'101', name:'Page One', url:'https://www.facebook.com/profile.php?id=101'},
     {pageId:'404', name:'Broken Page', url:'https://www.facebook.com/profile.php?id=404'},
-    {pageId:'505', name:'Never Visited', url:'https://www.facebook.com/profile.php?id=505'},
-  ], SOURCE_RUN_ID:'prev', RULES_JSON:rulesOff}, errorMock.browser);
+    {pageId:'505', name:'Page Three', url:'https://www.facebook.com/profile.php?id=505'},
+  ], SOURCE_RUN_ID:'prev', RULES_JSON:retryRules}, errorMock.browser);
   assert.equal(failed.out.ok, false);
-  assert.equal(failed.out.stopped.code, 'PAGE_ERROR');
-  assert.equal(failed.out.stopped.pageId, '404');
-  assert.match(failed.out.stopped.message, /Page 404: evaluate boom/);
+  assert.equal(failed.out.stopped.code, 'RETRY_LATER');
+  assert.deepEqual(failed.out.retryPages.map(page => page.pageId), ['404']);
+  assert.ok(failed.out.diagnostics.some(item => item.pageId === '404' && item.code === 'PAGE_ERROR' && /Page 404: evaluate boom/.test(item.message)));
   assert.equal(errorMock.downloads.length, 1);
-  assert.deepEqual(errorMock.downloads[0].payload.results.map(result => result.page.pageId), ['101']);
-  assert.equal(errorMock.calls.filter(call => call.method === 'navigate').length, 2);
+  assert.deepEqual(errorMock.downloads[0].payload.results.map(result => result.page.pageId), ['101', '505']);
+});
+
+test('stats Code Mode runner measures concurrently across retained tabs and keeps input order', async () => {
+  const mock = codeModeGridBrowser({
+    '101': gridSnap('Page One', [3], {baseId:10100}),
+    '202': gridSnap('Page Two', [4], {baseId:20200}),
+  });
+  let active = 0;
+  let maxActive = 0;
+  const baseEvaluate = mock.browser.evaluate;
+  mock.browser.evaluate = async params => {
+    if (params.script.includes('function readStatsGrid')) {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      const pageId = (params.script.match(/"pageId":"(\d+)"/) || [])[1];
+      await new Promise(resolve => setTimeout(resolve, pageId === '101' ? 25 : 5));
+      active -= 1;
+    }
+    return baseEvaluate(params);
+  };
+  const rules = {reelsPerPage:5, reelCardScanLimit:12, maxPageWorkers:3, statsActionPauseMs:0, statsZeroGridWaitMs:8, gridOperationTimeoutMs:1000, retryLimit:1, statsRecoveryDelayMs:1, statsRunnerRetryBudgetMs:500};
+  const {out} = await runTemplate({TAB_IDS_JSON:['tab-a','tab-b'], PAGES_JSON:[
+    {pageId:'101', name:'Page One', url:'https://www.facebook.com/profile.php?id=101'},
+    {pageId:'202', name:'Page Two', url:'https://www.facebook.com/profile.php?id=202'},
+  ], SOURCE_RUN_ID:'prev', RULES_JSON:rules}, mock.browser);
+  assert.equal(out.ok, true);
+  assert.equal(out.summary.workerCount, 2);
+  assert.equal(mock.downloads.length, 1);
+  assert.deepEqual(mock.downloads[0].payload.results.map(result => result.page.pageId), ['101', '202']);
+  assert.deepEqual(mock.calls.filter(call => call.method === 'navigate').map(call => call.tabID).sort(), ['tab-a', 'tab-b']);
+  assert.equal(maxActive, 2);
+});
+
+test('stats Code Mode runner caps workers at maxPageWorkers 3 even when more tabs are supplied', async () => {
+  const mock = codeModeGridBrowser({
+    '101': gridSnap('Page One', [1], {baseId:10100}),
+    '202': gridSnap('Page Two', [2], {baseId:20200}),
+    '303': gridSnap('Page Three', [3], {baseId:30300}),
+    '404': gridSnap('Page Four', [4], {baseId:40400}),
+  });
+  let active = 0;
+  let maxActive = 0;
+  const baseEvaluate = mock.browser.evaluate;
+  mock.browser.evaluate = async params => {
+    if (params.script.includes('function readStatsGrid')) {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      await new Promise(resolve => setTimeout(resolve, 8));
+      active -= 1;
+    }
+    return baseEvaluate(params);
+  };
+  const rules = {reelsPerPage:5, reelCardScanLimit:12, maxPageWorkers:3, statsActionPauseMs:0, statsZeroGridWaitMs:8, gridOperationTimeoutMs:1000, retryLimit:1, statsRecoveryDelayMs:1, statsRunnerRetryBudgetMs:500};
+  const pages = [101, 202, 303, 404].map(id => ({pageId:String(id), name:'Page ' + id, url:'https://www.facebook.com/profile.php?id=' + id}));
+  const {out} = await runTemplate({TAB_IDS_JSON:['tab-a','tab-b','tab-c','tab-d'], PAGES_JSON:pages, SOURCE_RUN_ID:'prev', RULES_JSON:rules}, mock.browser);
+  assert.equal(out.ok, true);
+  assert.equal(out.summary.workerCount, 3);
+  assert.ok(maxActive <= 3);
+  assert.equal(mock.calls.some(call => call.method === 'navigate' && call.tabID === 'tab-d'), false);
+  assert.deepEqual(mock.downloads[0].payload.results.map(result => result.page.pageId), ['101', '202', '303', '404']);
+});
+
+test('stats Code Mode runner retries temporary Page failures in place and resumes with carried metadata', async () => {
+  const rules = {reelsPerPage:5, reelCardScanLimit:12, maxPageWorkers:3, statsActionPauseMs:0, statsZeroGridWaitMs:8, gridOperationTimeoutMs:1000, retryLimit:1, statsRecoveryDelayMs:1, statsRunnerRetryBudgetMs:500};
+  const pages = [
+    {pageId:'101', name:'Page One', url:'https://www.facebook.com/profile.php?id=101'},
+    {pageId:'202', name:'Temp Page', url:'https://www.facebook.com/profile.php?id=202'},
+  ];
+  const recoveredMock = codeModeGridBrowser({
+    '101': gridSnap('Page One', [3], {baseId:10100}),
+    '202': [
+      gridSnap('Temp Page', [], {temporaryUnavailableMessage:'Trang này hiện không hiển thị'}),
+      gridSnap('Temp Page', [7], {baseId:20200}),
+    ],
+  });
+  const recovered = await runTemplate({TAB_IDS_JSON:['tab-fb'], PAGES_JSON:pages, SOURCE_RUN_ID:'prev', RULES_JSON:rules}, recoveredMock.browser);
+  assert.equal(recovered.out.ok, true);
+  assert.equal(recovered.out.stopped, null);
+  assert.equal(recoveredMock.downloads.length, 1);
+  assert.deepEqual(recoveredMock.downloads[0].payload.results.map(result => result.page.pageId), ['101', '202']);
+  assert.equal(recoveredMock.calls.filter(call => call.method === 'navigate').length, 3);
+  assert.ok(recovered.out.diagnostics.some(item => item.pageId === '202' && item.code === 'PAGE_NOT_AVAILABLE' && item.outcome === 'deferred'));
+  assert.ok(recovered.out.diagnostics.some(item => item.pageId === '202' && item.outcome === 'committed'));
+
+  const shortRules = {...rules, statsRecoveryDelayMs:5, statsRunnerRetryBudgetMs:20};
+  const retryLaterMock = codeModeGridBrowser({
+    '101': gridSnap('Page One', [3], {baseId:10100}),
+    '303': gridSnap('Never Ready', [], {temporaryUnavailableMessage:'Trang này hiện không hiển thị'}),
+  });
+  const first = await runTemplate({TAB_IDS_JSON:['tab-fb'], PAGES_JSON:[
+    pages[0],
+    {pageId:'303', name:'Never Ready', url:'https://www.facebook.com/profile.php?id=303'},
+  ], SOURCE_RUN_ID:'prev', RULES_JSON:shortRules}, retryLaterMock.browser);
+  assert.equal(first.out.ok, false);
+  assert.equal(first.out.stopped.code, 'RETRY_LATER');
+  assert.deepEqual(first.out.retryPages.map(page => page.pageId), ['303']);
+  assert.equal(retryLaterMock.downloads.length, 1);
+  assert.deepEqual(retryLaterMock.downloads[0].payload.results.map(result => result.page.pageId), ['101']);
+
+  const resumeMock = codeModeGridBrowser({'303': gridSnap('Recovered', [9], {baseId:30300})});
+  const resumed = await runTemplate({
+    TAB_IDS_JSON:['tab-fb'], PAGES_JSON:first.out.retryPages, RUN_META_JSON:first.out.metadata,
+    SOURCE_RUN_ID:'prev', RULES_JSON:shortRules
+  }, resumeMock.browser);
+  assert.equal(resumed.out.ok, true);
+  assert.deepEqual(resumed.out.metadata, first.out.metadata);
+  assert.equal(resumeMock.downloads.length, 1);
+  assert.equal(resumeMock.downloads[0].payload.metadata.runKey, first.out.metadata.runKey);
+  assert.deepEqual(resumeMock.downloads[0].payload.results.map(result => result.page.pageId), ['303']);
 });

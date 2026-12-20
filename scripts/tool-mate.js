@@ -1765,6 +1765,27 @@ function parseDurationSeconds(value) {
   return Number(match[1]) * 60 + Number(match[2]);
 }
 
+function resolveReupTableColumns(headers) {
+  const normalize = value => String(value == null ? '' : value)
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .replace(/[^a-zA-Z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ').trim().toLowerCase();
+  const list = (Array.isArray(headers) ? headers : []).map(normalize);
+  const find = patterns => list.findIndex(header => patterns.some(pattern => pattern.test(header)));
+  return {
+    type: find([/^type$/, /^post type$/, /^format$/, /^loai(?: bai dang)?$/, /^dinh dang$/]),
+    title: find([/^post details$/, /^details$/, /^post$/, /^post text$/, /^title$/, /^noi dung(?: bai dang)?$/, /^mo ta$/, /^chi tiet$/]),
+    date: find([/^date$/, /^published$/, /^publish date$/, /^date published$/, /^ngay(?: dang)?$/, /^thoi gian(?: dang)?$/]),
+    views: find([/^views?$/, /^luot xem$/, /^luot xem video$/, /^views? video$/, /^view count$/])
+  };
+}
+
+function parseReupDurationText(text) {
+  const match = /(?:^|[^\d])(\d{1,2}:\d{2})(?![\d:])/.exec(String(text == null ? '' : text));
+  return match ? match[1] : null;
+}
+
 function chooseReupReel(reels) {
   const list = Array.isArray(reels) ? reels.filter(Boolean) : [];
   if (!list.length) return null;
@@ -2066,23 +2087,31 @@ async function runReupFlow(tasks, port, options = {}) {
   };
 
   const readReelsTable = () => evaluate(`(() => { ${VIS}
+    const resolveReupTableColumns = ${resolveReupTableColumns.toString()};
+    const parseReupDurationText = ${parseReupDurationText.toString()};
     const clean = value => String(value == null ? '' : value).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[đĐ]/g, 'd').replace(/[\\u200b\\u00a0]/g, ' ').replace(/[^a-zA-Z0-9]+/g, ' ').replace(/\\s+/g, ' ').trim().toLowerCase();
+    const cellText = cell => String(cell && (cell.innerText || cell.textContent) || '').replace(/\\s+/g, ' ').trim();
     const rows = [...document.querySelectorAll('[role="row"]')];
     const headerRow = rows.find(r => r.querySelector('[role="columnheader"]'));
     if (!headerRow) return {ok: false, reason: 'no_header', text: (document.body && document.body.innerText || '').slice(0, 600)};
-    const headers = [...headerRow.querySelectorAll('[role="columnheader"]')].map(h => clean(h.innerText || h.textContent));
-    const viewsIdx = headers.findIndex(h => h === 'views' || h === 'luot xem' || h === 'luot xem video');
-    if (viewsIdx < 0) return {ok: false, reason: 'no_views_header', headers};
+    const headers = [...headerRow.querySelectorAll('[role="columnheader"]')].map(h => cellText(h));
+    const columns = resolveReupTableColumns(headers);
     const dataRows = rows.filter(r => r !== headerRow && r.querySelectorAll('[role="gridcell"],[role="cell"]').length > 0);
-    const reels = [];
-    for (let i = 0; i < dataRows.length; i += 1) {
-      const r = dataRows[i];
+    if (columns.views < 0) return {ok: false, reason: 'no_views_header', headers, columns, dataRowsCount: dataRows.length, text: (document.body && document.body.innerText || '').slice(0, 600)};
+    const parseRow = r => {
       const cells = [...r.querySelectorAll('[role="gridcell"],[role="cell"]')];
-      const isReel = [...r.querySelectorAll('*')].some(el => {
-        const t = clean(el.textContent);
-        return t && t.length < 30 && (t === 'reel' || t === 'reels' || t === 'thuoc phim');
-      });
-      if (!isReel) continue;
+      const typeIdx = Number.isInteger(columns.type) && columns.type >= 0 ? columns.type : -1;
+      let isReel = false;
+      if (typeIdx >= 0 && cells[typeIdx]) {
+        const typeKey = clean(cellText(cells[typeIdx]));
+        isReel = /(?:^|\\s)(?:reels?|thuoc phim)(?:\\s|$)/.test(typeKey);
+      } else {
+        isReel = [...r.querySelectorAll('*')].some(el => {
+          const t = clean(el.textContent);
+          return t && t.length < 30 && (t === 'reel' || t === 'reels' || t === 'thuoc phim');
+        });
+      }
+      if (!isReel) return null;
       let postId = null;
       const cb = r.querySelector('input[type="checkbox"][aria-label]');
       if (cb) {
@@ -2094,15 +2123,29 @@ async function runReupFlow(tasks, port, options = {}) {
         const m = holder ? /(\\d{8,})/.exec(holder.getAttribute('data-surface') || '') : null;
         if (m) postId = m[1];
       }
-      if (!postId) continue;
-      const viewsEl = cells[viewsIdx];
-      const viewsRaw = viewsEl ? ((viewsEl.innerText || viewsEl.textContent || '').trim()) : '';
-      const titleText = cells[1] ? (cells[1].innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 200) : '';
-      const dateText = cells[2] ? (cells[2].innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 80) : '';
-      const durationMatch = /(\\d+:\\d\\d)/.exec(titleText);
-      reels.push({postId, viewsRaw, titleText, dateText, durationText: durationMatch ? durationMatch[1] : null, rowIndex: i});
+      if (!postId) return null;
+      const titleIdx = Number.isInteger(columns.title) && columns.title >= 0 ? columns.title : 1;
+      const dateIdx = Number.isInteger(columns.date) && columns.date >= 0 ? columns.date : 2;
+      const viewsRaw = cellText(cells[columns.views]);
+      const titleText = cellText(cells[titleIdx]).slice(0, 200);
+      const dateText = cellText(cells[dateIdx]).slice(0, 80);
+      let durationText = parseReupDurationText(titleText);
+      if (!durationText) {
+        const skip = new Set([columns.views, titleIdx, dateIdx].filter(index => Number.isInteger(index) && index >= 0));
+        for (let index = 0; index < cells.length; index += 1) {
+          if (skip.has(index)) continue;
+          durationText = parseReupDurationText(cellText(cells[index]));
+          if (durationText) break;
+        }
+      }
+      return {postId, viewsRaw, titleText, dateText, durationText, rowIndex: dataRows.indexOf(r)};
+    };
+    const reels = [];
+    for (const r of dataRows) {
+      const parsed = parseRow(r);
+      if (parsed) reels.push(parsed);
     }
-    return {ok: true, headers, viewsIdx, totalRows: dataRows.length, reels};
+    return {ok: true, headers, columns, viewsIdx: columns.views, totalRows: dataRows.length, reels};
   })()`);
 
   const pageLooksEmpty = () => evaluate(`(() => {
@@ -2124,6 +2167,9 @@ async function runReupFlow(tasks, port, options = {}) {
     while (Date.now() < end) {
       await assertPageSafe('published posts ' + task.pageName);
       const table = await readReelsWithCounts();
+      if (!table.ok && table.reason === 'no_views_header' && table.dataRowsCount > 0) {
+        throw fail('REUP_TABLE_LAYOUT_UNSUPPORTED', 'Business Suite table layout missing Views column for ' + task.pageName + ': ' + JSON.stringify({headers: table.headers, columns: table.columns}).slice(0, 300));
+      }
       if (table.ok) {
         if (table.reels.length) return {kind: 'reels', table};
         if (table.totalRows > 0) {
@@ -3025,6 +3071,8 @@ module.exports = {
   postToolMate,
   parseViewCount,
   parseDurationSeconds,
+  resolveReupTableColumns,
+  parseReupDurationText,
   chooseReupReel,
   computeReupTrimDrag,
   buildReupReelTasks,

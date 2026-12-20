@@ -35,7 +35,7 @@ async function loadPackagedSource(urls, marker, label) {
 
 const rules = Object.assign({
   linkMaxWorkers: 4,
-  maxPageWorkers: 4,
+  maxPageWorkers: 3,
   uiPollIntervalMs: 150,
   commentRenderTimeoutMs: 8000,
   linkActionPauseMs: 300,
@@ -45,7 +45,7 @@ const rules = Object.assign({
 const pollIntervalMs = Math.max(10, Number(rules.uiPollIntervalMs) || 150);
 const renderTimeoutMs = Math.max(pollIntervalMs, Number(rules.commentRenderTimeoutMs) || 8000);
 const actionPauseMs = Math.max(0, Number(rules.linkActionPauseMs) || 0);
-const workerLimit = Math.max(1, Math.min(Number(rules.linkMaxWorkers) || 4, Number(rules.maxPageWorkers) || 4));
+const workerLimit = Math.max(1, Math.min(Number(rules.linkMaxWorkers) || 4, Number(rules.maxPageWorkers) || 3));
 const batchLimit = Math.max(1, Number(rules.linkRunnerBatchReels) || 8);
 
 if (!Array.isArray(TAB_IDS) || !TAB_IDS.length) throw new Error('Replace __FB_TOOL_TAB_IDS_JSON__ with retained Facebook tab IDs');

@@ -115,13 +115,15 @@ test('stats Code Mode runner assets are packaged and referenced for every stats 
   for (const text of [skill, stats, direct, pipeline]) assert.match(text, /stats-code-mode-runner\.md/);
   assert.match(stats, /for \*\*every mode\*\*/);
   assert.match(guide, /default, `active-status`, `auto-link`, and multi-mode/);
-  for (const token of ['__FB_TOOL_TAB_ID__', '__FB_TOOL_PAGES_JSON__', '__FB_TOOL_SOURCE_RUN_ID__', '__FB_TOOL_RULES_JSON__']) {
+  for (const token of ['__FB_TOOL_TAB_IDS_JSON__', '__FB_TOOL_PAGES_JSON__', '__FB_TOOL_SOURCE_RUN_ID__', '__FB_TOOL_RUN_META_JSON__', '__FB_TOOL_RULES_JSON__']) {
     assert.ok(runner.includes(token));
     assert.ok(guide.includes(token));
   }
   assert.match(runner, /assets\/stats-code-reader\.js/);
   assert.match(reader, /function readStatsGrid\(args\)/);
   assert.match(reader, /function parseFacebookReelCount\(value\)/);
+  assert.match(reader, /temporaryUnavailableMessage/);
+  assert.match(reader, /pageNameSource/);
 });
 
 test('link Code Mode runner assets are packaged and referenced for auto-update-link', () => {
@@ -160,7 +162,7 @@ test('configured-worker scan accepts the first simple Page link with task tab cl
   assert.match(auto, /Xem thêm.*See more/); assert.match(auto, /first obvious URL is enough/i); assert.match(auto, /If no URL is visible.*expand it once/i);
   assert.match(auto, /Do not inspect previews.*validate the link's landing page/i);
   assert.match(auto, /working state at once/); assert.doesNotMatch(auto, /fallback pass|First pass/);
-  assert.equal(RULES.maxPageWorkers, 4);
+  assert.equal(RULES.maxPageWorkers, 3);
   assert.equal(RULES.statsZeroGridWaitMs, 2000);
   assert.match(auto, /maxPageWorkers/);
   assert.match(stats, /references\/grid-readiness\.md/);

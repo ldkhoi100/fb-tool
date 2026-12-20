@@ -30,6 +30,8 @@ const {
   postToolMate,
   parseViewCount,
   parseDurationSeconds,
+  resolveReupTableColumns,
+  parseReupDurationText,
   chooseReupReel,
   computeReupTrimDrag,
   buildReupReelTasks,
@@ -561,6 +563,20 @@ test('tool-mate reup waits for rows or an explicit empty page before marking no 
   assert.match(full, /stopped = \{reason: 'checkpoint', code, via: task\.via/);
   const merge = source.slice(source.indexOf('async function reupToolMate('), source.indexOf('function parseArgs('));
   assert.match(merge, /carryPriorStop/);
+});
+
+test('tool-mate reup maps Business Suite columns by header instead of fixed positions', () => {
+  assert.deepEqual(resolveReupTableColumns(['Lượt xem', 'Ngày đăng', 'Loại', 'Nội dung', 'STT']), {type:2, title:3, date:1, views:0});
+  assert.deepEqual(resolveReupTableColumns(['Post details', 'Views', 'Type', 'Date published']), {type:2, title:0, date:3, views:1});
+  assert.deepEqual(resolveReupTableColumns(['Lượt xem video', 'Thời gian đăng', 'Định dạng', 'Mô tả']), {type:2, title:3, date:1, views:0});
+  assert.equal(resolveReupTableColumns(['Title', 'Date', 'Type']).views, -1);
+  assert.equal(parseReupDurationText('Reel · 0:31'), '0:31');
+  assert.equal(parseReupDurationText('Full story 1:05 · 12-20'), '1:05');
+  assert.equal(parseReupDurationText('Chapter 1'), null);
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  assert.match(source, /REUP_TABLE_LAYOUT_UNSUPPORTED/);
+  assert.match(source, /resolveReupTableColumns\.toString\(\)/);
+  assert.match(source, /parseReupDurationText\.toString\(\)/);
 });
 
 test('tool-mate reup navigates directly to Business Suite asset without main Facebook Page switching', () => {
