@@ -347,6 +347,24 @@ async function loadActiveReport(conversation, binding) {
   return {...result, binding: found};
 }
 
+function ensureRunDirectory(directory) {
+  const base = path.resolve(directory);
+  fs.mkdirSync(path.dirname(base), {recursive: true});
+  for (let index = 1; index <= 10000; index += 1) {
+    const candidate = index === 1 ? base : `${base}-${index}`;
+    try {
+      fs.mkdirSync(candidate);
+      return candidate;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      let stat = null;
+      try { stat = fs.statSync(candidate); } catch { continue; }
+      if (stat.isDirectory() && fs.readdirSync(candidate).length === 0) return candidate;
+    }
+  }
+  throw new Error('Could not allocate a fresh run directory for ' + base);
+}
+
 async function prepare(conversation, directory) {
   if (readBinding(conversation)?.pendingLink?.profile) {
     const link = await completeChatLink(conversation);
@@ -365,13 +383,12 @@ async function prepare(conversation, directory) {
     throw new Error('Profile returned a run ID without its report');
   }
 
-  const runDirectory = path.resolve(directory);
-  fs.mkdirSync(runDirectory);
+  const runDirectory = ensureRunDirectory(directory);
   const source = previous ? path.join(runDirectory, 'fb_stats_data.json') : '-';
   if (previous) fs.writeFileSync(source, JSON.stringify(previous, null, 2) + '\n', {flag: 'wx'});
   const binding = {profile, baseRun: previous?.integrity.runId || 'initial', owner: ownerDigest(owner)};
   fs.writeFileSync(path.join(runDirectory, 'profile-source.json'), JSON.stringify(binding), {flag: 'wx'});
-  return {profile, baseRun: binding.baseRun, source};
+  return {profile, baseRun: binding.baseRun, source, runDir: runDirectory};
 }
 
 async function publish(conversation, filename) {
@@ -431,4 +448,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = {profileStatus, setUsername, prepare, publish, requestChatLink, approveChatLink, completeChatLink, updateSettings, parseSettingsChanges, parseSettingsChangesWithMeta, generateSheetSecret, appsScriptTemplateForSecret, validSheetWebhookUrl, recipientId, recipientFingerprint};
+module.exports = {profileStatus, setUsername, prepare, publish, requestChatLink, approveChatLink, completeChatLink, updateSettings, parseSettingsChanges, parseSettingsChangesWithMeta, generateSheetSecret, appsScriptTemplateForSecret, validSheetWebhookUrl, recipientId, recipientFingerprint, ensureRunDirectory};

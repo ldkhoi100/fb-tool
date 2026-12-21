@@ -695,6 +695,30 @@ test('short grids wait only for an actual pending next Reel and retain captured 
   assert.equal(gridSnapshotAction({reelCount: 0}), 'wait-grid');
 });
 
+test('run directory helper reuses empty folders and allocates a unique suffix for non-empty collisions', t => {
+  const {ensureRunDirectory} = require('../scripts/profile-sync');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-run-dir-'));
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  const base = path.join(directory, 'run');
+  assert.equal(ensureRunDirectory(base), base);
+  assert.deepEqual(fs.readdirSync(base), []);
+  assert.equal(ensureRunDirectory(base), base);
+  fs.writeFileSync(path.join(base, 'old-plan.json'), '{}');
+  const second = ensureRunDirectory(base);
+  assert.equal(path.basename(second), 'run-2');
+  assert.equal(ensureRunDirectory(base), second);
+  fs.writeFileSync(path.join(second, 'other.json'), '{}');
+  const third = ensureRunDirectory(base);
+  assert.equal(path.basename(third), 'run-3');
+  const nested = ensureRunDirectory(path.join(directory, 'nested', 'deeper', 'run'));
+  assert.equal(fs.existsSync(nested), true);
+  assert.equal(fs.readdirSync(nested).length, 0);
+  const toolMateSource = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  assert.ok(toolMateSource.includes('const prepared = await prepare(conversation, path.resolve(runDir));'));
+  assert.match(toolMateSource, /const dir = prepared\.runDir \|\| path\.resolve\(runDir\);/);
+  assert.equal((toolMateSource.match(/const dir = ensureRunDirectory\(runDir\);/g) || []).length, 2);
+});
+
 test('receiver-first profile linking stays local until owner approval and activates on the next report', async t => {
   const {requestChatLink, approveChatLink, completeChatLink, prepare, publish, profileStatus, setUsername} = require('../scripts/profile-sync');
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-profile-link-'));

@@ -8,7 +8,7 @@ Implemented modes:
 
 Multiple modes may appear in one invocation: execute each mode's full workflow sequentially in the order written (e.g. `mode: link-reel mode: post-reel`). An unknown mode reports the error and stops remaining modes.
 
-All modes use the MateLogin profile CDP session for Facebook actions.
+All modes use the MateLogin profile CDP session for Facebook actions. When several tabs exist, prefer the focused/visible Facebook tab; fall back to the first `www.facebook.com` tab, then a `business.facebook.com` tab. An explicit `--tab-url PART` still selects the matching tab (focused match first).
 
 Read stored `/setting`: `excel`, optional `keyproxy`, `folder_video` (`post-reel` only), `sheet_webhook` + `sheet_secret` (`post-reel`). Workbook tabs are fixed `Story` and `Via` (no `sheet` setting). Never hardcode or print secrets/profile notes. Read sheets via HTTPS CSV/gviz or logged-in browser tab; never Google Drive MCP. Apply [matelogin-proxy.md](../references/matelogin-proxy.md) and [profiles.md](../references/profiles.md) before opening a profile. `post-reel` writes `Via.Status` only via the Apps Script webhook, never browser DOM. Setup/template: [apps-script-sheet-webhook.md](../references/apps-script-sheet-webhook.md).
 
@@ -26,6 +26,8 @@ node scripts/tool-mate.js comment RUN_DIR --cdp-port PORT [--via VIA] [--tab-url
 node scripts/tool-mate.js finalize CONVERSATION RUN_DIR [--json]
 ```
 
+- `plan` returns `runDir`: an existing empty folder is reused; if the folder already contains files, a unique suffixed folder (`-2`, `-3`, …) is allocated automatically. Use the returned `runDir` for `comment` and `finalize` (and for post/reup plan results) so a rerun never mixes old files or fails because the folder exists.
+
 Post-reel:
 ```powershell
 node scripts/tool-mate.js post-plan CONVERSATION RUN_DIR [--via-csv FILE] [--story-csv FILE] [--profiles-json FILE] [--json]
@@ -33,7 +35,7 @@ node scripts/tool-mate.js sheet-ping CONVERSATION [--json]
 node scripts/tool-mate.js post CONVERSATION RUN_DIR --cdp-port PORT --via VIA [--tab-url PART] [--json]
 ```
 
-- `post-plan`: requires valid `folder_video` + `sheet_webhook` + `sheet_secret`; loads whole `Via` and `Story` tabs in parallel while pinging webhook (`action:"ping"`), scans videos, builds eligible tasks/shortened descriptions, writes `tool-mate-post-plan.json`. Pass `--profiles-json FILE` (`list_profiles` result with `items`) to attach relative Via→profile matches and skip unmatched/ambiguous Vias. `taskCount: 0` → report and stop before proxy/profile work.
+- `post-plan`: requires valid `folder_video` + `sheet_webhook` + `sheet_secret`; loads whole `Via` and `Story` tabs in parallel while pinging webhook (`action:"ping"`), scans videos, builds eligible tasks/shortened descriptions, writes `tool-mate-post-plan.json`. Returns `runDir` (reuses an empty existing folder, allocates a unique suffix when the folder already has files); use that returned folder for `post`. Pass `--profiles-json FILE` (`list_profiles` result with `items`) to attach relative Via→profile matches and skip unmatched/ambiguous Vias. `taskCount: 0` → report and stop before proxy/profile work.
 - `sheet-ping`: read-only webhook ping; prints `Webhook OK` or exact config/auth error without the secret.
 - `post`: runs one Via's pages sequentially on the open CDP port; for confirmed successes sends webhook `action:"update"` (`expectedStatus:"Chưa làm"`, `status:"Đang làm"`), verifies each STT via fresh gviz, writes `tool-mate-post-result.json`, prints the compact table, exits 2 when `stopped`. Never opens/stops profiles. Page errors continue; stop on second identical error, checkpoint, or post-click timeout.
 
@@ -43,7 +45,7 @@ node scripts/tool-mate.js reup-plan CONVERSATION RUN_DIR [--via-csv FILE] [--sto
 node scripts/tool-mate.js reup CONVERSATION RUN_DIR --cdp-port PORT [--via VIA] [--tab-url PART] [--json]
 ```
 
-- `reup-plan`: reads `Via`/`Story` from stored `excel` (no `folder_video`/webhook required), selects `Status = Đang làm` rows with non-empty `Id page`/`Name page`/`Id Story`/`Via`, requires `Id Story` to match `Story.STT`, and relative-matches `Via` to a MateLogin profile when `--profiles-json` is provided. Writes `tool-mate-reup-plan.json`; zero tasks → report and stop.
+- `reup-plan`: reads `Via`/`Story` from stored `excel` (no `folder_video`/webhook required), selects `Status = Đang làm` rows with non-empty `Id page`/`Name page`/`Id Story`/`Via`, requires `Id Story` to match `Story.STT`, and relative-matches `Via` to a MateLogin profile when `--profiles-json` is provided. Writes `tool-mate-reup-plan.json` and returns `runDir` (reuses an empty existing folder, allocates a unique suffix when the folder already has files); use that returned folder for `reup`; zero tasks → report and stop.
 - `reup`: runs one Via's Pages sequentially on the open CDP port; writes `tool-mate-reup-result.json`; no Sheet write yet. `--via` is required when the plan contains multiple Vias.
 
 ## link-reel
@@ -69,7 +71,7 @@ node scripts/tool-mate.js reup CONVERSATION RUN_DIR --cdp-port PORT [--via VIA] 
 - **Start on main Facebook:** before switching Page for the first task, explicitly navigate the profile tab to `https://www.facebook.com/` and wait for the main Facebook shell (never start page switching from a leftover `business.facebook.com`/Business Suite tab). `post-reel` uses the main Facebook `/reels/create` flow, not Business Suite.
 - Group by Via in plan `groups` order (first appearance); finish one Via at a time; check proxy/launch profile once per Via (`matelogin-proxy.md`). Launch matched profile once, get CDP port, run `post` once with `--via`/`--cdp-port`. Stop profile after Via unless checkpoint (keep open).
 - Each page sequentially: switch Page via link-reel chooser rules (skip menu if target Page already top; skip menu entirely for same Page as previous task; never personal Via; >9 Pages uses search). Page not found → page error.
-- Go to `https://www.facebook.com/reels/create`; upload task video via `input[type=file][accept*="video"]`; wait until visible `Tiếp`/`Next` enabled AND upload has fully settled: no visible upload progress percentage (`Uploading N%` / `Đang tải … N%`), no progressbar, no loading `role=status`/`aria-busy` indicator, and no small animated spinner/dots remain (DOM polling, no fixed sleep).
+- Go to `https://www.facebook.com/reels/create`; upload task video via `input[type=file][accept*="video"]`; wait until visible `Tiếp`/`Next` enabled AND upload has fully settled inside the creator/editor region (open create dialog or `[role="main"]`, not unrelated page chrome): no visible upload progress percentage (`Uploading N%` / `Đang tải … N%`), no progressbar, no loading `role=status`/`aria-busy` indicator, and no small animated spinner/dots remain (DOM polling, no fixed sleep).
 - **UI1:** description box `Mô tả thước phim...` / `Describe your reel…` already on editor → insert description, click `Tiếp`/`Next`, wait for share settings with audience control + post button.
 - **UI2:** no description box yet (URL usually `/reel/<id>`) → click `Tiếp`/`Next` #1, wait for `Chỉnh sửa thước phim` / `Edit reel` screen (`Thu ngắn video` / `Trim video` visible, next enabled), click `Tiếp`/`Next` #2, wait for settings with description box + post button; insert description. Detect UI1 by presence of description box, else UI2 from `/reel/<id>` URL or short grace wait for late box.
 - Final screen: verify/fix audience `Đối tượng của bài viết` / `Post audience` / `Audience` = `Công khai` / `Public`; tick `Thêm nhãn AI` / `Add AI label` and verify checked. Verify description matched, no validation error (e.g. `Trạng thái không được dài hơn...`/`...can't be longer than...`, `Không thể đăng`/`Unable to post`/`Couldn't post`), post button enabled. Before clicking, wait until the video upload has completely finished: no `%` upload progress text and no loading spinner/dots remain visible (DOM polling; upload loads can still show `Uploading N%` even when `Next` is already enabled). Then click `Đăng` / `Post` / `Publish` immediately once enabled and upload is idle, exactly once — do not wait for copyright check.

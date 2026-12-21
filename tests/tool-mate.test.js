@@ -34,6 +34,8 @@ const {
   parseReupDurationText,
   postUploadRejectedMessage,
   postUploadBusyState,
+  friendlyErrorMessage,
+  selectToolMateTarget,
   priorStopForVia,
   chooseReupReel,
   computeReupTrimDrag,
@@ -314,6 +316,34 @@ test('tool-mate post-plan filters Chua lam rows, maps full Story rows and folder
   assert.equal(built.tasks.some(task => task.pageName === 'Skip Status' || task.pageName === 'Skip Empty Story'), false);
 });
 
+test('tool-mate post-plan groups multiple Pages of the same Via together for a multi-Page run', () => {
+  const viaRows = [
+    viaRow({sheetRow: 54, STT: '53', Status: 'Chưa làm', 'Id Story': '210', 'Id page': '101', 'Name page': 'Page A', Via: 'Nicole Mendez'}),
+    viaRow({sheetRow: 55, STT: '54', Status: 'Chưa làm', 'Id Story': '210', 'Id page': '102', 'Name page': 'Page B', Via: 'Nicole Mendez'}),
+    viaRow({sheetRow: 56, STT: '55', Status: 'Chưa làm', 'Id Story': '210', 'Id page': '103', 'Name page': 'Page C', Via: 'Mỹ Lan'}),
+    viaRow({sheetRow: 57, STT: '56', Status: 'Chưa làm', 'Id Story': '210', 'Id page': '104', 'Name page': 'Page D', Via: 'Nicole Mendez'}),
+  ];
+  const storyRows = [storyRow({STT: '210', 'Title Facebook': 'PART 1:\n\nHello.\n\n“Hi.”\n\n🔥 PART 2 IS READY! More.'})];
+  const built = buildPostReelTasks({
+    viaRows,
+    storyRows,
+    videoByStt: new Map([['210', ['210.mp4']]]),
+    folder: '/videos',
+    profiles: [{id: 'p1', name: 'Nicole Mendez 15k'}, {id: 'p2', name: 'Mỹ Lan'}],
+  });
+  assert.deepEqual(built.tasks.map(task => task.pageName), ['Page A', 'Page B', 'Page D', 'Page C']);
+  assert.deepEqual(built.tasks.map(task => task.via), ['Nicole Mendez', 'Nicole Mendez', 'Nicole Mendez', 'Mỹ Lan']);
+  assert.ok(built.tasks.every(task => task.videoFile === '210.mp4' && task.profileId));
+  const summary = postResultSummary({
+    taskCount: 2,
+    results: [{pageName: 'Page A', via: 'Nicole Mendez', idStory: '210', descriptionTrimmed: true}],
+    errors: [{pageName: 'Page B', via: 'Nicole Mendez', idStory: '210', code: 'UPLOAD_FAILED', error: 'Upload failed: {"timeout":true}'}],
+  });
+  assert.match(summary, /Page A \| Nicole Mendez \| 210 \| ✅ Đã đăng \(mô tả rút gọn\)/);
+  assert.match(summary, /Page B \| Nicole Mendez \| 210 \| ❌ Tải video lên Facebook thất bại/);
+  assert.doesNotMatch(summary, /Upload failed/);
+});
+
 test('tool-mate post-plan parses sheet row numbers and scans video files', () => {
   const csv = 'STT,Status,Id Story,Id page,Name page,Link page,Via,Note\n1,Chưa làm,,10,Page A,,Via A,\n2,Chưa làm,210,11,Page B,,Via A,\n,,, ,, ,,\n3,Chưa làm,211,12,Page C,,Via B,note\n';
   const rows = parseViaCsvRows(csv);
@@ -355,7 +385,8 @@ test('tool-mate post-reel stops when the same page error repeats a second time',
   assert.match(summary, /Đã đăng: 1\/3 · Lỗi: 1/);
   assert.match(summary, /\| Page \| Via \| STT \| Kết quả \|/);
   assert.match(summary, /\| Page A \| Via A \| 210 \| ✅ Đã đăng \|/);
-  assert.match(summary, /\| Page B \| Via A \| 211 \| ❌ upload lỗi \|/);
+  assert.match(summary, /\| Page B \| Via A \| 211 \| ❌ Tải video lên Facebook thất bại \|/);
+  assert.doesNotMatch(summary, /upload lỗi|UPLOAD_FAILED/);
   assert.match(summary, /lỗi lặp lại lần 2/);
   const uncertain = postResultSummary({
     taskCount: 2,
@@ -363,7 +394,8 @@ test('tool-mate post-reel stops when the same page error repeats a second time',
     errors: [{pageName: 'Page B', via: 'Via A', idStory: '211', code: 'POST_TIMEOUT', error: 'Timed out | waiting\nfor confirmation'}],
     stopped: {reason: 'uncertain_after_click', pageName: 'Page B'},
   });
-  assert.match(uncertain, /Page B \| Via A \| 211 \| ❌ Timed out \\\| waiting for confirmation/);
+  assert.match(uncertain, /Page B \| Via A \| 211 \| ❌ Quá thời gian chờ sau khi bấm Đăng/);
+  assert.doesNotMatch(uncertain, /Timed out|POST_TIMEOUT/);
   assert.match(uncertain, /Đã dừng: chưa xác nhận sau khi bấm Đăng/);
 });
 
@@ -625,16 +657,23 @@ test('tool-mate post-reel waits until upload progress and spinners settle before
     getBoundingClientRect: () => ({width: w, height: h, x: 0, y: 0}),
     getAttribute: key => key === 'aria-label' ? (label || null) : null,
   });
-  const docFor = ({text = '', bar = null, statuses = [], scope = []} = {}) => {
-    const scopeNode = {querySelectorAll: () => scope};
-    return {
-      body: {innerText: text, textContent: text},
-      querySelector(sel) {
-        if (sel === '[role="progressbar"],progress') return bar;
-        if (sel === '[role="main"]') return scopeNode;
-        return null;
+  const docFor = ({text = '', bodyText = null, bar = null, statuses = [], scope = [], dialogs = []} = {}) => {
+    const mainNode = {
+      innerText: text,
+      textContent: text,
+      getBoundingClientRect: () => ({width: 800, height: 600, x: 0, y: 0}),
+      getAttribute: () => null,
+      querySelectorAll(sel) {
+        if (sel === '[role="progressbar"],progress') return bar ? [bar] : [];
+        if (sel === '[role="status"],[aria-busy="true"]') return statuses;
+        if (sel === '*') return scope;
+        return [];
       },
-      querySelectorAll(sel) { return /role="status"/.test(sel) ? statuses : []; },
+    };
+    return {
+      body: {innerText: bodyText == null ? text : bodyText, textContent: bodyText == null ? text : bodyText, querySelectorAll: () => []},
+      querySelector(sel) { return sel === '[role="main"]' ? mainNode : null; },
+      querySelectorAll(sel) { return sel === '[role="dialog"]' ? dialogs : []; },
     };
   };
   const win = {getComputedStyle: node => node._s || style()};
@@ -648,12 +687,38 @@ test('tool-mate post-reel waits until upload progress and spinners settle before
     statuses: [el({label: 'Loading...', s: style({display: 'none'})})],
     scope: [el({w: 100, h: 100, s: style({animationName: 'spin'})})],
   }), win), '');
+  // Spinners or progress text outside the main editor region must not block posting forever.
+  assert.equal(postUploadBusyState(docFor({text: 'Uploaded media\nPost', bodyText: 'Sidebar\nUploading 88%'}), win), '');
+  const progressDialog = {innerText: 'Create reel\nUploading 45%', textContent: 'Create reel\nUploading 45%', getBoundingClientRect: () => ({width: 500, height: 500, x: 0, y: 0}), getAttribute: () => null, querySelectorAll: () => []};
+  assert.match(postUploadBusyState(docFor({text: 'Uploaded media', dialogs: [progressDialog]}), win), /^upload_progress/);
   const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
   assert.ok(source.includes('const postUploadBusyState = ${postUploadBusyState.toString()};'));
   assert.match(source, /video upload settled /);
   assert.match(source, /if \(busy\) return \{ok: false, busy: true, busyReason: busy\};/);
   const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
   assert.match(doc, /no `%` upload progress text and no loading spinner/);
+});
+
+test('tool-mate prefers the focused Facebook tab and maps technical errors to plain Vietnamese', () => {
+  const pages = [
+    {id: 'tab-a', url: 'https://www.facebook.com/reel/111'},
+    {id: 'tab-b', url: 'https://www.facebook.com/reel/222'},
+    {id: 'tab-c', url: 'https://business.facebook.com/latest/home'},
+  ];
+  assert.equal(selectToolMateTarget(pages, '', {'tab-b': {visible: true, focused: true}}).id, 'tab-b');
+  assert.equal(selectToolMateTarget(pages, '', {'tab-c': {visible: true, focused: true}}).id, 'tab-c');
+  assert.equal(selectToolMateTarget(pages, '', {'tab-x': {visible: true, focused: true}}).id, 'tab-a');
+  assert.equal(selectToolMateTarget(pages, 'reel/222', {'tab-a': {visible: true, focused: true}}).id, 'tab-b');
+  assert.equal(selectToolMateTarget([{id: 'doc', url: 'https://docs.google.com/document/d/1'}, pages[2]], '', {'doc': {visible: true, focused: true}}).id, 'tab-c');
+  assert.equal(friendlyErrorMessage({code: 'REUP_CROP_FAILED', error: 'Crop stage did not load: {"attempts":6}'}), 'Không kéo được góc khung cắt');
+  assert.equal(friendlyErrorMessage({code: 'REUP_CROP_FAILED', error: 'crop lỗi'}), 'Không kéo được góc khung cắt');
+  assert.equal(friendlyErrorMessage({code: 'UPLOAD_REJECTED', error: "Your file can't be uploaded: 210.mp4"}), "Your file can't be uploaded: 210.mp4");
+  assert.equal(friendlyErrorMessage({code: 'UNKNOWN', error: 'Timeout waiting for button: {"ok":false}'}, 'Lỗi thao tác Facebook'), 'Lỗi thao tác Facebook');
+  assert.equal(friendlyErrorMessage({code: 'UNKNOWN', error: 'lỗi thử'}, 'Lỗi thao tác Facebook'), 'lỗi thử');
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  assert.match(source, /selectToolMateTarget\(pages, tabUrlPart, activeById\)/);
+  assert.match(source, /document\.hasFocus\(\)/);
+  assert.match(source, /const FRIENDLY_ERROR_MESSAGES = \{/);
 });
 
 test('tool-mate reup crop waits only for 4-corner crop frame, not video readiness', () => {
@@ -819,8 +884,8 @@ test('tool-mate reup summary shows published, no-reel and error outcomes', () =>
   assert.match(summary, /17s \(cắt đầu 0\.68s, đuôi 2\.3s\)/);
   assert.match(summary, /bottom-left 0.2in/);
   assert.match(summary, /Page B chưa có thước phim nào/);
-  assert.match(summary, /crop lỗi/);
-  assert.doesNotMatch(summary, /REUP_CROP_FAILED|runId|statePath/);
+  assert.match(summary, /Không kéo được góc khung cắt/);
+  assert.doesNotMatch(summary, /crop lỗi|REUP_CROP_FAILED|runId|statePath/);
   assert.match(summary, /Đã reup 1\/3 · Chưa có reel: 1 · Lỗi: 1/);
 });
 
