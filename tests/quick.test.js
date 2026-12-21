@@ -755,6 +755,15 @@ test('setting form renders password-masked secret fields without leaking stored 
   assert.match(doc, /Apps Script/);
   assert.match(doc, /automatically in this chat/i);
   assert.match(doc, /setting-form-ready\.json/);
+  assert.match(doc, /hasGeneratedSecret: false/);
+  assert.match(doc, /run the cleanup shell step and tab close in parallel/i);
+  const {completionSummary} = require('../scripts/setting-form');
+  const summary = completionSummary({ok: true, outcome: 'saved', message: 'Đã lưu', changedFields: ['sheet_secret'], secretAction: 'auto', generatedSheetSecret: 'GEN_SECRET_SHOULD_NOT_PRINT', scriptFile: '/secret-file.gs'}, 'C:\\tmp\\result.json');
+  assert.equal(summary.hasGeneratedSecret, true);
+  assert.equal(JSON.stringify(summary).includes('GEN_SECRET_SHOULD_NOT_PRINT'), false);
+  assert.equal(summary.scriptFile, '/secret-file.gs');
+  assert.equal(summary.resultFile, 'C:\\tmp\\result.json');
+  assert.deepEqual(summary.changedFields, ['sheet_secret']);
 });
 
 test('setting form local server saves auto secret without sending it to HTML and returns it for chat', async t => {

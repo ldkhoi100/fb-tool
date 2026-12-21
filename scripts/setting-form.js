@@ -124,6 +124,21 @@ function savedResult(conversation, changes, saved) {
   });
 }
 
+function completionSummary(result, resultFile = null) {
+  const safe = result && typeof result === 'object' ? result : {};
+  return {
+    ok: Boolean(safe.ok),
+    outcome: typeof safe.outcome === 'string' ? safe.outcome : 'failed',
+    message: String(safe.message || ''),
+    field: safe.field || null,
+    changedFields: Array.isArray(safe.changedFields) ? safe.changedFields.slice() : [],
+    secretAction: safe.secretAction || null,
+    scriptFile: safe.scriptFile || null,
+    hasGeneratedSecret: Boolean(safe.generatedSheetSecret),
+    resultFile: resultFile || null,
+  };
+}
+
 function readRequestBody(req, limit = 65536) {
   return new Promise((resolve, reject) => {
     let bytes = 0;
@@ -321,14 +336,14 @@ async function main(argv = process.argv.slice(2)) {
     const result = await session.wait;
     writePrivateJson(resultFile, result);
     fs.rmSync(readyFile, {force: true});
-    process.stdout.write(JSON.stringify({ok: result.ok, outcome: result.outcome, message: result.message, resultFile}) + '\n');
+    process.stdout.write(JSON.stringify(completionSummary(result, resultFile)) + '\n');
     return result;
   } catch (error) {
     const friendly = friendlySettingError(error);
     const failed = failureResult(friendly.message, friendly.field, String(error && error.message || error));
     try { writePrivateJson(resultFile, failed); } catch { /* best effort */ }
     try { fs.rmSync(readyFile, {force: true}); } catch { /* best effort */ }
-    process.stdout.write(JSON.stringify({ok: false, outcome: 'failed', message: failed.message, resultFile}) + '\n');
+    process.stdout.write(JSON.stringify(completionSummary(failed, resultFile)) + '\n');
     process.exitCode = 1;
     return failed;
   }
@@ -351,6 +366,7 @@ module.exports = {
   renderSettingFormHtml,
   normalizeSaveFields,
   savedResult,
+  completionSummary,
   startSettingForm,
   main,
 };
