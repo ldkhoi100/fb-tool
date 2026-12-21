@@ -6,12 +6,12 @@ Store or update the profile configuration on fbtool.site: story-publishing setti
 
 | Field | Short description shown in the `/setting` form | Notes |
 |---|---|---|
-| `apiweb` | Token OnePublish để đăng truyện tự động | Secret input; required for `auto-link` |
-| `excel` | Link Google Sheets chứa dữ liệu truyện (`https://docs.google.com/spreadsheets/d/...`) | Text input |
-| `keyproxy` | Khóa CloudSale để đổi IP khi proxy MateLogin chết (tuỳ chọn) | Secret input; optional |
+| `apiweb` | Token OnePublish để đăng truyện tự động | Secret/password input; required for `auto-link` |
+| `excel` | Link Google Sheets chứa dữ liệu truyện (`https://docs.google.com/spreadsheets/d/...`) | Text input; fixed tabs `Story` and `Via` |
+| `keyproxy` | Khóa CloudSale để đổi IP khi proxy MateLogin chết (tuỳ chọn) | Secret/password input; optional |
 | `folder_video` | Thư mục video trên máy, ví dụ `C:\Users\Admin\Downloads\Video\axcel\not_done` (tuỳ chọn) | Absolute path; required for `post-reel` |
-| `sheet_webhook` | URL Apps Script Web App kết thúc bằng `/exec` để ghi `Status` tab `Via` (`post-reel`) và `Link Mới` tab Story (`auto-link`) | Text input; separate field |
-| `sheet_secret` | Secret trùng với `SECRET` trong Apps Script; nhập tay hoặc chọn `auto` để hệ thống tự tạo | Secret input; separate field |
+| `sheet_webhook` | URL Apps Script Web App kết thúc bằng `/exec` để ghi `Status` tab `Via` (`post-reel`) và `Link Mới` tab `Story` (`auto-link`) | Text input; separate field |
+| `sheet_secret` | Secret trùng với `SECRET` trong Apps Script; nhập tay hoặc chọn `auto` để hệ thống tự tạo | Secret/password input; separate field |
 
 `sheet_webhook` and `sheet_secret` are **two independent fields**: always collect, display and save them as separate fields (never merge them into one input, one question or one combined value). Every field of `/setting` gets its own short description from the table above.
 
@@ -24,27 +24,39 @@ There is **no `sheet` setting**: the spreadsheet always uses the fixed tabs `Sto
 ```
 
 - Any subset may be sent; omitted fields keep their stored value.
-- `sheet_webhook` is only the URL; `sheet_secret` is a separate field and accepts either a manual secret (8-512 printable characters) or the literal `auto` (case-insensitive) to generate one automatically.
-- Send an empty value (`apiweb:`) to clear a field.
 - Split values on the next `apiweb:` / `excel:` / `keyproxy:` / `folder_video:` / `sheet_webhook:` / `sheet_secret:` label, not on commas, so a URL or Windows path may contain commas or spaces.
+- **Inline values present:** save exactly the supplied fields through `profile-sync.js settings` (do not open the local form). An explicit empty value (`apiweb:`) clears that stored field.
+- **Bare `/setting` (no inline values):** open the masked local form below; never ask `apiweb`, `keyproxy` or `sheet_secret` through the plain question tool or chat. To fill missing fields interactively, use bare `/setting`.
 
-## Answer form first
+## Masked local form (bare `/setting`)
 
-When `/setting` is sent **without values** (a bare `/setting`), or with only some fields, do not make the user type everything in the chat message. Open the question tool **once** with **one separate question per field** (separate `questions[]` entries; never combine fields) and put the field name + short description from the table above in each question. Control options:
+1. Resolve `CONVERSATION_DIRECTORY` via `conversation-dir.js` and confirm the conversation already has a bound profile (owner or linked key). Secret fields are **never** prefilled or echoed into the page/chat; the form only shows whether each secret is already stored.
+2. Start the local form helper **as a background/asynchronous job** (do not block the current turn):
 
-- `apiweb` — secret/password input, never echoed back; short description above.
-- `excel` — text input for the Google Sheets link; short description above.
-- `keyproxy` — secret/password input (optional); short description above.
-- `folder_video` — text input for the absolute local video folder (optional); short description above.
-- `sheet_webhook` — **its own** text input for the Apps Script Web App URL ending `/exec` (writes `Via` `Status` for `post-reel` and Story `Link Mới` for `auto-link`); short description above.
-- `sheet_secret` — **its own** field with an explicit option **`auto`** (description: “Tự tạo secret ngẫu nhiên, lưu mã hoá và trả về cho bạn copy vào Apps Script”), plus manual input option; short description above. Never merge it with `sheet_webhook`.
+   ```sh
+   node scripts/setting-form.js CONVERSATION [--timeout-ms 600000]
+   ```
 
-For text/secret fields, keep the question short and rely on the description; include a “Giữ nguyên” option where useful (the question tool adds free-form input automatically). An empty answer keeps the stored value; a user who wants to clear a field says so explicitly and the agent sends an empty string. If the question tool is not available, ask each missing field separately in chat with the same short description.
+   The helper binds only `127.0.0.1` with a one-time random token, writes `<CONVERSATION>/setting-form-ready.json` containing the local `url`, then waits for Save, Cancel or timeout. It reuses `profile-sync.js` settings validation/saving, so values go directly to fbtool.site and manual secrets never enter chat/model output.
+3. Bounded-wait until `setting-form-ready.json` or `setting-form-result.json` exists. If only `setting-form-result.json` exists (startup failure), read it, delete it, report the failure in chat and stop. Otherwise read `url` from the ready file and open it with the OpenCode in-app browser tools (`tabs.open({url})`); keep the returned tab ID internally. Do not use the question tool for these fields and never print the URL/token/tab ID or local paths.
+4. The HTML form shows all fields (secret fields masked with `type="password"`, optional show/hide toggle, clear checkbox when a value already exists, non-secret current values prefilled). On **Lưu cấu hình**, the helper saves directly to fbtool.site, then the HTML itself displays success (green) or failure (red, short Vietnamese reason) and calls `window.close()` after the server-provided delay. Do not poll the helper for completion.
+5. When the background job finishes (automatic completion notification), read `<CONVERSATION>/setting-form-result.json` once, then immediately delete both ready/result files. Close the browser tab with `tabs.close` if it is still open. Never print manual secrets, raw HTTP/API codes, internal error slugs or raw tool output.
+6. Post the result **automatically in this chat** (no extra user prompt):
+   - `outcome: "saved"`: `Đã lưu cấu hình lên fbtool.site` plus the saved field names from `changedFields` (plain names). Then handle `secretAction`:
+     - `"auto"`: show `generatedSheetSecret` **once** in a short code block with: “Copy chuỗi này vào `const SECRET = '...'` trong Apps Script rồi cập nhật deployment.” Also attach `result.scriptFile` (`apps-script-webhook.gs`, already filled with `SECRET`) as a clickable file and include short Apps Script steps: mở Google Sheet → Tiện ích mở rộng → Apps Script → dán/ghi đè file → cập nhật deployment. This generated secret is the only exception allowed to appear in chat; never write it to a report/skill or print it again later.
+     - `"manual"`: attach `result.scriptFile` (`apps-script-webhook.gs` with the manual secret filled) and briefly tell the user to paste/replace it in Apps Script and update deployment; never print the manual secret.
+     - `"cleared"`: state briefly that `sheet_secret` was cleared (the stale Apps Script file was removed by the helper).
+   - `outcome: "failed"`: `Chưa lưu được cấu hình: <result.message>` (already a short Vietnamese reason; include field name if present). Send no secret/file.
+   - `outcome: "cancelled"`: `Đã huỷ nhập cấu hình; không có thay đổi nào được lưu.`
+   - `outcome: "expired"`: `Phiên nhập cấu hình đã hết hạn; chưa lưu thay đổi nào.`
+7. If the browser tool is unavailable, say briefly that the local form could not be opened, cancel/clean up the helper session and report that nothing was saved. Never fall back to asking secret values in chat.
 
-## Flow
+## Inline-value flow
+
+When `/setting:` includes explicit values, save those values directly through the site:
 
 1. Apply `../references/profiles.md`; the conversation must already have a bound profile with an owner or linked key.
-2. Collect missing values with the separate-field form above; show current masked values in the opening message. Validate before calling: `apiweb`, `keyproxy` and manual `sheet_secret` are 8-512 printable characters; `excel` starts `https://docs.google.com/spreadsheets/d/`; `folder_video` up to 1024 printable characters; `sheet_webhook` is `https://script.google.com/macros/s/.../exec` (or `/a/macros/<domain>/s/.../exec`). `sheet_secret` may be `auto`. Do not include a `sheet` field.
+2. Validate before calling: `apiweb`, `keyproxy` and manual `sheet_secret` are 8–512 printable characters; `excel` starts `https://docs.google.com/spreadsheets/d/`; `folder_video` up to 1024 printable characters; `sheet_webhook` is `https://script.google.com/macros/s/.../exec` (or `/a/macros/<domain>/s/.../exec`). `sheet_secret` may be `auto`. Do not include a `sheet` field.
 3. Save through the site, never a local file:
 
    ```sh
@@ -52,9 +64,9 @@ For text/secret fields, keep the question short and rely on the description; inc
    ```
 
    Include only the fields the user supplied. Use `{}` to read the current values. JSON-escape backslashes in a Windows `folder_video` path (`C:\\Users\\...`). `sheet_webhook` and `sheet_secret` stay separate JSON fields.
-4. `sheet_secret: auto`: `profile-sync.js` generates a random URL-safe secret, saves it encrypted on fbtool.site (the normal masked `settings.sheet_secret` is returned) and returns the generated value once in `generated.sheet_secret` (CLI JSON). Immediately show that generated secret clearly once to the user in a short code block, with: “Copy chuỗi này vào `const SECRET = '...'` trong Apps Script rồi cập nhật deployment.” It is already saved encrypted for this profile; the user only needs to paste it into the Sheet script. Never write it to a file/report/skill.
-5. **Send the Apps Script file whenever `sheet_secret` is set to a new non-empty value** (manual or `auto`): `profile-sync.js` writes the standalone template `assets/apps-script-webhook.gs` to `<CONVERSATION_DIRECTORY>/apps-script-webhook.gs` with `const SECRET = <value>;` already filled in and returns `scriptFile` (CLI JSON; mode 0600 on POSIX). At the notification step, **send that file to the user as a clickable attachment/file link** (`scriptFile`) so the user can click it and copy the whole script into Apps Script; do not paste the whole long script into chat unless asked. Do not send the file when `/setting` changes other fields without `sheet_secret`; if `sheet_secret` is cleared, the stale file is removed. The file lives only in the conversation directory (never in the skill repo/website/report).
-6. Print the returned `settings` with `apiweb`, `keyproxy` and `sheet_secret` masked exactly as the site returns them. Never print a manual/stored API token, CloudSale key or `sheet_secret` in chat (the single generated-`auto` value above is the only exception). `apiweb`, `keyproxy` and `sheet_secret` are stored encrypted on fbtool.site; `keyproxy` is used by `references/matelogin-proxy.md`; `sheet_secret` is used internally by `/tool-mate: mode: post-reel` and `/stats-fanpage: mode: auto-link` for the Apps Script webhook. `folder_video` and `sheet_webhook` are plain stored values.
+4. `sheet_secret: auto`: `profile-sync.js` generates a random URL-safe secret, saves it encrypted on fbtool.site, writes `apps-script-webhook.gs` with `const SECRET = ...` filled, and returns the generated value once in `generated.sheet_secret` with `scriptFile`. Immediately show that generated secret once in a short code block with the Apps Script instruction and attach `scriptFile` as a clickable file link (same instructions as the form flow). Never print a manual/stored secret.
+5. **Send the Apps Script file whenever `sheet_secret` is set to a new non-empty value** (manual or `auto`): `profile-sync.js` writes the standalone template `assets/apps-script-webhook.gs` to `<CONVERSATION_DIRECTORY>/apps-script-webhook.gs` with `const SECRET = <value>;` filled in and returns `scriptFile`. Attach that file so the user can click/copy the whole script; do not paste the whole long script into chat unless asked. Do not send the file when other fields change without `sheet_secret`; if `sheet_secret` is cleared, the stale file is removed.
+6. Report the saved field names and only masked secret values (`apiweb`, `keyproxy`, `sheet_secret` exactly as the site masks them). Never print manual API tokens, CloudSale keys or manual `sheet_secret` in chat (the single generated-`auto` value above is the only exception). `apiweb`, `keyproxy` and `sheet_secret` are stored encrypted on fbtool.site; `keyproxy` is used by `references/matelogin-proxy.md`; `sheet_secret` is used internally by `/tool-mate: mode: post-reel` and `/stats-fanpage: mode: auto-link`. `folder_video` and `sheet_webhook` are plain stored values.
 7. Handle configuration failures internally: `403 profile_key_invalid` (profile key wrong/revoked), `404 profile_not_found` (prepare profile first), `400 invalid_settings` (report the field named by the site), `503 settings_unavailable` (keep non-secret values ready and retry later; if `auto` was used, generate/save again on retry). Tell the user in plain Vietnamese which setting or action needs attention; do not print raw HTTP/API status codes or internal error slugs unless they explicitly ask for diagnostics.
 
 The site stores settings per profile; changing them does not alter the report, history or Linked markers.

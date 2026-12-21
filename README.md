@@ -2,7 +2,7 @@
 
 OpenCode skill for measuring Facebook Fanpage Reels and publishing OnePublish stories.
 
-Version 1.117.
+Version 1.118.
 
 ## Install
 
@@ -19,14 +19,14 @@ Requires Node.js 18+ (no npm install; standard library only), OpenCode, and Mate
 
 Apply the skill (`@fb-tool`). It runs `node scripts/bootstrap.js` automatically: checks Node, installs/refreshes the 7 slash commands (global, project fallback), probes `https://fbtool.site/`, and configures optional `matelogin-mcp` in `~/.config/opencode/opencode.json` if MateLogin is installed (`MATELOGIN_PATH` overrides detection). Re-running is idempotent.
 
-Then supply profile data once per conversation: `/set-username` and `/setting` (`apiweb`, `excel`, `keyproxy`, `folder_video`, `sheet_webhook`, `sheet_secret`). Settings are stored on fbtool.site; each chat keeps its own `profile-binding.json`. `folder_video` is a local path and must match the current machine.
+Then supply profile data once per conversation: `/set-username` and `/setting` (`apiweb`, `excel`, `keyproxy`, `folder_video`, `sheet_webhook`, `sheet_secret`). Settings are stored on fbtool.site; each chat keeps its own `profile-binding.json`. Bare `/setting` opens a local masked form for secret fields, saves directly to fbtool.site, shows success/failure on the form, auto-closes, and posts the result automatically in chat; `sheet_secret: auto` includes the one-time secret + Apps Script instructions and file. `folder_video` is a local path and must match the current machine.
 
 ## Commands
 
 | Command | Purpose |
 |---|---|
 | `/set-username: USERNAME` | Register or rename the active profile. |
-| `/setting: apiweb: ..., excel: ..., keyproxy: ..., folder_video: ..., sheet_webhook: ..., sheet_secret: ...` | Store settings (fixed tabs `Story`/`Via`; `sheet_secret: auto` generates one secret + `apps-script-webhook.gs`). |
+| `/setting` or `/setting: apiweb: ..., excel: ..., keyproxy: ..., folder_video: ..., sheet_webhook: ..., sheet_secret: ...` | Store settings (fixed tabs `Story`/`Via`; bare `/setting` opens masked local form; `sheet_secret: auto` generates one secret + `apps-script-webhook.gs` + chat instructions). |
 | `/stats-fanpage` | Measure Followers and Views for supplied Page links or stored scope; optional modes `active-status` (Pages with `Via.Status = Đang làm` from `excel`, ignoring supplied links) and `auto-link` (publish stories for ☣️ Reels after measurement). Multiple modes may be combined and run in order. Code Mode uses the packaged runner/reader (`references/stats-code-mode-runner.md`). |
 | `/auto-update-link` | Update Linked markers for stored ☣️ Reels using the packaged Code Mode link runner/reader (`references/link-code-mode-runner.md`); URL rules reject file names/abbreviations and unwrap Facebook link wrappers locally. |
 | `/tool-mate: mode: link-reel` | Comment stored `FULL TITLE` on eligible ☣️ Reels via MateLogin; update Linked once. |

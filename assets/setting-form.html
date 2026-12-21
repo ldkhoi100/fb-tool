@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>/setting — Cấu hình fb-tool</title>
+<style>
+  :root { color-scheme: light; --ink:#172033; --muted:#667085; --line:#d9dee8; --bg:#f4f6fa; --card:#ffffff; --accent:#2563eb; --accent-soft:#eef4ff; --danger:#b42318; --danger-bg:#fef3f2; --danger-line:#fecdca; --ok:#067647; --ok-bg:#ecfdf3; --ok-line:#abefc6; }
+  * { box-sizing: border-box; }
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--ink); font: 14px/1.5 "Segoe UI", system-ui, -apple-system, sans-serif; display:flex; justify-content:center; padding:28px 16px 48px; }
+  .card { width:min(780px, 100%); background:var(--card); border:1px solid var(--line); border-radius:16px; box-shadow:0 14px 40px rgba(23,32,51,.08); overflow:hidden; }
+  header { padding:22px 26px 18px; border-bottom:1px solid var(--line); background:linear-gradient(180deg,#fbfcff,#fff); }
+  h1 { margin:0 0 6px; font-size:20px; letter-spacing:-.01em; }
+  .sub { color:var(--muted); font-size:13px; margin:0; }
+  .notice { margin:16px 26px 0; padding:10px 13px; border-radius:10px; background:var(--accent-soft); border:1px solid #c7d7fe; color:#1d3f8f; font-size:13px; }
+  form { padding:18px 26px 24px; display:grid; gap:17px; }
+  .field { display:grid; gap:6px; }
+  .label-row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  label.field-label { font-weight:600; }
+  .tag { font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; background:var(--accent-soft); color:var(--accent); white-space:nowrap; }
+  .tag.optional { background:#f2f4f7; color:var(--muted); }
+  .tag.saved { background:var(--ok-bg); color:var(--ok); }
+  .tag.empty { background:#f2f4f7; color:var(--muted); }
+  .desc { color:var(--muted); font-size:12.5px; margin:0; }
+  .input-wrap { position:relative; display:flex; align-items:center; }
+  input[type="text"], input[type="password"] { width:100%; height:42px; padding:0 12px; border:1px solid var(--line); border-radius:10px; font:inherit; color:var(--ink); background:#fff; outline:none; transition:border-color .15s, box-shadow .15s; }
+  input[type="password"] { letter-spacing:.08em; padding-right:82px; }
+  input:focus { border-color:var(--accent); box-shadow:0 0 0 3px rgba(37,99,235,.14); }
+  input:disabled { background:#f8fafc; color:#98a2b3; }
+  .toggle { position:absolute; right:8px; top:50%; transform:translateY(-50%); border:0; background:#f2f4f7; color:#475467; border-radius:8px; padding:5px 9px; font-size:12px; cursor:pointer; }
+  .toggle:hover { background:#e4e7ec; }
+  .toggle[hidden] { display:none; }
+  .secret-row { display:flex; align-items:center; gap:10px; }
+  .secret-row .input-wrap { flex:1; }
+  .check { display:inline-flex; align-items:center; gap:7px; color:#344054; font-size:13px; white-space:nowrap; cursor:pointer; user-select:none; }
+  .check[hidden] { display:none; }
+  .check input { margin:0; }
+  .actions { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-top:4px; flex-wrap:wrap; }
+  .buttons { display:flex; align-items:center; gap:10px; margin-left:auto; }
+  .hint { color:var(--muted); font-size:12px; max-width:430px; }
+  button.primary, button.secondary { border-radius:10px; font:600 14px/1 inherit; padding:12px 18px; cursor:pointer; border:0; }
+  button.primary { background:var(--accent); color:#fff; }
+  button.primary:hover { background:#1d4ed8; }
+  button.primary:disabled { opacity:.55; cursor:not-allowed; }
+  button.secondary { background:#f2f4f7; color:#344054; }
+  button.secondary:hover { background:#e4e7ec; }
+  button.secondary:disabled { opacity:.55; cursor:not-allowed; }
+  .inline-error { margin:0 26px 18px; padding:11px 13px; border-radius:10px; background:var(--danger-bg); border:1px solid var(--danger-line); color:var(--danger); font-size:13px; display:none; }
+  .inline-error.show { display:block; }
+  .result { display:none; margin:22px 26px 26px; padding:20px; border-radius:14px; border:1px solid var(--line); background:#fff; }
+  .result.show { display:block; }
+  .result.ok { background:var(--ok-bg); border-color:var(--ok-line); }
+  .result.fail { background:var(--danger-bg); border-color:var(--danger-line); }
+  .result.neutral { background:#f8fafc; border-color:var(--line); }
+  .result-icon { font-size:26px; line-height:1; margin-bottom:8px; }
+  .result-title { margin:0 0 6px; font-size:17px; font-weight:700; }
+  .result.ok .result-title { color:var(--ok); }
+  .result.fail .result-title { color:var(--danger); }
+  .result-message { margin:0; color:#344054; font-size:14px; }
+  .result-note { margin:10px 0 0; color:#475467; font-size:12.5px; }
+  .result-detail { margin:10px 0 0; color:#475467; font-size:12.5px; }
+  .result-close { margin-top:14px; color:var(--muted); font-size:12px; }
+  @media (max-width: 580px) { .secret-row { align-items:stretch; flex-direction:column; } .check { white-space:normal; } header, form { padding-left:18px; padding-right:18px; } .notice, .result, .inline-error { margin-left:18px; margin-right:18px; } }
+</style>
+</head>
+<body>
+  <main class="card">
+    <header>
+      <h1>Cấu hình /setting</h1>
+      <p class="sub">Cập nhật cấu hình profile trên fbtool.site. Các trường bí mật được ẩn khi nhập và không gửi ngược lại chat.</p>
+    </header>
+
+    <div class="notice" id="notice">Để trống một trường để giữ nguyên giá trị đã lưu. Với trường đang có giá trị, tick “Xóa giá trị hiện tại” nếu muốn xoá.</div>
+    <div class="inline-error" id="inline-error" role="alert"></div>
+
+    <form id="setting-form" autocomplete="off" novalidate>
+      <div class="field">
+        <div class="label-row">
+          <label class="field-label" for="apiweb">apiweb</label>
+          <span class="tag" id="apiweb-state">Bí mật</span>
+        </div>
+        <p class="desc">Token OnePublish để đăng truyện tự động (bắt buộc cho auto-link).</p>
+        <div class="input-wrap">
+          <input id="apiweb" name="apiweb" type="password" autocomplete="new-password" spellcheck="false" placeholder="Nhập token OnePublish">
+          <button type="button" class="toggle" data-target="apiweb" aria-label="Hiện hoặc ẩn apiweb">Hiện</button>
+        </div>
+        <label class="check clear-wrap" id="apiweb-clear-wrap" hidden><input type="checkbox" id="apiweb-clear"> Xóa giá trị hiện tại</label>
+      </div>
+
+      <div class="field">
+        <div class="label-row">
+          <label class="field-label" for="excel">excel</label>
+          <span class="tag optional">Văn bản thường</span>
+        </div>
+        <p class="desc">Link Google Sheets chứa dữ liệu truyện (tab cố định <code>Story</code> và <code>Via</code>).</p>
+        <div class="input-wrap">
+          <input id="excel" name="excel" type="text" spellcheck="false" placeholder="https://docs.google.com/spreadsheets/d/...">
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="label-row">
+          <label class="field-label" for="keyproxy">keyproxy</label>
+          <span class="tag" id="keyproxy-state">Bí mật · tuỳ chọn</span>
+        </div>
+        <p class="desc">Khóa CloudSale để đổi IP khi proxy MateLogin gặp sự cố.</p>
+        <div class="input-wrap">
+          <input id="keyproxy" name="keyproxy" type="password" autocomplete="new-password" spellcheck="false" placeholder="Nhập khóa CloudSale">
+          <button type="button" class="toggle" data-target="keyproxy" aria-label="Hiện hoặc ẩn keyproxy">Hiện</button>
+        </div>
+        <label class="check clear-wrap" id="keyproxy-clear-wrap" hidden><input type="checkbox" id="keyproxy-clear"> Xóa giá trị hiện tại</label>
+      </div>
+
+      <div class="field">
+        <div class="label-row">
+          <label class="field-label" for="folder_video">folder_video</label>
+          <span class="tag optional">Văn bản thường · tuỳ chọn</span>
+        </div>
+        <p class="desc">Thư mục video trên máy, dùng cho <code>post-reel</code>.</p>
+        <div class="input-wrap">
+          <input id="folder_video" name="folder_video" type="text" spellcheck="false" placeholder="Ví dụ: C:\Users\...\Video\not_done">
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="label-row">
+          <label class="field-label" for="sheet_webhook">sheet_webhook</label>
+          <span class="tag optional">Văn bản thường · tuỳ chọn</span>
+        </div>
+        <p class="desc">URL Apps Script Web App kết thúc bằng <code>/exec</code> để ghi Status và Link Mới.</p>
+        <div class="input-wrap">
+          <input id="sheet_webhook" name="sheet_webhook" type="text" spellcheck="false" placeholder="https://script.google.com/macros/s/.../exec">
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="label-row">
+          <label class="field-label" for="sheet_secret">sheet_secret</label>
+          <span class="tag" id="sheet_secret-state">Bí mật · tuỳ chọn</span>
+        </div>
+        <p class="desc">Secret trùng với <code>SECRET</code> trong Apps Script; nhập tay hoặc chọn tạo tự động.</p>
+        <div class="secret-row">
+          <div class="input-wrap">
+            <input id="sheet_secret" name="sheet_secret" type="password" autocomplete="new-password" spellcheck="false" placeholder="Nhập secret Apps Script">
+            <button type="button" class="toggle" data-target="sheet_secret" aria-label="Hiện hoặc ẩn sheet_secret">Hiện</button>
+          </div>
+          <label class="check"><input type="checkbox" id="sheet_secret_auto"> Tạo tự động (auto)</label>
+        </div>
+        <label class="check clear-wrap" id="sheet_secret-clear-wrap" hidden><input type="checkbox" id="sheet_secret-clear"> Xóa secret hiện tại</label>
+      </div>
+
+      <div class="actions">
+        <span class="hint">Bấm Lưu cấu hình để ghi lên fbtool.site. Cửa sổ sẽ tự đóng sau khi hiện kết quả.</span>
+        <div class="buttons">
+          <button class="secondary" type="button" id="cancel-btn">Huỷ</button>
+          <button class="primary" type="submit" id="save-btn">Lưu cấu hình</button>
+        </div>
+      </div>
+    </form>
+
+    <section class="result" id="result" aria-live="polite">
+      <div class="result-icon" id="result-icon"></div>
+      <h2 class="result-title" id="result-title"></h2>
+      <p class="result-message" id="result-message"></p>
+      <p class="result-detail" id="result-detail" hidden></p>
+      <p class="result-note" id="result-note" hidden></p>
+      <p class="result-close" id="result-close" hidden></p>
+    </section>
+  </main>
+
+<script>
+(() => {
+  const BOOTSTRAP = __FORM_BOOTSTRAP_JSON__;
+  const token = BOOTSTRAP.token;
+  const initial = BOOTSTRAP.initial || {};
+  const form = document.getElementById('setting-form');
+  const inlineError = document.getElementById('inline-error');
+  const result = document.getElementById('result');
+  const saveBtn = document.getElementById('save-btn');
+  const cancelBtn = document.getElementById('cancel-btn');
+  const secretFields = ['apiweb', 'keyproxy'];
+  let finished = false;
+  let busy = false;
+
+  function $(id) { return document.getElementById(id); }
+  function trimmed(el) { return String(el && el.value || '').trim(); }
+
+  for (const field of ['excel', 'folder_video', 'sheet_webhook']) {
+    $(field).value = typeof initial[field] === 'string' ? initial[field] : '';
+  }
+
+  function configureSecret(field, hasValue) {
+    const input = $(field);
+    const clearWrap = $(field + '-clear-wrap');
+    const clear = $(field + '-clear');
+    const state = $(field + '-state');
+    const baseLabel = field === 'keyproxy' ? 'Bí mật · tuỳ chọn' : 'Bí mật · bắt buộc cho auto-link';
+    if (state) {
+      state.textContent = hasValue ? baseLabel + ' · Đã lưu' : baseLabel + ' · Chưa đặt';
+      state.className = 'tag ' + (hasValue ? 'saved' : 'empty');
+    }
+    if (input) input.placeholder = hasValue ? 'Đã lưu — để trống để giữ nguyên' : 'Nhập giá trị mới';
+    if (clearWrap) clearWrap.hidden = !hasValue;
+    if (clear && !hasValue) clear.checked = false;
+  }
+
+  function syncFieldState(field) {
+    const input = $(field);
+    const clear = $(field + '-clear');
+    const toggle = document.querySelector('.toggle[data-target="' + field + '"]');
+    if (!input) return;
+    if (clear && clear.checked) {
+      input.value = '';
+      input.disabled = true;
+      if (toggle) toggle.hidden = true;
+    } else {
+      input.disabled = false;
+      if (toggle) toggle.hidden = false;
+    }
+  }
+
+  configureSecret('apiweb', !!initial.hasApiweb);
+  configureSecret('keyproxy', !!initial.hasKeyproxy);
+
+  const secretInput = $('sheet_secret');
+  const secretAuto = $('sheet_secret_auto');
+  const secretClear = $('sheet_secret-clear');
+  const secretClearWrap = $('sheet_secret-clear-wrap');
+  const secretState = $('sheet_secret-state');
+  const secretToggle = document.querySelector('.toggle[data-target="sheet_secret"]');
+  secretState.textContent = initial.hasSheetSecret ? 'Bí mật · tuỳ chọn · Đã lưu' : 'Bí mật · tuỳ chọn · Chưa đặt';
+  secretState.className = 'tag ' + (initial.hasSheetSecret ? 'saved' : 'empty');
+  secretInput.placeholder = initial.hasSheetSecret ? 'Đã lưu — để trống để giữ nguyên' : 'Nhập secret hoặc tick Tạo tự động';
+  secretClearWrap.hidden = !initial.hasSheetSecret;
+
+  function syncSheetSecret() {
+    const auto = secretAuto.checked;
+    if (auto) {
+      secretInput.value = '';
+      secretInput.disabled = true;
+      secretInput.placeholder = 'Sẽ tự tạo secret ngẫu nhiên khi lưu';
+      secretClear.checked = false;
+      secretClear.disabled = true;
+      secretClearWrap.hidden = true;
+      secretToggle.hidden = true;
+    } else {
+      secretInput.disabled = secretClear.checked;
+      secretClear.disabled = false;
+      secretClearWrap.hidden = !initial.hasSheetSecret;
+      secretToggle.hidden = secretClear.checked;
+      if (secretClear.checked) secretInput.value = '';
+      secretInput.placeholder = initial.hasSheetSecret ? 'Đã lưu — để trống để giữ nguyên' : 'Nhập secret hoặc tick Tạo tự động';
+    }
+  }
+  secretAuto.addEventListener('change', syncSheetSecret);
+  secretClear.addEventListener('change', syncSheetSecret);
+
+  for (const field of secretFields) {
+    const input = $(field);
+    const clear = $(field + '-clear');
+    if (clear) clear.addEventListener('change', () => syncFieldState(field));
+    if (input) input.addEventListener('input', () => { if (trimmed(input) && clear) { clear.checked = false; } syncFieldState(field); });
+  }
+  secretInput.addEventListener('input', () => {
+    if (secretAuto.checked) return;
+    if (trimmed(secretInput) && secretClear) secretClear.checked = false;
+    if (secretClear) secretClear.checked = false;
+    syncSheetSecret();
+  });
+
+  document.querySelectorAll('.toggle').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const input = $(btn.dataset.target);
+      if (!input || input.disabled) return;
+      const show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.textContent = show ? 'Ẩn' : 'Hiện';
+      btn.setAttribute('aria-pressed', String(show));
+    });
+  });
+
+  function showInlineError(message) {
+    inlineError.textContent = message;
+    inlineError.classList.add('show');
+  }
+  function clearInlineError() {
+    inlineError.textContent = '';
+    inlineError.classList.remove('show');
+  }
+
+  function collectFields() {
+    const fields = {};
+    for (const field of ['excel', 'folder_video', 'sheet_webhook']) {
+      const current = trimmed($(field));
+      const original = typeof initial[field] === 'string' ? initial[field].trim() : '';
+      if (current !== original) fields[field] = current;
+    }
+    for (const field of secretFields) {
+      const clear = $(field + '-clear');
+      if (clear && clear.checked) fields[field] = '';
+      else {
+        const value = trimmed($(field));
+        if (value) fields[field] = value;
+      }
+    }
+    if (secretAuto.checked) fields.sheet_secret = 'auto';
+    else if (secretClear.checked) fields.sheet_secret = '';
+    else {
+      const value = trimmed(secretInput);
+      if (value) fields.sheet_secret = value;
+    }
+    return fields;
+  }
+
+  const FIELD_LABELS = {apiweb: 'apiweb', excel: 'excel', keyproxy: 'keyproxy', folder_video: 'folder_video', sheet_webhook: 'sheet_webhook', sheet_secret: 'sheet_secret'};
+
+  function showResult(data) {
+    finished = true;
+    form.hidden = true;
+    inlineError.classList.remove('show');
+    const ok = !!data.ok;
+    const neutral = data.outcome === 'cancelled';
+    result.className = 'result show ' + (ok ? 'ok' : neutral ? 'neutral' : 'fail');
+    $('result-icon').textContent = ok ? '✅' : neutral ? '⏹️' : '❌';
+    $('result-title').textContent = ok ? 'Đã lưu cấu hình' : neutral ? 'Đã huỷ nhập cấu hình' : 'Chưa lưu được cấu hình';
+    $('result-message').textContent = data.message || (ok ? 'Cấu hình đã được lưu lên fbtool.site.' : 'Không thể lưu cấu hình.');
+    const detail = $('result-detail');
+    if (ok && Array.isArray(data.changedFields) && data.changedFields.length) {
+      detail.textContent = 'Đã cập nhật: ' + data.changedFields.map(field => FIELD_LABELS[field] || field).join(', ') + '.';
+      detail.hidden = false;
+    } else {
+      detail.hidden = true;
+    }
+    const note = $('result-note');
+    if (ok && data.autoSecretCreated) {
+      note.textContent = 'Secret tự động đã được tạo và lưu. Hướng dẫn Apps Script cùng secret sẽ hiện trong chat OpenCode.';
+      note.hidden = false;
+    } else if (ok && data.changedFields && data.changedFields.includes('sheet_secret')) {
+      note.textContent = 'Hướng dẫn Apps Script sẽ hiện trong chat OpenCode.';
+      note.hidden = false;
+    } else {
+      note.hidden = true;
+    }
+    const closeNote = $('result-close');
+    const delay = Number(data.closeAfterMs);
+    if (Number.isFinite(delay) && delay >= 0) {
+      closeNote.textContent = 'Cửa sổ sẽ tự đóng sau ' + Math.max(1, Math.ceil(delay / 1000)) + ' giây...';
+      closeNote.hidden = false;
+      setTimeout(() => {
+        try { window.close(); } catch {}
+      }, delay + 100);
+    } else {
+      closeNote.hidden = true;
+    }
+  }
+
+  async function post(url, body) {
+    const response = await fetch(url + '?token=' + encodeURIComponent(token), {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body || {}),
+    });
+    const data = await response.json().catch(() => null);
+    if (!data || typeof data !== 'object') throw new Error('bad_response');
+    return data;
+  }
+
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (busy || finished) return;
+    clearInlineError();
+    busy = true;
+    saveBtn.disabled = true;
+    cancelBtn.disabled = true;
+    try {
+      const data = await post('/api/save', {fields: collectFields()});
+      showResult(data);
+    } catch (error) {
+      busy = false;
+      saveBtn.disabled = false;
+      cancelBtn.disabled = false;
+      showInlineError('Không gửi được dữ liệu tới máy chủ local. Thử lại; nếu vẫn lỗi hãy đóng tab và chạy lại /setting.');
+    }
+  });
+
+  cancelBtn.addEventListener('click', async () => {
+    if (busy || finished) return;
+    clearInlineError();
+    busy = true;
+    saveBtn.disabled = true;
+    cancelBtn.disabled = true;
+    try {
+      const data = await post('/api/cancel', {});
+      showResult(data);
+    } catch (error) {
+      busy = false;
+      saveBtn.disabled = false;
+      cancelBtn.disabled = false;
+      showInlineError('Không gửi được yêu cầu huỷ tới máy chủ local. Đóng tab để huỷ.');
+    }
+  });
+})();
+</script>
+</body>
+</html>

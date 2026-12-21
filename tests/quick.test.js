@@ -719,6 +719,117 @@ test('run directory helper reuses empty folders and allocates a unique suffix fo
   assert.equal((toolMateSource.match(/const dir = ensureRunDirectory\(runDir\);/g) || []).length, 2);
 });
 
+test('setting form renders password-masked secret fields without leaking stored secrets', () => {
+  const {renderSettingFormHtml, initialFormState, normalizeSaveFields, friendlySettingError, savedResult, validateSettingValue} = require('../scripts/setting-form');
+  const template = fs.readFileSync(path.join(__dirname, '..', 'assets', 'setting-form.html'), 'utf8');
+  const html = renderSettingFormHtml(template, {token: 'form-token-123', initial: initialFormState({
+    apiweb: '1|co********masked-api', excel: 'https://docs.google.com/spreadsheets/d/example-sheet', keyproxy: 'masked-keyproxy-value', folder_video: 'C:\\Videos\\Story', sheet_webhook: 'https://script.google.com/macros/s/example/exec', sheet_secret: 'masked-sheet-secret',
+  })});
+  assert.doesNotMatch(html, /masked-api|masked-keyproxy-value|masked-sheet-secret/);
+  assert.doesNotMatch(html, /__FORM_BOOTSTRAP_JSON__/);
+  assert.match(html, /id="apiweb"[^>]*type="password"/);
+  assert.match(html, /id="keyproxy"[^>]*type="password"/);
+  assert.match(html, /id="sheet_secret"[^>]*type="password"/);
+  assert.match(html, /id="excel"[^>]*type="text"/);
+  assert.match(html, /"hasApiweb":true/);
+  assert.match(html, /https:\/\/docs\.google\.com\/spreadsheets\/d\/example-sheet/);
+  assert.match(html, /window\.close\(\)/);
+  assert.match(html, /\/api\/save/);
+  assert.equal(validateSettingValue('excel', 'not-a-sheet'), 'Link Google Sheets phải bắt đầu bằng https://docs.google.com/spreadsheets/d/.');
+  assert.equal(validateSettingValue('sheet_secret', 'auto'), '');
+  assert.equal(validateSettingValue('sheet_webhook', 'https://script.google.com/macros/s/demo/exec'), '');
+  const normalized = normalizeSaveFields({apiweb: '12345678', sheet_secret: 'auto', excel: ''});
+  assert.deepEqual(normalized.changes, {apiweb: '12345678', sheet_secret: 'auto', excel: ''});
+  assert.match(normalizeSaveFields({unknown: 'x'}).error.message, /không hợp lệ/i);
+  assert.match(friendlySettingError(new Error('fbtool.site did not save settings (HTTP 503).')).message, /tạm thời chưa sẵn sàng/);
+  assert.match(friendlySettingError(new Error('fbtool.site did not save settings (HTTP 403).')).message, /Không có quyền/);
+  const manual = savedResult('C:\\tmp\\conversation', {apiweb: 'manual-secret-value'}, {profile: 'test1'});
+  assert.equal(manual.ok, true);
+  assert.equal(manual.secretAction, null);
+  assert.equal(JSON.stringify(manual).includes('manual-secret-value'), false);
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'setting.md'), 'utf8');
+  assert.match(doc, /node scripts\/setting-form\.js CONVERSATION/);
+  assert.match(doc, /type="password"/);
+  assert.match(doc, /window\.close\(\)/);
+  assert.match(doc, /generatedSheetSecret/);
+  assert.match(doc, /Apps Script/);
+  assert.match(doc, /automatically in this chat/i);
+  assert.match(doc, /setting-form-ready\.json/);
+});
+
+test('setting form local server saves auto secret without sending it to HTML and returns it for chat', async t => {
+  const {startSettingForm} = require('../scripts/setting-form');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-setting-form-'));
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  const calls = [];
+  const updateSettingsImpl = async (conversation, changesJson) => {
+    const changes = JSON.parse(changesJson);
+    calls.push(changes);
+    if (!Object.keys(changes).length) {
+      return {profile: 'test1', status: 'settings', settings: {apiweb: '1|co********masked', excel: 'https://docs.google.com/spreadsheets/d/old', keyproxy: 'masked-key', folder_video: 'C:\\old-folder', sheet_webhook: 'https://script.google.com/macros/s/old/exec', sheet_secret: 'masked-secret'}};
+    }
+    return {profile: 'test1', status: 'settings_saved', settings: {apiweb: '1|ne********masked', excel: 'https://docs.google.com/spreadsheets/d/new'}, generated: {sheet_secret: 'GEN_SECRET_1234567890'}, scriptFile: path.join(directory, 'apps-script-webhook.gs')};
+  };
+  const session = await startSettingForm({conversation: directory, updateSettingsImpl, successDisplayMs: 5, failureDisplayMs: 5, timeoutMs: 5000});
+  const page = await fetch(session.url);
+  assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.doesNotMatch(html, /masked-secret|masked-key|1\|co\*|GEN_SECRET/);
+  const token = new URL(session.url).searchParams.get('token');
+  const response = await fetch(`http://127.0.0.1:${session.port}/api/save?token=${token}`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({fields: {apiweb: 'new-secret-token', excel: 'https://docs.google.com/spreadsheets/d/new', sheet_secret: 'auto'}}),
+  });
+  const body = await response.json();
+  assert.equal(body.ok, true);
+  assert.equal(body.autoSecretCreated, true);
+  assert.deepEqual(body.changedFields, ['apiweb', 'excel', 'sheet_secret']);
+  assert.equal(JSON.stringify(body).includes('GEN_SECRET_1234567890'), false);
+  assert.equal(JSON.stringify(body).includes('new-secret-token'), false);
+  const result = await session.wait;
+  assert.equal(result.ok, true);
+  assert.equal(result.outcome, 'saved');
+  assert.equal(result.secretAction, 'auto');
+  assert.equal(result.generatedSheetSecret, 'GEN_SECRET_1234567890');
+  assert.equal(result.scriptFile, path.join(directory, 'apps-script-webhook.gs'));
+  assert.equal(JSON.stringify(result).includes('new-secret-token'), false);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[1], {apiweb: 'new-secret-token', excel: 'https://docs.google.com/spreadsheets/d/new', sheet_secret: 'auto'});
+});
+
+test('setting form local server reports validation failure and cancel outcomes', async t => {
+  const {startSettingForm} = require('../scripts/setting-form');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-setting-form-fail-'));
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  const updateSettingsImpl = async () => ({profile: 'test1', status: 'settings', settings: {excel: ''}});
+  const failedSession = await startSettingForm({conversation: directory, updateSettingsImpl, successDisplayMs: 5, failureDisplayMs: 5, timeoutMs: 5000});
+  const failedToken = new URL(failedSession.url).searchParams.get('token');
+  const bad = await fetch(`http://127.0.0.1:${failedSession.port}/api/save?token=${failedToken}`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({fields: {excel: 'bad-link'}}),
+  });
+  const badBody = await bad.json();
+  assert.equal(badBody.ok, false);
+  assert.equal(badBody.field, 'excel');
+  assert.match(badBody.message, /Link Google Sheets/);
+  assert.equal(badBody.closeAfterMs, 5);
+  const failedResult = await failedSession.wait;
+  assert.equal(failedResult.ok, false);
+  assert.equal(failedResult.outcome, 'failed');
+  assert.equal(failedResult.field, 'excel');
+
+  const cancelSession = await startSettingForm({conversation: directory, updateSettingsImpl, successDisplayMs: 5, failureDisplayMs: 5, cancelDisplayMs: 5, timeoutMs: 5000});
+  const cancelToken = new URL(cancelSession.url).searchParams.get('token');
+  const forbidden = await fetch(`http://127.0.0.1:${cancelSession.port}/api/cancel?token=wrong`);
+  assert.equal(forbidden.status, 403);
+  const cancelled = await fetch(`http://127.0.0.1:${cancelSession.port}/api/cancel?token=${cancelToken}`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+  const cancelBody = await cancelled.json();
+  assert.equal(cancelBody.outcome, 'cancelled');
+  const cancelResult = await cancelSession.wait;
+  assert.equal(cancelResult.ok, false);
+  assert.equal(cancelResult.outcome, 'cancelled');
+  assert.match(cancelResult.message, /huỷ/i);
+});
+
 test('receiver-first profile linking stays local until owner approval and activates on the next report', async t => {
   const {requestChatLink, approveChatLink, completeChatLink, prepare, publish, profileStatus, setUsername} = require('../scripts/profile-sync');
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-profile-link-'));
