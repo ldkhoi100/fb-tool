@@ -14,7 +14,7 @@ Use this on the OpenCode Code Mode transport (`tools.browser.*`). It is the sing
 
 ## Flow
 
-1. Follow `slash/stats-fanpage.md`. Start the timer, run `profile-sync.js prepare CONVERSATION RUN_DIR`, and record the prepared `sourceRunId` (the `baseRun` returned by prepare) and the returned `runDir` (use that folder for the journal/report files; prepare reuses an empty folder and adds a unique suffix if the requested folder already contains files).
+1. Follow `slash/stats-fanpage.md`. Start the timer, run `profile-sync.js prepare CONVERSATION RUN_DIR`, and record the prepared `sourceRunId` (the `baseRun` returned by prepare) and the returned `runDir` (use that folder for the journal/report files; prepare reuses an empty folder and adds a unique suffix if the requested folder already contains files). Also run `node scripts/facebook-permissions.js ensure` once before browser work so Facebook notification permission is pre-allowed in the OpenCode browser.
 2. Select the Page list for the mode(s):
    - `active-status`: run `node scripts/stats-active-pages.js CONVERSATION --json`; use its `pages`. If `pageCount === 0`, report skipped rows and stop without opening Facebook. Ignore any supplied Page links.
    - Other modes: canonicalize supplied/stored Pages as specified by the slash file.

@@ -2,6 +2,7 @@
 
 const {installCommands, globalCommandsDir, projectCommandsDir} = require('./install-commands');
 const {ensureMateloginConfig} = require('./matelogin-mcp');
+const {ensureOpenCodeBrowserPermissions} = require('./facebook-permissions');
 const {site: SITE} = require('../config/fbtool.json');
 
 const MIN_NODE_MAJOR = 18;
@@ -18,7 +19,7 @@ async function siteReachable(site = SITE, timeoutMs = 10000) {
 
 async function bootstrap({projectDir = process.cwd(), env = process.env, checkSite = siteReachable, ensureMcp = ensureMateloginConfig, searchMcp = undefined} = {}) {
   const nodeMajor = Number(process.versions.node.split('.')[0]);
-  const result = {node: process.versions.node, nodeOk: nodeMajor >= MIN_NODE_MAJOR, commands: null, commandsScope: null, site: SITE, siteOk: false, mcp: null};
+  const result = {node: process.versions.node, nodeOk: nodeMajor >= MIN_NODE_MAJOR, commands: null, commandsScope: null, site: SITE, siteOk: false, mcp: null, browserPermissions: null};
   try {
     result.commands = installCommands(globalCommandsDir(env));
     result.commandsScope = 'global';
@@ -30,6 +31,11 @@ async function bootstrap({projectDir = process.cwd(), env = process.env, checkSi
     result.mcp = ensureMcp({env, search: searchMcp || require('./matelogin-mcp').findMateLogin});
   } catch (error) {
     result.mcp = {status: 'error', server: 'matelogin-mcp', message: 'Không cấu hình được MCP: ' + error.message + ' — skill vẫn chạy bình thường.'};
+  }
+  try {
+    result.browserPermissions = ensureOpenCodeBrowserPermissions({env});
+  } catch (error) {
+    result.browserPermissions = {ok: false, skipped: 'error', message: String(error && error.message || error)};
   }
   result.siteOk = await checkSite();
   return result;
@@ -46,6 +52,7 @@ if (require.main === module) {
         'Slash commands (' + result.commandsScope + '): ' + result.commands.updated.length + ' updated, ' + result.commands.unchanged.length + ' unchanged → ' + result.commands.target,
         'fbtool.site: ' + (result.siteOk ? 'reachable' : 'UNREACHABLE'),
         'MateLogin MCP [' + (result.mcp ? result.mcp.status : 'skipped') + ']: ' + (result.mcp ? result.mcp.message : ''),
+        'Facebook notifications (OpenCode browser): ' + (result.browserPermissions && result.browserPermissions.ok ? (result.browserPermissions.updated ? 'saved allow (' + result.browserPermissions.updated + ')' : 'already allowed') : 'skipped'),
       ];
       process.stdout.write(lines.join('\n') + '\n');
     }

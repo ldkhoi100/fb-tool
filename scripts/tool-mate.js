@@ -11,6 +11,7 @@ const {requireSheetWebhookSettings, requestSheetWebhookOnce, callSheetWebhook, p
 const {csvToObjects, parseCsv} = require('./auto-link-publish');
 const {finalizeState} = require('./finalize-state');
 const {validateState, buildChatSummary} = require('./state-lib');
+const {FACEBOOK_NOTIFICATION_ORIGINS} = require('./facebook-permissions');
 
 const GOOGLE_SHEET = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)/;
 const VIA_REQUIRED = ['STT', 'Status', 'Id Story', 'Id page', 'Name page', 'Link page', 'Via', 'Note'];
@@ -605,7 +606,38 @@ function selectToolMateTarget(pages, tabUrlPart = '', activeById = {}) {
     || null;
 }
 
+async function grantFacebookNotifications(port) {
+  let version = null;
+  try {
+    version = await (await fetch(`http://127.0.0.1:${Number(port)}/json/version`, {signal: AbortSignal.timeout(4000)})).json();
+  } catch {
+    return {ok: false, granted: 0};
+  }
+  const wsUrl = version && version.webSocketDebuggerUrl;
+  if (!wsUrl) return {ok: false, granted: 0};
+  const browserClient = new CdpClient(wsUrl);
+  let granted = 0;
+  try {
+    await browserClient.connect();
+    for (const origin of FACEBOOK_NOTIFICATION_ORIGINS) {
+      try {
+        await browserClient.call('Browser.setPermission', {permission: {name: 'notifications'}, setting: 'granted', origin}, 3000);
+        granted += 1;
+      } catch { /* try other origins */ }
+    }
+    if (!granted) {
+      try {
+        await browserClient.call('Browser.grantPermissions', {permissions: ['notifications'], origin: 'https://www.facebook.com'}, 3000);
+        granted += 1;
+      } catch { /* best effort */ }
+    }
+  } catch { /* permission grant is best-effort */ }
+  finally { try { browserClient.close(); } catch { /* best effort */ } }
+  return {ok: granted > 0, granted};
+}
+
 async function createPageDriver(port, tabUrlPart = '') {
+  await grantFacebookNotifications(port).catch(() => ({ok: false, granted: 0}));
   const targets = await (await fetch(`http://127.0.0.1:${Number(port)}/json`, {signal: AbortSignal.timeout(10000)})).json();
   const pages = targets.filter(target => target.type === 'page');
   const probed = new Set();
@@ -3332,6 +3364,7 @@ module.exports = {
   parseReupDurationText,
   postUploadRejectedMessage,
   postUploadBusyState,
+  grantFacebookNotifications,
   friendlyErrorMessage,
   selectToolMateTarget,
   priorStopForVia,

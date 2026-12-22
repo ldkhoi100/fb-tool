@@ -839,6 +839,44 @@ test('setting form local server reports validation failure and cancel outcomes',
   assert.match(cancelResult.message, /huỷ/i);
 });
 
+test('facebook permission bootstrap saves allow decisions for Facebook origins in OpenCode state db', t => {
+  let DatabaseSync;
+  try { ({DatabaseSync} = require('node:sqlite')); } catch { t.skip('node:sqlite unavailable'); return; }
+  const {ensureOpenCodeBrowserPermissions, FACEBOOK_NOTIFICATION_ORIGINS} = require('../scripts/facebook-permissions');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-facebook-perms-'));
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  const dbPath = path.join(directory, 'drafts.sqlite');
+  const db = new DatabaseSync(dbPath);
+  db.exec("CREATE TABLE state (name TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(name, key))");
+  const initial = [
+    {origin: 'https://example.com', permission: 'notifications', setting: 'block'},
+    {origin: 'https://www.facebook.com', permission: 'notifications', setting: 'block'},
+  ];
+  db.prepare("INSERT INTO state (name, key, value, updated_at) VALUES ('plugin.browser', 'site-permissions', ?, ?)").run(JSON.stringify(initial), 1);
+  db.prepare("INSERT INTO state (name, key, value, updated_at) VALUES ('plugin.browser', 'refs', '40000', 1)").run();
+  db.close();
+  const first = ensureOpenCodeBrowserPermissions({dbPaths: [dbPath]});
+  assert.equal(first.ok, true);
+  assert.equal(first.updated, FACEBOOK_NOTIFICATION_ORIGINS.length);
+  const check = new DatabaseSync(dbPath, {readOnly: true});
+  const saved = JSON.parse(check.prepare("SELECT value FROM state WHERE name = 'plugin.browser' AND key = 'site-permissions'").get().value);
+  assert.equal(saved.find(item => item.origin === 'https://example.com').setting, 'block');
+  for (const origin of FACEBOOK_NOTIFICATION_ORIGINS) {
+    assert.deepEqual(saved.filter(item => item.origin === origin && item.permission === 'notifications'), [{origin, permission: 'notifications', setting: 'allow'}]);
+  }
+  assert.equal(check.prepare("SELECT value FROM state WHERE name = 'plugin.browser' AND key = 'refs'").get().value, '40000');
+  check.close();
+  const second = ensureOpenCodeBrowserPermissions({dbPaths: [dbPath]});
+  assert.equal(second.ok, true);
+  assert.equal(second.updated, 0);
+  assert.equal(ensureOpenCodeBrowserPermissions({dbPaths: [path.join(directory, 'missing.sqlite')]}).skipped, 'opencode_state_db_not_found');
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  assert.match(source, /Browser\.setPermission/);
+  assert.match(source, /await grantFacebookNotifications\(port\)/);
+  const bootstrap = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'bootstrap.js'), 'utf8');
+  assert.match(bootstrap, /ensureOpenCodeBrowserPermissions/);
+});
+
 test('receiver-first profile linking stays local until owner approval and activates on the next report', async t => {
   const {requestChatLink, approveChatLink, completeChatLink, prepare, publish, profileStatus, setUsername} = require('../scripts/profile-sync');
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-profile-link-'));

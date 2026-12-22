@@ -8,7 +8,7 @@ Implemented modes:
 
 Multiple modes may appear in one invocation: execute each mode's full workflow sequentially in the order written (e.g. `mode: link-reel mode: post-reel`). An unknown mode reports the error and stops remaining modes.
 
-All modes use the MateLogin profile CDP session for Facebook actions. When several tabs exist, prefer the focused/visible Facebook tab; fall back to the first `www.facebook.com` tab, then a `business.facebook.com` tab. An explicit `--tab-url PART` still selects the matching tab (focused match first).
+All modes use the MateLogin profile CDP session for Facebook actions. Before page actions, the CDP driver grants the `notifications` permission for Facebook origins (`www`, `business`, `web`, `m`) via `Browser.setPermission`, so the browser never blocks on a “Show notifications” prompt; never click such a prompt manually. When several tabs exist, prefer the focused/visible Facebook tab; fall back to the first `www.facebook.com` tab, then a `business.facebook.com` tab. An explicit `--tab-url PART` still selects the matching tab (focused match first).
 
 Read stored `/setting`: `excel`, optional `keyproxy`, `folder_video` (`post-reel` only), `sheet_webhook` + `sheet_secret` (`post-reel`). Workbook tabs are fixed `Story` and `Via` (no `sheet` setting). Never hardcode or print secrets/profile notes. Read sheets via HTTPS CSV/gviz or logged-in browser tab; never Google Drive MCP. Apply [matelogin-proxy.md](../references/matelogin-proxy.md) and [profiles.md](../references/profiles.md) before opening a profile. `post-reel` writes `Via.Status` only via the Apps Script webhook, never browser DOM. Setup/template: [apps-script-sheet-webhook.md](../references/apps-script-sheet-webhook.md).
 
