@@ -877,6 +877,73 @@ test('facebook permission bootstrap saves allow decisions for Facebook origins i
   assert.match(bootstrap, /ensureOpenCodeBrowserPermissions/);
 });
 
+test('machine-local overrides validate, apply patches and render local replacements without touching tracked files', t => {
+  const local = require('../scripts/local-overrides');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-local-overrides-'));
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  const env = {FB_TOOL_LOCAL_DIR: directory};
+  const initialized = local.initOverrides({env});
+  assert.equal(initialized.created, true);
+  assert.equal(fs.existsSync(initialized.file), true);
+  assert.equal(local.validateOverrides(JSON.parse(fs.readFileSync(initialized.file, 'utf8'))).length, 0);
+  const data = {
+    schema: 'fb_tool_local_overrides', version: 1, updatedAt: '2026-12-28T00:00:00.000Z',
+    notes: {global: ['Kiểm tra trang trước khi đo.'], 'stats-fanpage': ['DOM mới dùng nút X.']},
+    patches: [{file: 'scripts/conversation-dir.js', find: 'return root;', replace: "return root + '-patched';", note: 'demo selector'}],
+  };
+  fs.writeFileSync(initialized.file, JSON.stringify(data, null, 2));
+  assert.deepEqual(local.notesFor('stats-fanpage', {env}), ['Kiểm tra trang trước khi đo.', 'DOM mới dùng nút X.']);
+  const rendered = local.renderSource('scripts/conversation-dir.js', {env});
+  assert.equal(rendered.ok, true);
+  assert.equal(rendered.applied.length, 1);
+  assert.match(rendered.source, /return root \+ '-patched';/);
+  const replacementFile = path.join(directory, 'files', 'scripts', 'elapsed.js');
+  fs.mkdirSync(path.dirname(replacementFile), {recursive: true});
+  fs.writeFileSync(replacementFile, "console.log('local elapsed replacement');\n");
+  assert.equal(local.hasLocalReplacement('scripts/elapsed.js', {env}), true);
+  assert.match(local.renderSource('scripts/elapsed.js', {env}).source, /local elapsed replacement/);
+  assert.deepEqual(local.summarize({env}).files, ['scripts/elapsed.js']);
+  const bad = [{file: '../outside.js', find: 'x', replace: 'y'}, {file: 'scripts/tool-mate.js', find: '', replace: 'y'}, {file: 'scripts/tool-mate.js', find: 'x', replace: 3}];
+  assert.ok(local.validateOverrides({schema: 'fb_tool_local_overrides', version: 1, notes: {}, patches: bad}).length >= 3);
+  const dup = local.applyPatches('x x', 'scripts/example.js', {overrides: {patches: [{file: 'scripts/example.js', find: 'x', replace: 'y'}]}});
+  assert.equal(dup.ok, false);
+  assert.equal(dup.source, 'x x');
+  const all = local.applyPatches('x x', 'scripts/example.js', {overrides: {patches: [{file: 'scripts/example.js', find: 'x', replace: 'y', all: true}]}});
+  assert.equal(all.ok, true);
+  assert.equal(all.source, 'y y');
+  const missing = local.applyPatches('abc', 'scripts/example.js', {overrides: {patches: [{file: 'scripts/example.js', find: 'zzz', replace: 'y'}]}});
+  assert.equal(missing.ok, false);
+  assert.match(missing.warnings[0], /not found/);
+  const guide = fs.readFileSync(path.join(__dirname, '..', 'references', 'local-adaptation.md'), 'utf8');
+  assert.match(guide, /never edit git-tracked skill files/i);
+  assert.match(guide, /local-overrides\.js validate/);
+  const skill = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
+  assert.match(skill, /Machine-local self-adaptation/);
+  for (const file of ['stats-fanpage.md', 'auto-update-link.md', 'tool-mate.md', 'setting.md']) {
+    assert.match(fs.readFileSync(path.join(__dirname, '..', 'slash', file), 'utf8'), /local-overrides\.js notes/);
+  }
+});
+
+test('machine-local overrides auto-apply to CLI scripts without changing tracked files', t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-local-reexec-'));
+  const base = path.join(directory, 'project');
+  const localDir = path.join(directory, 'local');
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  fs.mkdirSync(localDir, {recursive: true});
+  fs.writeFileSync(path.join(localDir, 'overrides.json'), JSON.stringify({
+    schema: 'fb_tool_local_overrides', version: 1, updatedAt: '2026-12-28T00:00:00.000Z', notes: {},
+    patches: [{file: 'scripts/conversation-dir.js', find: 'return root;', replace: "return root + '-local';"}],
+  }));
+  const script = path.join(__dirname, '..', 'scripts', 'conversation-dir.js');
+  const tracked = fs.readFileSync(script, 'utf8');
+  const env = {...process.env, FB_TOOL_LOCAL_DIR: localDir, OPENCODE_SESSION_ID: ''};
+  const patched = execFileSync(process.execPath, [script, base], {env, encoding: 'utf8'}).trim();
+  assert.equal(patched, path.resolve(base) + '-local');
+  assert.equal(fs.readFileSync(script, 'utf8'), tracked);
+  delete env.FB_TOOL_LOCAL_DIR;
+  assert.equal(execFileSync(process.execPath, [script, base], {env, encoding: 'utf8'}).trim(), path.resolve(base));
+});
+
 test('receiver-first profile linking stays local until owner approval and activates on the next report', async t => {
   const {requestChatLink, approveChatLink, completeChatLink, prepare, publish, profileStatus, setUsername} = require('../scripts/profile-sync');
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-profile-link-'));

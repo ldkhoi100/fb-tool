@@ -1,5 +1,7 @@
 # `/auto-update-link`
 
+Machine-local adaptation: before starting, read `node scripts/local-overrides.js notes auto-update-link`; if DOM/CDP drift breaks this workflow, adapt only through the machine-local override store per `../references/local-adaptation.md` (never edit git-tracked skill files; slash usage/structure stays unchanged). Read packaged runner/reader assets via `node scripts/local-overrides.js render <relative-path>`.
+
 Apply `../references/unavailable-content.md` first: retry “Trang này hiện không hiển thị” / Page-not-available until success without a total cap. Only the distinct content-unavailable panel skips the Page and produces an error-bearing report. In the user-facing reply, explain skipped/unchecked items briefly in Vietnamese and keep internal runner/checkpoint diagnostics out of chat.
 
 Always run this command in the OpenCode browser using its browser tools. Never substitute MateLogin/CDP, another browser, headless fetches or synthesized/mocked data for the Facebook link scan.

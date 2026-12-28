@@ -1,5 +1,7 @@
 # /stats-fanpage
 
+Machine-local adaptation: before starting, read `node scripts/local-overrides.js notes stats-fanpage`; if DOM/CDP drift breaks this workflow, adapt only through the machine-local override store per `../references/local-adaptation.md` (never edit git-tracked skill files; slash usage/structure stays unchanged). Read packaged runner/reader assets via `node scripts/local-overrides.js render <relative-path>`.
+
 Use the normal measurement workflow for every stats run. Supported modes: `mode: active-status` and `mode: auto-link`; multiple modes may be supplied in one invocation and are processed in the listed order (one stats measurement; `active-status` selects its Page scope, post-action modes such as `auto-link` run after it).
 
 Always run this command — including `mode: active-status` and `mode: auto-link` — in the OpenCode browser using its browser tools. Never substitute MateLogin/CDP, another browser, headless fetches or synthesized/mocked snapshots for the Facebook measurement.

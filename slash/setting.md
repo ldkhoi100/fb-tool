@@ -1,5 +1,7 @@
 # `/setting`
 
+Machine-local adaptation: before starting, read `node scripts/local-overrides.js notes setting`; if UI/DOM drift breaks this workflow, adapt only through the machine-local override store per `../references/local-adaptation.md` (never edit git-tracked skill files; slash usage/structure stays unchanged).
+
 Store or update the profile configuration on fbtool.site: story-publishing settings, optional local video folder and the Apps Script Sheet webhook for `mode: post-reel`. Never keep these values only in the conversation.
 
 ## Fields (each is a separate field with its own short description)

@@ -1,4 +1,5 @@
 'use strict';
+if (require.main === module) require('./local-overrides').maybeReexec(__filename);
 
 const path = require('node:path');
 

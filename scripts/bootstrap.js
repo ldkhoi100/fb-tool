@@ -1,4 +1,5 @@
 'use strict';
+if (require.main === module) require('./local-overrides').maybeReexec(__filename);
 
 const {installCommands, globalCommandsDir, projectCommandsDir} = require('./install-commands');
 const {ensureMateloginConfig} = require('./matelogin-mcp');

@@ -1,4 +1,5 @@
 'use strict';
+if (require.main === module) require('./local-overrides').maybeReexec(__filename);
 
 // Local scan output, never a finalized report. Use one writer per run.
 const fs = require('node:fs');

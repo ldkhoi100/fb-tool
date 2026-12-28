@@ -1,5 +1,7 @@
 # `/tool-mate`
 
+Machine-local adaptation: before starting, read `node scripts/local-overrides.js notes tool-mate`; if browser UI/CDP/DOM drift breaks this workflow, adapt only through the machine-local override store per `../references/local-adaptation.md` (never edit git-tracked skill files; slash usage/structure stays unchanged).
+
 Implemented modes:
 - `mode: link-reel` — comment the stored `FULL TITLE` once on each eligible `☣️` Reel via the Via's MateLogin profile, then update report Linked markers once.
 - `mode: post-reel` — create a Reel from each eligible Sheet `Via` row (matched Story + local `folder_video` video + relative-matched MateLogin profile), then set that row's `Status` to `Đang làm` through the configured Apps Script Web App.

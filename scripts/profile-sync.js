@@ -1,4 +1,5 @@
 'use strict';
+if (require.main === module) require('./local-overrides').maybeReexec(__filename);
 
 const {createHash, randomBytes} = require('node:crypto');
 const fs = require('node:fs');

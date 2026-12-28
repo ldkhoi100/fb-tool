@@ -1,5 +1,7 @@
 # /set-username
 
+Machine-local adaptation: before starting, read `node scripts/local-overrides.js notes set-username`; if DOM/API drift breaks this workflow, adapt only through the machine-local override store per `../references/local-adaptation.md` (never edit git-tracked skill files; slash usage/structure stays unchanged).
+
 Syntax: `/set-username: USERNAME`. Run the username workflow in `../references/profiles.md`. Use this command to register a new username in the conversation or rename the conversation's current profile.
 
 - Require a username of 1–32 lowercase ASCII letters or digits. Ask for one if the argument is omitted.

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 'use strict';
+if (require.main === module) require('./local-overrides').maybeReexec(__filename);
 
 const fs = require('node:fs');
 const path = require('node:path');

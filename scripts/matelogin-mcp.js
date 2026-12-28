@@ -1,4 +1,5 @@
 'use strict';
+if (require.main === module) require('./local-overrides').maybeReexec(__filename);
 
 const fs = require('node:fs');
 const os = require('node:os');

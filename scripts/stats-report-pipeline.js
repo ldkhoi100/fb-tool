@@ -1,4 +1,5 @@
 'use strict';
+if (require.main === module) require('./local-overrides').maybeReexec(__filename);
 
 // Stats only. Prepare once; consume immutable scanner results while tabs continue.
 const fs = require('node:fs');

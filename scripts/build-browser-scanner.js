@@ -1,4 +1,5 @@
 'use strict';
+if (require.main === module) require('./local-overrides').maybeReexec(__filename);
 
 const {writeFileSync} = require('node:fs');
 const {rules, gridSnapshotAction} = require('./report-rules');
