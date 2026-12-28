@@ -730,12 +730,26 @@ test('tool-mate post-reel waits until upload progress and spinners settle before
   assert.equal(postUploadBusyState(docFor({text: 'Uploaded media\nPost', bodyText: 'Sidebar\nUploading 88%'}), win), '');
   const progressDialog = {innerText: 'Create reel\nUploading 45%', textContent: 'Create reel\nUploading 45%', getBoundingClientRect: () => ({width: 500, height: 500, x: 0, y: 0}), getAttribute: () => null, querySelectorAll: () => []};
   assert.match(postUploadBusyState(docFor({text: 'Uploaded media', dialogs: [progressDialog]}), win), /^upload_progress/);
+  // At the final post screen, generic loading status/spinner must not block an already-enabled Post button.
+  assert.equal(postUploadBusyState(docFor({statuses: [el({label: 'Loading video preview'})]}), win, true), '');
+  assert.equal(postUploadBusyState(docFor({scope: [el({w: 8, h: 8, s: style({animationName: 'spin'})})]}), win, true), '');
+  assert.match(postUploadBusyState(docFor({text: 'Uploading 12%'}), win, true), /^upload_progress/);
+  assert.equal(postUploadBusyState(docFor({text: 'Uploading 100%'}), win, true), '');
+  assert.equal(postUploadBusyState(docFor({bar: el({w: 200, h: 4})}), win, true), 'progressbar');
   const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
   assert.ok(source.includes('const postUploadBusyState = ${postUploadBusyState.toString()};'));
-  assert.match(source, /video upload settled /);
+  assert.match(source, /const hardBusy = postUploadBusyState\(document, window, true\);/);
   assert.match(source, /if \(busy\) return \{ok: false, busy: true, busyReason: busy\};/);
+  assert.match(source, /'enabled post button ' \+ task\.pageName, postReadyExpr, 300000, 'POST_BUTTON_NOT_READY'/);
+  assert.match(source, /if \(el\.disabled === true \|\| el\.getAttribute\('aria-disabled'\) === 'true'\) return true;/);
+  assert.match(source, /reason:'button_disabled'/);
+  assert.match(source, /reason:'not_hittable'/);
+  assert.doesNotMatch(source, /video upload settled /);
+  assert.equal(friendlyErrorMessage({code: 'POST_BUTTON_NOT_READY', error: 'Timeout waiting for enabled post button'}), 'Nút Đăng chưa bật sau khi chờ tải video');
   const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
-  assert.match(doc, /no `%` upload progress text and no loading spinner/);
+  assert.match(doc, /visibly enabled\/bright and clickable/);
+  assert.match(doc, /POST_BUTTON_NOT_READY/);
+  assert.match(doc, /never click while the button is disabled/);
 });
 
 test('tool-mate prefers the focused Facebook tab and maps technical errors to plain Vietnamese', () => {

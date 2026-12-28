@@ -1227,15 +1227,32 @@ async function runPostFlow(tasks, port, options = {}) {
 
   const postAndWait = async (task, uiVariant, preClickUrl, submission = {clicked: false}) => {
     const postLabels = ['Đăng', 'Post', 'Publish'];
-    await waitStage('video upload settled ' + task.pageName, `(() => {
+    const postReadyExpr = `(() => {
+      ${VIS}
       const postUploadBusyState = ${postUploadBusyState.toString()};
-      const busy = postUploadBusyState(document, window);
-      return busy ? {ok: false, busy: true, reason: busy} : {ok: true};
-    })()`, 180000, 'UPLOAD_FAILED', 80);
-    const postState = await waitStage('post button ' + task.pageName, buttonStateExpression(postLabels), 15000, 'POST_BUTTON_NOT_FOUND');
-    if (postState.disabled) {
-      await waitStage('enabled post button ' + task.pageName, `(() => { const s = ${buttonStateExpression(postLabels)}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 15000, 'POST_BUTTON_NOT_FOUND');
-    }
+      const wanted = ${JSON.stringify(postLabels)};
+      const matches = [...document.querySelectorAll('button,[role="button"]')].filter(visible).filter(el => wanted.some(label => (el.getAttribute('aria-label') || '') === label || ((el.innerText || el.textContent || '') + '').trim() === label));
+      if (!matches.length) return {ok:false, reason:'button_missing'};
+      const isDisabled = el => {
+        if (!el) return true;
+        if (el.disabled === true || el.getAttribute('aria-disabled') === 'true') return true;
+        try { const s = window.getComputedStyle(el); if (s && (s.pointerEvents === 'none' || Number(s.opacity == null ? 1 : s.opacity) < 0.35)) return true; } catch {}
+        return false;
+      };
+      const btn = matches.find(el => !isDisabled(el));
+      if (!btn) return {ok:false, reason:'button_disabled'};
+      const hardBusy = postUploadBusyState(document, window, true);
+      if (hardBusy) return {ok:false, reason: hardBusy};
+      btn.scrollIntoView({block:'center', inline:'center'});
+      const r = btn.getBoundingClientRect();
+      if (!(r.width > 0 && r.height > 0)) return {ok:false, reason:'button_hidden'};
+      const x = r.x + r.width/2, y = r.y + r.height/2;
+      const hit = document.elementFromPoint(x, y);
+      const hittable = !!(hit && (hit === btn || btn.contains(hit) || hit.contains(btn)));
+      return hittable ? {ok:true, x, y, text:(btn.innerText || btn.textContent || '').trim().slice(0,80)} : {ok:false, reason:'not_hittable'};
+    })()`;
+    await waitStage('post button ' + task.pageName, buttonStateExpression(postLabels), 15000, 'POST_BUTTON_NOT_FOUND');
+    await waitStage('enabled post button ' + task.pageName, postReadyExpr, 300000, 'POST_BUTTON_NOT_READY', 80);
     await assertNotCheckpoint('before posting ' + task.pageName);
     const preErrorText = async () => evaluate(`(() => {
       ${VIS}
@@ -1255,21 +1272,7 @@ async function runPostFlow(tasks, port, options = {}) {
       if (/dài hơn|2[.,]500|2500|longer than|shorten|too long/i.test(preRejected.message)) throw fail('DESCRIPTION_TOO_LONG', preRejected.message);
       throw fail('PRE_POST_VALIDATION_ERROR', preRejected.message);
     }
-    const clickablePostExpr = `(() => {
-      ${VIS}
-      const wanted = ${JSON.stringify(postLabels)};
-      const matches = [...document.querySelectorAll('button,[role="button"]')].filter(visible).filter(el => wanted.some(label => (el.getAttribute('aria-label') || '') === label || ((el.innerText || el.textContent || '') + '').trim() === label));
-      if (!matches.length) return {ok:false, reason:'button_missing'};
-      const btn = matches.find(el => !(el.getAttribute('aria-disabled') === 'true' || el.disabled === true));
-      if (!btn) return {ok:false, reason:'button_disabled'};
-      btn.scrollIntoView({block:'center', inline:'center'});
-      const r = btn.getBoundingClientRect();
-      const x = r.x + r.width/2, y = r.y + r.height/2;
-      const hit = document.elementFromPoint(x, y);
-      const hittable = !!(hit && (hit === btn || btn.contains(hit) || hit.contains(btn)));
-      return {ok: hittable, hittable, x, y, text: (btn.innerText || btn.textContent || '').trim().slice(0,80), hit: hit ? ((hit.innerText || hit.getAttribute('aria-label') || '') + '').trim().slice(0,80) : ''};
-    })()`;
-    const clickable = await waitStage('clickable post button ' + task.pageName, clickablePostExpr, 15000, 'POST_BUTTON_NOT_FOUND', 80);
+    const clickable = await waitStage('clickable post button ' + task.pageName, postReadyExpr, 15000, 'POST_BUTTON_NOT_READY', 80);
     const finalReject = await preErrorText();
     if (finalReject?.code === 'UPLOAD_REJECTED') throw fail('UPLOAD_REJECTED', finalReject.message);
     if (finalReject) {
@@ -1636,6 +1639,7 @@ const FRIENDLY_ERROR_MESSAGES = {
   AI_LABEL_NOT_FOUND: 'Không tìm thấy nhãn AI',
   AI_LABEL_NOT_TICKED: 'Không bật được nhãn AI',
   POST_BUTTON_NOT_FOUND: 'Không tìm thấy nút Đăng',
+  POST_BUTTON_NOT_READY: 'Nút Đăng chưa bật sau khi chờ tải video',
   PRE_POST_VALIDATION_ERROR: 'Facebook báo lỗi trước khi đăng',
   POST_FAILED: 'Facebook báo lỗi khi đăng',
   POST_TIMEOUT: 'Quá thời gian chờ sau khi bấm Đăng',
@@ -2124,7 +2128,7 @@ function postUploadRejectedMessage(text) {
   return match ? match[0].replace(/\s+/g, ' ').trim().slice(0, 220) : '';
 }
 
-function postUploadBusyState(doc, win) {
+function postUploadBusyState(doc, win, hardOnly) {
   if (!doc || !win) return '';
   const getStyle = el => { try { return win.getComputedStyle(el); } catch { return null; } };
   const visible = el => {
@@ -2147,9 +2151,13 @@ function postUploadBusyState(doc, win) {
   const scan = selector => scopes.flatMap(scope => scope && typeof scope.querySelectorAll === 'function' ? [...scope.querySelectorAll(selector)] : []);
   const scopeText = scopes.map(scope => String(scope.innerText || scope.textContent || '')).join('\n');
   const progressText = scopeText.match(/(?:Uploading|Đang tải|Đang xử lý|Processing|Đang mã hóa)[^\n\r]{0,40}?\b\d{1,3}\s*%/i);
-  if (progressText) return 'upload_progress:' + progressText[0].replace(/\s+/g, ' ').trim().slice(0, 80);
+  if (progressText) {
+    const percent = /(\d{1,3})\s*%/.exec(progressText[0]);
+    if (!percent || Number(percent[1]) < 100) return 'upload_progress:' + progressText[0].replace(/\s+/g, ' ').trim().slice(0, 80);
+  }
   const bar = scan('[role="progressbar"],progress').find(visible);
   if (bar) return 'progressbar';
+  if (hardOnly) return '';
   const statuses = scan('[role="status"],[aria-busy="true"]').filter(visible);
   for (const el of statuses) {
     const label = String((el.getAttribute && el.getAttribute('aria-label')) || '') + ' ' + String(el.innerText || el.textContent || '');
