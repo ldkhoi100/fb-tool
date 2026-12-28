@@ -435,7 +435,23 @@ if (require.main === module) {
     'link-complete': {arity: 1, run: completeChatLink},
     prepare: {arity: 2, run: prepare},
     publish: {arity: 2, run: publish},
-    settings: {arity: 2, run: updateSettings},
+    settings: {
+      arity: 2,
+      run: async (conversation, changesJson) => {
+        const parsed = parseSettingsChangesWithMeta(changesJson);
+        const result = await updateSettings(conversation, changesJson);
+        const changedFields = Object.keys(parsed.changes);
+        if (changedFields.length) {
+          try {
+            const {verifyChangedSettings} = require('./settings-check');
+            result.verification = await verifyChangedSettings({conversation, changedFields});
+          } catch {
+            result.verification = {ok: false, needsFix: true, checkedAt: new Date().toISOString(), results: changedFields.map(field => ({field, status: 'failed', message: 'Không kiểm tra được cấu hình sau khi lưu.'}))};
+          }
+        }
+        return result;
+      },
+    },
   };
   if (!Object.hasOwn(operations, action) || args.length !== operations[action].arity || args.some(value => !value)) {
     console.error('Usage: profile-sync.js status CONVERSATION | set USERNAME CONVERSATION | prepare CONVERSATION RUN_DIR | publish CONVERSATION JSON | settings CONVERSATION JSON | link-request CONVERSATION PROFILE CHAT_URL_OR_OPENCODE_ID | link-approve CONVERSATION CODE CHAT_URL_OR_OPENCODE_ID read-and-publish | link-complete CONVERSATION');

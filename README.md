@@ -2,7 +2,7 @@
 
 OpenCode skill for measuring Facebook Fanpage Reels and publishing OnePublish stories.
 
-Version 1.122.
+Version 1.123.
 
 ## Install
 
@@ -19,7 +19,7 @@ Requires Node.js 18+ (no npm install; standard library only), OpenCode, and Mate
 
 Apply the skill (`@fb-tool`). It runs `node scripts/bootstrap.js` automatically: checks Node, installs/refreshes the 7 slash commands (global, project fallback), probes `https://fbtool.site/`, and configures optional `matelogin-mcp` in `~/.config/opencode/opencode.json` if MateLogin is installed (`MATELOGIN_PATH` overrides detection). Re-running is idempotent.
 
-Then supply profile data once per conversation: `/set-username` and `/setting` (`apiweb`, `excel`, `keyproxy`, `folder_video`, `sheet_webhook`, `sheet_secret`). Settings are stored on fbtool.site; each chat keeps its own `profile-binding.json`. Bare `/setting` opens a local masked form for secret fields, saves directly to fbtool.site, shows success/failure on the form, auto-closes, and posts the result automatically in chat; `sheet_secret: auto` includes the one-time secret + Apps Script instructions and file. `folder_video` is a local path and must match the current machine.
+Then supply profile data once per conversation: `/set-username` and `/setting` (`apiweb`, `excel`, `keyproxy`, `folder_video`, `sheet_webhook`, `sheet_secret`). Settings are stored on fbtool.site; each chat keeps its own `profile-binding.json`. Bare `/setting` opens a local masked form for secret fields, saves directly to fbtool.site, live-verifies every changed field (Story token, Sheet tabs/columns, CloudSale key, video folder, Apps Script webhook/secret) with per-field OK/fix reasons on the form and in chat, auto-closes, and posts the result automatically in chat; `sheet_secret: auto` includes the one-time secret + Apps Script instructions and file. `folder_video` is a local path and must match the current machine.
 
 Browser/CDP/DOM drift: each slash workflow reads machine-local notes from `scripts/local-overrides.js notes <workflow>`. If the browser UI/DOM/CDP changes and breaks a workflow, the skill adapts only through the machine-local non-git override store (notes, literal runtime patches, or `files/` replacements) per [references/local-adaptation.md](references/local-adaptation.md); slash usage and structure stay unchanged and tracked files are never edited for a local fix.
 

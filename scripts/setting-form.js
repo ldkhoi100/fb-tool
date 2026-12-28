@@ -7,6 +7,7 @@ const http = require('node:http');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const {updateSettings} = require('./profile-sync');
+const {verifyChangedSettings} = require('./settings-check');
 
 const READY_FILE = 'setting-form-ready.json';
 const RESULT_FILE = 'setting-form-result.json';
@@ -80,6 +81,7 @@ function resultBase(ok, outcome, message, extra = {}) {
     secretAction: extra.secretAction || null,
     generatedSheetSecret: extra.generatedSheetSecret || null,
     scriptFile: extra.scriptFile || null,
+    verification: extra.verification || null,
     completedAt: new Date().toISOString(),
   };
 }
@@ -127,6 +129,15 @@ function savedResult(conversation, changes, saved) {
 
 function completionSummary(result, resultFile = null) {
   const safe = result && typeof result === 'object' ? result : {};
+  const verification = safe.verification && typeof safe.verification === 'object'
+    ? {
+        ok: Boolean(safe.verification.ok),
+        needsFix: Boolean(safe.verification.needsFix),
+        results: Array.isArray(safe.verification.results)
+          ? safe.verification.results.map(item => ({field: String(item.field || ''), status: String(item.status || 'skipped'), message: String(item.message || '')}))
+          : [],
+      }
+    : null;
   return {
     ok: Boolean(safe.ok),
     outcome: typeof safe.outcome === 'string' ? safe.outcome : 'failed',
@@ -136,6 +147,7 @@ function completionSummary(result, resultFile = null) {
     secretAction: safe.secretAction || null,
     scriptFile: safe.scriptFile || null,
     hasGeneratedSecret: Boolean(safe.generatedSheetSecret),
+    verification,
     resultFile: resultFile || null,
   };
 }
@@ -184,6 +196,7 @@ function sendHtml(res, status, html) {
 async function startSettingForm({
   conversation,
   updateSettingsImpl = updateSettings,
+  verifySettingsImpl = verifyChangedSettings,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   successDisplayMs = 3000,
   failureDisplayMs = 5000,
@@ -257,7 +270,12 @@ async function startSettingForm({
             try {
               const saved = await updateSettingsImpl(conversationDir, JSON.stringify(normalized.changes));
               result = savedResult(conversationDir, normalized.changes, saved);
-              displayMs = successDisplayMs;
+              try {
+                result.verification = await verifySettingsImpl({conversation: conversationDir, changedFields: result.changedFields});
+              } catch {
+                result.verification = {ok: false, needsFix: true, checkedAt: new Date().toISOString(), results: result.changedFields.map(field => ({field, status: 'failed', message: 'Không kiểm tra được cấu hình sau khi lưu.'}))};
+              }
+              displayMs = result.verification && result.verification.needsFix ? failureDisplayMs : successDisplayMs;
             } catch (error) {
               const friendly = friendlySettingError(error);
               result = failureResult(friendly.message, friendly.field, String(error && error.message || error));
@@ -273,6 +291,11 @@ async function startSettingForm({
           field: result.field || null,
           changedFields: result.changedFields || [],
           autoSecretCreated: result.outcome === 'saved' && result.secretAction === 'auto' && !!result.generatedSheetSecret,
+          verification: result.verification ? {
+            ok: Boolean(result.verification.ok),
+            needsFix: Boolean(result.verification.needsFix),
+            results: (result.verification.results || []).map(item => ({field: String(item.field || ''), status: String(item.status || 'skipped'), message: String(item.message || '')})),
+          } : null,
           closeAfterMs: displayMs,
         };
         if (locked) { sendJson(res, 409, {ok: false, message: 'Phiên nhập đã kết thúc.'}); return; }

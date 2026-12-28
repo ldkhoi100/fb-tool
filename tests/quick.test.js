@@ -740,6 +740,8 @@ test('setting form renders password-masked secret fields without leaking stored 
   assert.match(html, /https:\/\/docs\.google\.com\/spreadsheets\/d\/example-sheet/);
   assert.match(html, /window\.close\(\)/);
   assert.match(html, /\/api\/save/);
+  assert.match(html, /id="result-checks"/);
+  assert.match(html, /verification/);
   assert.equal(validateSettingValue('excel', 'not-a-sheet'), 'Link Google Sheets phải bắt đầu bằng https://docs.google.com/spreadsheets/d/.');
   assert.equal(validateSettingValue('sheet_secret', 'auto'), '');
   assert.equal(validateSettingValue('sheet_webhook', 'https://script.google.com/macros/s/demo/exec'), '');
@@ -762,13 +764,16 @@ test('setting form renders password-masked secret fields without leaking stored 
   assert.match(doc, /setting-form-ready\.json/);
   assert.match(doc, /hasGeneratedSecret: false/);
   assert.match(doc, /run the cleanup shell step and tab close in parallel/i);
+  assert.match(doc, /settings-check\.js/);
   const {completionSummary} = require('../scripts/setting-form');
-  const summary = completionSummary({ok: true, outcome: 'saved', message: 'Đã lưu', changedFields: ['sheet_secret'], secretAction: 'auto', generatedSheetSecret: 'GEN_SECRET_SHOULD_NOT_PRINT', scriptFile: '/secret-file.gs'}, 'C:\\tmp\\result.json');
+  const summary = completionSummary({ok: true, outcome: 'saved', message: 'Đã lưu', changedFields: ['sheet_secret'], secretAction: 'auto', generatedSheetSecret: 'GEN_SECRET_SHOULD_NOT_PRINT', scriptFile: '/secret-file.gs', verification: {ok: false, needsFix: true, results: [{field: 'sheet_secret', status: 'failed', message: 'Secret không khớp.'}]}}, 'C:\\tmp\\result.json');
   assert.equal(summary.hasGeneratedSecret, true);
   assert.equal(JSON.stringify(summary).includes('GEN_SECRET_SHOULD_NOT_PRINT'), false);
   assert.equal(summary.scriptFile, '/secret-file.gs');
   assert.equal(summary.resultFile, 'C:\\tmp\\result.json');
   assert.deepEqual(summary.changedFields, ['sheet_secret']);
+  assert.equal(summary.verification.needsFix, true);
+  assert.equal(summary.verification.results[0].status, 'failed');
 });
 
 test('setting form local server saves auto secret without sending it to HTML and returns it for chat', async t => {
@@ -784,7 +789,8 @@ test('setting form local server saves auto secret without sending it to HTML and
     }
     return {profile: 'test1', status: 'settings_saved', settings: {apiweb: '1|ne********masked', excel: 'https://docs.google.com/spreadsheets/d/new'}, generated: {sheet_secret: 'GEN_SECRET_1234567890'}, scriptFile: path.join(directory, 'apps-script-webhook.gs')};
   };
-  const session = await startSettingForm({conversation: directory, updateSettingsImpl, successDisplayMs: 5, failureDisplayMs: 5, timeoutMs: 5000});
+  const verifySettingsImpl = async ({changedFields}) => ({ok: true, needsFix: false, checkedAt: new Date().toISOString(), results: changedFields.map(field => ({field, status: 'ok', message: 'Đã kiểm tra hoạt động.'}))});
+  const session = await startSettingForm({conversation: directory, updateSettingsImpl, verifySettingsImpl, successDisplayMs: 5, failureDisplayMs: 5, timeoutMs: 5000});
   const page = await fetch(session.url);
   assert.equal(page.status, 200);
   const html = await page.text();
@@ -797,6 +803,9 @@ test('setting form local server saves auto secret without sending it to HTML and
   const body = await response.json();
   assert.equal(body.ok, true);
   assert.equal(body.autoSecretCreated, true);
+  assert.equal(body.verification.ok, true);
+  assert.equal(body.verification.needsFix, false);
+  assert.equal(body.verification.results.length, 3);
   assert.deepEqual(body.changedFields, ['apiweb', 'excel', 'sheet_secret']);
   assert.equal(JSON.stringify(body).includes('GEN_SECRET_1234567890'), false);
   assert.equal(JSON.stringify(body).includes('new-secret-token'), false);
@@ -806,6 +815,7 @@ test('setting form local server saves auto secret without sending it to HTML and
   assert.equal(result.secretAction, 'auto');
   assert.equal(result.generatedSheetSecret, 'GEN_SECRET_1234567890');
   assert.equal(result.scriptFile, path.join(directory, 'apps-script-webhook.gs'));
+  assert.equal(result.verification.needsFix, false);
   assert.equal(JSON.stringify(result).includes('new-secret-token'), false);
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[1], {apiweb: 'new-secret-token', excel: 'https://docs.google.com/spreadsheets/d/new', sheet_secret: 'auto'});
@@ -842,6 +852,82 @@ test('setting form local server reports validation failure and cancel outcomes',
   assert.equal(cancelResult.ok, false);
   assert.equal(cancelResult.outcome, 'cancelled');
   assert.match(cancelResult.message, /huỷ/i);
+});
+
+test('settings check verifies entered fields and returns clear Vietnamese fix messages', async t => {
+  const {verifySettings, verifyChangedSettings} = require('../scripts/settings-check');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-settings-check-'));
+  t.after(() => fs.rmSync(directory, {recursive: true, force: true}));
+  fs.writeFileSync(path.join(directory, '210.mp4'), '');
+  const csvVia = 'STT,Status,Id Story,Id page,Name page,Link page,Via\n54,Đang làm,210,1,Page A,https://www.facebook.com/profile.php?id=1,Nicole Mendez\n';
+  const csvStory = 'STT,Title Facebook,Full story,Prompt image,Link Mới,FULL TITLE\n210,Title,https://docs.google.com/document/d/1,Prompt,Link,Full title\n';
+  const makeResponse = (status, body, contentType) => ({status, ok: status >= 200 && status < 300, text: async () => typeof body === 'string' ? body : JSON.stringify(body)});
+  const goodFetch = async url => {
+    if (String(url).includes('/api/me')) return makeResponse(200, {name: 'Administrator'});
+    if (String(url).includes('cloudsale.vn')) return makeResponse(200, {data: []});
+    if (String(url).includes('sheet=Via')) return makeResponse(200, csvVia);
+    if (String(url).includes('sheet=Story')) return makeResponse(200, csvStory);
+    throw new Error('unexpected ' + url);
+  };
+  const settings = {
+    apiweb: 'good-token-12345', excel: 'https://docs.google.com/spreadsheets/d/sheet1/edit', keyproxy: 'cloudsale-key-12345',
+    folder_video: directory, sheet_webhook: 'https://script.google.com/macros/s/demo/exec', sheet_secret: 'sheet-secret-12345',
+  };
+  const good = await verifySettings(settings, ['apiweb', 'excel', 'keyproxy', 'folder_video', 'sheet_webhook', 'sheet_secret'], {
+    fetchImpl: goodFetch,
+    pingImpl: async () => ({ok: true, sheet: 'Via', rows: 89}),
+  });
+  assert.equal(good.ok, true);
+  assert.equal(good.needsFix, false);
+  assert.deepEqual(good.results.map(item => item.status), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok']);
+  assert.match(good.results[3].message, /1 video/);
+
+  const badFetch = async url => {
+    if (String(url).includes('/api/me')) return makeResponse(401, {error: 'invalid'});
+    if (String(url).includes('cloudsale.vn')) return makeResponse(403, {error: 'denied'});
+    if (String(url).includes('sheet=Via')) return makeResponse(200, 'STT,Status\n1,Đang làm\n');
+    if (String(url).includes('sheet=Story')) return makeResponse(200, 'STT,Title\n1,Title\n');
+    throw new Error('network');
+  };
+  const bad = await verifySettings({...settings, folder_video: path.join(directory, 'missing')}, ['apiweb', 'excel', 'keyproxy', 'folder_video', 'sheet_webhook'], {
+    fetchImpl: badFetch,
+    pingImpl: async () => { throw new Error('Apps Script webhook rejected sheet_secret (unauthorized).'); },
+  });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.needsFix, true);
+  assert.deepEqual(bad.results.map(item => item.status), ['failed', 'failed', 'failed', 'failed', 'failed']);
+  assert.match(bad.results[0].message, /Token OnePublish không hợp lệ/);
+  assert.match(bad.results[1].message, /thiếu cột bắt buộc/);
+  assert.match(bad.results[2].message, /Khóa CloudSale không hợp lệ/);
+  assert.match(bad.results[3].message, /không tồn tại/);
+  assert.match(bad.results[4].message, /Secret Apps Script không khớp/);
+  assert.equal(JSON.stringify(bad).includes('good-token-12345'), false);
+  assert.equal(JSON.stringify(bad).includes('cloudsale-key-12345'), false);
+  assert.equal(JSON.stringify(bad).includes('sheet-secret-12345'), false);
+
+  const emptyDir = path.join(directory, 'empty');
+  fs.mkdirSync(emptyDir);
+  const emptyFolder = await verifySettings({...settings, folder_video: emptyDir}, ['folder_video'], {fetchImpl: goodFetch});
+  assert.equal(emptyFolder.results[0].status, 'warn');
+  assert.equal(emptyFolder.needsFix, true);
+  const cleared = await verifySettings({}, ['excel'], {fetchImpl: goodFetch});
+  assert.equal(cleared.results[0].status, 'skipped');
+  assert.equal(cleared.ok, true);
+
+  let revealUsed = false;
+  const loaded = await verifyChangedSettings({
+    conversation: directory,
+    changedFields: ['apiweb'],
+    updateSettingsImpl: async (conversation, changes, options) => {
+      assert.equal(changes, '{}');
+      assert.equal(options.reveal, true);
+      revealUsed = true;
+      return {settings: {apiweb: 'good-token-12345'}};
+    },
+    fetchImpl: goodFetch,
+  });
+  assert.equal(revealUsed, true);
+  assert.equal(loaded.ok, true);
 });
 
 test('facebook permission bootstrap saves allow decisions for Facebook origins in OpenCode state db', t => {
