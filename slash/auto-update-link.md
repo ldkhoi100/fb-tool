@@ -18,7 +18,7 @@ Apply `../references/browser-tabs.md` before work, during retry/replacement, and
 
 ## Throughput
 
-Process `linkMaxWorkers` Reels concurrently, never above `maxPageWorkers`. A worker that has a final result for one Reel takes the next stored `☣️` immediately; there is no batch barrier and no preloading of a second Reel on the same tab.
+Process up to `maxPageWorkers` (3) Reels concurrently using the shared `maxPageWorkers` ceiling; there is no separate link worker setting. A worker that has a final result for one Reel takes the next stored `☣️` immediately; there is no batch barrier and no preloading of a second Reel on the same tab.
 
 Perform exactly one navigation per Reel, then keep every further action on that tab. Replace fixed sleeps with condition polling at `uiPollIntervalMs` until the expected UI appears, bounded by `commentRenderTimeoutMs`, and wait `linkActionPauseMs` before a click, key press, sort, expansion or the next Reel navigation. Combine Reel identity, panel state and the currently displayed comment batch into one direct-function read per poll. Do not re-navigate a Reel to wait for comments, do not reread a resolved Reel, and do not run a rapid reload loop.
 

@@ -1,7 +1,6 @@
 {
   "reelsPerPage": 5,
   "maxPageWorkers": 3,
-  "linkMaxWorkers": 4,
   "reelCardScanLimit": 12,
   "retryLimit": 1,
   "minimalScrollLimit": 1,

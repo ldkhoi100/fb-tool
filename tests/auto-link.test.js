@@ -331,7 +331,7 @@ const referenceCandidate = {
   reelUrl: 'https://www.facebook.com/reel/1760781692287194'
 };
 const linkTestRules = {
-  linkMaxWorkers: 2, maxPageWorkers: 2, uiPollIntervalMs: 10, commentRenderTimeoutMs: 250,
+  maxPageWorkers: 2, uiPollIntervalMs: 10, commentRenderTimeoutMs: 250,
   linkActionPauseMs: 300, linkBlockBackoffMs: 0, linkRunnerBatchReels: 8
 };
 
