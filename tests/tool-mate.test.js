@@ -254,7 +254,46 @@ test('tool-mate post-reel description keeps CTA and every dialogue line inside t
   const short = buildPostReelDescription('PART 1:\n\nShort paragraph.\n\n“Short dialogue.”\n\n**…FULL STORY IN THE COMMENT 👇👇👇**\n\nPART 2:\n\nOther.');
   assert.equal(short.trimmed, false);
   assert.equal(short.description, 'Short paragraph.\n\n“Short dialogue.”\n\n**…FULL STORY IN THE COMMENT 👇👇👇**');
-  assert.throws(() => buildPostReelDescription('PART 1:\n\n' + Array(160).fill('“Too much dialogue sentence.”').join('\n\n') + '\n\n' + cta), /DESCRIPTION_TOO_LONG|exceeds/);
+  const overflow = buildPostReelDescription('PART 1:\n\n' + Array(160).fill('“Too much dialogue sentence.”').join('\n\n') + '\n\n' + cta);
+  assert.ok(overflow.trimmed);
+  assert.ok(overflow.used <= 2450);
+  assert.ok(fbUiLength(overflow.description) <= 2450);
+  assert.ok(overflow.description.startsWith('“Too much dialogue sentence.”'));
+  assert.ok(overflow.description.endsWith(cta));
+  assert.ok(overflow.dialogueKept < 160 && overflow.dialogueKept > 0);
+});
+
+test('tool-mate post-reel description auto-fits under 2450 with colon-less PART 2 and single-newline paragraphs', () => {
+  const cta = '🔥 PART 2 IS READY! The story is far from over… and what happens next might surprise you! 😱❤️\nStill following along? Drop a ❤️ or comment “YES” below if you’re excited to see what happens next! 👇🔥';
+  const part1Lines = [
+    'PART 1',
+    'Opening narrative line that sets up the whole story in a single-newline formatted cell.',
+    '“I filed,” he said.',
+    '“For divorce?”',
+    'He had never told me what the paperwork really meant for our family or for the house.',
+    '“Yes. Do not make this difficult.”',
+    'I looked at him across the table and remembered every promise he had made.',
+    '“Then I want it enforced exactly as written.”',
+  ];
+  const title = part1Lines.join('\n') + '\n\n' + cta + '\n\nPART 2\nThe hidden second part must never be copied into the description.';
+  const built = buildPostReelDescription(title);
+  assert.ok(built.used <= 2450);
+  assert.ok(fbUiLength(built.description) <= 2450);
+  assert.ok(built.description.endsWith(cta));
+  assert.equal(built.description.includes('hidden second part'), false);
+  assert.equal(built.description.includes('PART 2\nThe hidden'), false);
+  assert.ok(built.description.includes('“I filed,” he said.'));
+  assert.ok(built.description.includes('“Then I want it enforced exactly as written.”'));
+  const shortColonless = buildPostReelDescription('PART 1\n\nOpening line.\n\n“Short dialogue.”\n\n' + cta + '\n\nPart 2\n\nHidden.');
+  assert.equal(shortColonless.description, 'Opening line.\n\n“Short dialogue.”\n\n' + cta);
+  const longPartOne = buildPostReelDescription('PART 1\n\n' + Array(120).fill('“Too much dialogue sentence.”').join('\n') + '\n\nPART 2\n\nHidden.');
+  assert.ok(longPartOne.trimmed);
+  assert.ok(longPartOne.used <= 2450);
+  assert.ok(fbUiLength(longPartOne.description) <= 2450);
+  assert.ok(longPartOne.dialogueKept < 120 && longPartOne.dialogueKept > 0);
+  const hugeCta = buildPostReelDescription('PART 1\n\nShort opening.\n\n“Hi.”\n\n🔥 PART 2 IS READY! ' + 'Very long call to action sentence. '.repeat(120));
+  assert.ok(hugeCta.used <= 2450);
+  assert.ok(fbUiLength(hugeCta.description) <= 2450);
 });
 
 test('tool-mate post-reel Via matching is relative, diacritic-insensitive and prefers exact matches', () => {

@@ -20,7 +20,7 @@ const STORY_REQUIRED = ['STT', 'Link Mới', 'FULL TITLE'];
 const POST_VIA_COLUMNS = ['STT', 'Status', 'Id Story', 'Id page', 'Name page', 'Link page', 'Via', 'Note'];
 const POST_STORY_REQUIRED = ['STT', 'Title Facebook'];
 const VIDEO_EXT = /\.(?:mp4|mov|mkv|webm|m4v|avi)$/i;
-const POST_UI_LIMIT = 2500;
+const POST_UI_LIMIT = 2450;
 const POST_STATUS_DONE = 'Đang làm';
 const PLAN_FILE = 'tool-mate-plan.json';
 const RESULT_FILE = 'tool-mate-result.json';
@@ -100,65 +100,158 @@ function fbUiLength(text) {
   return value.length + (value.match(/\n/g) || []).length;
 }
 
+const POST_CTA_PATTERN = /PART\s*2\s*IS\s*READY|FULL\s+STORY\s+IN\s+THE\s+COMMENT|PART\s*2\s*READY/i;
+const PART2_LINE = /(?:^|\n)[ \t]*(?:\*\*)?PART[ \t]*2(?![ \t]*(?:IS[ \t]+)?READY\b)(?:\*\*)?[ \t]*(?=[:\-–—.]|\n|$)/i;
+const SENTENCE_END = /[.!?…]/;
+const CLOSING_MARKS = /["”’')\]»]/;
+
 function splitTitleFacebook(titleFacebook) {
   const raw = String(titleFacebook == null ? '' : titleFacebook).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const part2 = /(?:^|\n)[ \t]*PART\s*2[ \t]*[:\-–—]/i.exec(raw);
+  const part2 = PART2_LINE.exec(raw);
   const cut = part2 ? part2.index + (part2[0].startsWith('\n') ? 1 : 0) : raw.length;
   const body = raw.slice(0, cut).replace(/^\s*PART\s*1\s*[:\-–—]?\s*/i, '').trim();
-  const blocks = body.split(/\n[ \t]*\n/).map(block => block.trim()).filter(Boolean);
+  const lines = body.split('\n');
+  let ctaStart = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (POST_CTA_PATTERN.test(lines[i])) { ctaStart = i; break; }
+  }
   let cta = '';
-  if (blocks.length) {
-    const last = blocks[blocks.length - 1];
-    if (/PART\s*2\s*IS\s*READY|FULL\s+STORY\s+IN\s+THE\s+COMMENT|PART\s*2\s*READY/i.test(last)) cta = blocks.pop();
+  let contentText = body;
+  if (ctaStart >= 0) {
+    cta = lines.slice(ctaStart).join('\n').trim();
+    contentText = lines.slice(0, ctaStart).join('\n').trim();
+  }
+  let blocks = contentText.split(/\n[ \t]*\n/).map(block => block.trim()).filter(Boolean);
+  if (blocks.length === 1 && blocks[0].includes('\n')) {
+    blocks = blocks[0].split(/\n+/).map(block => block.trim()).filter(Boolean);
   }
   return {blocks, cta};
 }
 
 const isDialogueBlock = block => /[“”"«»]/.test(block);
 
+function truncateTextToBudget(text, budget) {
+  const value = String(text == null ? '' : text);
+  if (budget <= 0) return '';
+  if (fbUiLength(value) <= budget) return value;
+  const ellipsis = '…';
+  const canEllipsis = fbUiLength(ellipsis) <= budget;
+  const limit = canEllipsis ? budget - fbUiLength(ellipsis) : budget;
+  const cuts = new Set();
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i];
+    if (ch === '\n') {
+      cuts.add(i);
+    } else if (SENTENCE_END.test(ch)) {
+      let j = i + 1;
+      while (j < value.length && CLOSING_MARKS.test(value[j])) j++;
+      if (j >= value.length || /\s/.test(value[j])) cuts.add(j);
+    }
+  }
+  let best = null;
+  for (const end of cuts) {
+    if (end <= 0) continue;
+    const candidate = value.slice(0, end).replace(/\s+$/, '');
+    if (!candidate) continue;
+    if (fbUiLength(candidate) <= limit && (!best || end > best.end)) best = {end, candidate};
+  }
+  if (best) return best.candidate + (canEllipsis ? ellipsis : '');
+  let lo = 0;
+  let hi = value.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const candidate = value.slice(0, mid).replace(/\s+$/, '');
+    if (fbUiLength(candidate) <= limit) lo = mid; else hi = mid - 1;
+  }
+  let prefix = value.slice(0, lo);
+  const lastSpace = Math.max(prefix.lastIndexOf(' '), prefix.lastIndexOf('\n'));
+  if (lastSpace > prefix.length * 0.6) prefix = prefix.slice(0, lastSpace);
+  prefix = prefix.replace(/[\s,.;:!?–—-]+$/, '');
+  if (!prefix) return '';
+  return prefix + (canEllipsis && fbUiLength(prefix + ellipsis) <= budget ? ellipsis : '');
+}
+
 function buildPostReelDescription(titleFacebook, limit = POST_UI_LIMIT) {
   const {blocks, cta} = splitTitleFacebook(titleFacebook);
   const fail = (code, message) => Object.assign(new Error(message), {code});
   if (!blocks.length && !cta) throw fail('DESCRIPTION_EMPTY', 'Title Facebook has no Part 1 content for post-reel');
-  const ctaCost = cta ? fbUiLength(cta) : 0;
+  let ctaText = cta || '';
+  if (ctaText && fbUiLength(ctaText) > limit) ctaText = truncateTextToBudget(ctaText, limit);
+  const ctaCost = ctaText ? fbUiLength(ctaText) : 0;
   const budget = limit - ctaCost;
-  if (budget <= 0) throw fail('DESCRIPTION_TOO_LONG', 'CTA alone exceeds ' + limit + ' characters');
+  if (budget <= 0) {
+    return {
+      description: ctaText,
+      used: fbUiLength(ctaText),
+      limit,
+      cta: ctaText,
+      selectedCount: 0,
+      totalBlocks: blocks.length,
+      dialogueKept: 0,
+      trimmed: true,
+    };
+  }
   const items = blocks.map((text, index) => ({text, index, cost: fbUiLength(text) + 4, required: isDialogueBlock(text)}));
-  const requiredItems = items.filter(item => item.required);
-  const requiredCost = requiredItems.reduce((sum, item) => sum + item.cost, 0);
-  if (requiredCost > budget) throw fail('DESCRIPTION_TOO_LONG', 'Dialogue plus CTA exceeds ' + limit + ' characters');
-  const requiredIndexes = new Set(requiredItems.map(item => item.index));
-  let remaining = budget - requiredCost;
-  const narrative = items.filter(item => !item.required).map(item => {
-    let score = 1;
+  const priorityScore = item => {
+    let score = 0;
     if (item.index === 0) score += 1000;
     if (item.index === items.length - 1) score += 800;
-    if (requiredIndexes.has(item.index + 1)) score += 400;
-    if (requiredIndexes.has(item.index - 1)) score += 250;
-    return {...item, score};
-  }).sort((left, right) => right.score - left.score || left.index - right.index);
-  const selected = new Set(requiredIndexes);
-  for (const candidate of narrative) {
-    if (candidate.cost <= remaining) {
-      selected.add(candidate.index);
-      remaining -= candidate.cost;
+    if (item.required) score += 600;
+    if (items[item.index - 1]?.required) score += 400;
+    if (items[item.index + 1]?.required) score += 250;
+    return score;
+  };
+  const ranked = items.map(item => ({...item, score: priorityScore(item)}))
+    .sort((left, right) => right.score - left.score || left.index - right.index);
+  const requiredItems = items.filter(item => item.required);
+  const requiredCost = requiredItems.reduce((sum, item) => sum + item.cost, 0);
+  const selected = new Map();
+  let remaining = budget;
+  if (requiredCost <= budget) {
+    for (const item of requiredItems) {
+      selected.set(item.index, item.text);
+      remaining -= item.cost;
+    }
+    for (const candidate of ranked.filter(item => !item.required)) {
+      if (candidate.cost <= remaining) {
+        selected.set(candidate.index, candidate.text);
+        remaining -= candidate.cost;
+      }
+    }
+  } else {
+    for (const candidate of ranked) {
+      if (candidate.cost <= remaining) {
+        selected.set(candidate.index, candidate.text);
+        remaining -= candidate.cost;
+      }
     }
   }
-  const kept = items.filter(item => selected.has(item.index)).map(item => item.text);
-  if (!kept.length) throw fail('DESCRIPTION_TOO_LONG', 'No Part 1 paragraph fits inside ' + limit + ' characters');
-  const doc = kept.join('\n\n');
-  const description = cta ? doc + '\n\n' + cta : doc;
+  let hardTrimmed = ctaText !== (cta || '');
+  if (selected.size === 0) {
+    for (const candidate of ranked) {
+      const text = truncateTextToBudget(candidate.text, Math.max(0, remaining - 4));
+      if (text) {
+        selected.set(candidate.index, text);
+        hardTrimmed = true;
+        break;
+      }
+    }
+  }
+  const kept = items.filter(item => selected.has(item.index)).map(item => ({...item, text: selected.get(item.index)}));
+  if (!kept.length) throw fail('DESCRIPTION_EMPTY', 'Title Facebook has no Part 1 content that fits ' + limit + ' characters');
+  const doc = kept.map(item => item.text).join('\n\n');
+  const description = ctaText ? doc + '\n\n' + ctaText : doc;
   const used = fbUiLength(description);
   if (used > limit) throw fail('DESCRIPTION_TOO_LONG', 'Description length ' + used + ' exceeds ' + limit);
   return {
     description,
     used,
     limit,
-    cta,
+    cta: ctaText,
     selectedCount: kept.length,
     totalBlocks: items.length,
-    dialogueKept: requiredItems.length,
-    trimmed: selected.size < items.length,
+    dialogueKept: kept.filter(item => item.required).length,
+    trimmed: selected.size < items.length || hardTrimmed,
   };
 }
 
