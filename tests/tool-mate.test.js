@@ -925,8 +925,8 @@ test('tool-mate post-reel uses human-like pacing before actions, final review an
   const rules = require('../config/rules.json');
   assert.equal(rules.postActionPauseMinMs, 900);
   assert.equal(rules.postActionPauseMaxMs, 2400);
-  assert.equal(rules.postFinalReviewMinMs, 1800);
-  assert.equal(rules.postFinalReviewMaxMs, 4500);
+  assert.equal(rules.postFinalReviewMinMs, 7000);
+  assert.equal(rules.postFinalReviewMaxMs, 10000);
   assert.equal(rules.postPageCooldownMinMs, 30000);
   assert.equal(rules.postPageCooldownMaxMs, 60000);
   assert.equal(rules.postTypeChunkChars, undefined);
