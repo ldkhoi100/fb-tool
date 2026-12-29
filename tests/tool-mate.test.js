@@ -788,6 +788,44 @@ test('tool-mate post-reel uses human-like pacing before actions, final review an
   assert.match(doc, /Do not remove or shorten these waits/);
 });
 
+test('tool-mate reup-reel uses human-like pacing before actions, final review and page cooldown', () => {
+  const rules = require('../config/rules.json');
+  assert.equal(rules.reupActionPauseMinMs, 900);
+  assert.equal(rules.reupActionPauseMaxMs, 2400);
+  assert.equal(rules.reupFinalReviewMinMs, 1500);
+  assert.equal(rules.reupFinalReviewMaxMs, 4000);
+  assert.equal(rules.reupPageCooldownMinMs, 10000);
+  assert.equal(rules.reupPageCooldownMaxMs, 20000);
+  assert.equal(rules.reupViaWarmupMinMs, undefined);
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  const reup = source.slice(source.indexOf('async function runReupFlow('), source.indexOf('async function reupToolMate('));
+  assert.match(reup, /RULES\.reupActionPauseMinMs/);
+  assert.match(reup, /RULES\.reupFinalReviewMinMs/);
+  assert.match(reup, /RULES\.reupPageCooldownMinMs/);
+  assert.match(reup, /const pauseAction = \(\) => sleep\(randomBetween\(pacing\.actionMinMs, pacing\.actionMaxMs\)\);/);
+  assert.match(reup, /const pauseFinalReview = \(\) => sleep\(randomBetween\(pacing\.finalMinMs, pacing\.finalMaxMs\)\);/);
+  assert.match(reup, /const pausePageCooldown = \(\) => sleep\(randomBetween\(pacing\.pageMinMs, pacing\.pageMaxMs\)\);/);
+  assert.match(reup, /await pauseAction\(\);\s*\n\s*const hit = await waitStage\(name,/);
+  assert.match(reup, /await pauseAction\(\);\s*\n\s*const field = await waitStage\('publish caption field '/);
+  assert.match(reup, /await pauseAction\(\);\s*\n\s*await clickPoint\(menuBtn\.x, menuBtn\.y\);/);
+  assert.match(reup, /await pauseFinalReview\(\);\s*\n\s*let readyBtn = null;/);
+  assert.match(reup, /candidate && !candidate\.disabled && candidate\.clickable/);
+  assert.match(reup, /clickable: !dimmed && r\.width > 0 && r\.height > 0 && hittable/);
+  assert.match(reup, /await client\.call\('Input\.insertText', \{text: caption\}\);/);
+  assert.match(reup, /await pausePageCooldown\(\);/);
+  assert.doesNotMatch(reup, /splitDescriptionChunks/);
+  assert.doesNotMatch(reup, /Warmup/i);
+  const actionPauseCount = (reup.match(/await pauseAction\(\);/g) || []).length;
+  assert.ok(actionPauseCount >= 3, 'expected reup action pauses before menu, Next clicks and caption focus');
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
+  assert.match(doc, /reupActionPauseMinMs/);
+  assert.match(doc, /reupFinalReviewMinMs/);
+  assert.match(doc, /reupPageCooldownMinMs/);
+  assert.match(doc, /No Via warm-up/);
+  assert.match(doc, /no chunked typing/);
+  assert.match(doc, /wait random 1\.5–4s, re-check the button is still enabled and clickable/);
+});
+
 test('tool-mate prefers the focused Facebook tab and maps technical errors to plain Vietnamese', () => {
   const pages = [
     {id: 'tab-a', url: 'https://www.facebook.com/reel/111'},

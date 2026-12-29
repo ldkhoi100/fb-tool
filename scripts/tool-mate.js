@@ -2430,6 +2430,17 @@ async function runReupFlow(tasks, port, options = {}) {
   await client.call('Page.enable').catch(() => {});
   await client.call('Page.bringToFront').catch(() => {});
   const fail = (code, message, extra = {}) => Object.assign(new Error(message), {code, ...extra});
+  const pacing = {
+    actionMinMs: Number(RULES.reupActionPauseMinMs),
+    actionMaxMs: Number(RULES.reupActionPauseMaxMs),
+    finalMinMs: Number(RULES.reupFinalReviewMinMs),
+    finalMaxMs: Number(RULES.reupFinalReviewMaxMs),
+    pageMinMs: Number(RULES.reupPageCooldownMinMs),
+    pageMaxMs: Number(RULES.reupPageCooldownMaxMs),
+  };
+  const pauseAction = () => sleep(randomBetween(pacing.actionMinMs, pacing.actionMaxMs));
+  const pauseFinalReview = () => sleep(randomBetween(pacing.finalMinMs, pacing.finalMaxMs));
+  const pausePageCooldown = () => sleep(randomBetween(pacing.pageMinMs, pacing.pageMaxMs));
   const debug = (...args) => {
     if (!process.env.FB_TOOL_REUP_DEBUG) return;
     process.stderr.write('[reup] ' + args.map(arg => typeof arg === 'string' ? arg : JSON.stringify(arg)).join(' ') + '\n');
@@ -2487,12 +2498,14 @@ async function runReupFlow(tasks, port, options = {}) {
       return {ok: true, x: r.x + r.width / 2, y: r.y + r.height / 2};
     })()`);
     if (!hit.ok) return false;
+    await pauseAction();
     await clickPoint(hit.x, hit.y);
     await sleep(180);
     return true;
   };
 
   const clickDialogButton = async (name, scopeSource, labelSource, code, timeoutMs = 15000) => {
+    await pauseAction();
     const hit = await waitStage(name, `(() => { ${VIS}
       const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => ${scopeSource}.test(d.innerText || ''));
       if (!dlg) return {ok: false, reason: 'no_dialog'};
@@ -2731,7 +2744,12 @@ async function runReupFlow(tasks, port, options = {}) {
     const btns = [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).map(e => {
       const r = e.getBoundingClientRect();
       const text = (e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim();
-      return {text, cleanText: clean(text), disabled: e.getAttribute('aria-disabled') === 'true' || e.disabled === true, x: r.x + r.width / 2, y: r.y + r.height / 2};
+      const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
+      const hit = document.elementFromPoint(cx, cy);
+      const style = getComputedStyle(e);
+      const dimmed = style.pointerEvents === 'none' || Number(style.opacity == null ? 1 : style.opacity) < 0.35;
+      const hittable = !!(hit && (hit === e || e.contains(hit) || hit.contains(e)));
+      return {text, cleanText: clean(text), disabled: e.getAttribute('aria-disabled') === 'true' || e.disabled === true, x: cx, y: cy, clickable: !dimmed && r.width > 0 && r.height > 0 && hittable};
     });
     const publishRe = /^(?:publish reels?|publish|dang thuoc phim|xuat ban thuoc phim|dang video ngan|xuat ban video ngan|dang reel|xuat ban reel|dang|xuat ban)$/;
     const bothRe = /^(?:publish both|dang ca hai|xuat ban ca hai|xuat ban ca hai thuoc phim)$/;
@@ -2795,6 +2813,7 @@ async function runReupFlow(tasks, port, options = {}) {
       const match = actual === want || (actual.length >= want.length - 2 && actual.length <= want.length + 4 && actual.includes(want.slice(0, 60)) && actual.includes(want.slice(-60)));
       return {ok: true, tag: el.tagName, match, length: text.length, expectedLength: expected.length};
     })()`;
+    await pauseAction();
     const field = await waitStage('publish caption field ' + task.pageName, locateExpr, 15000, 'REUP_CAPTION_FIELD_NOT_FOUND', 80);
     debug('caption field', task.pageName, field);
     let lastCheck = null;
@@ -2844,6 +2863,7 @@ async function runReupFlow(tasks, port, options = {}) {
         if (attempt > 1) await pressEscape().catch(() => {});
         if (attempt > 1) await sleep(150);
         const menuBtn = await waitStage('row menu button ' + task.pageName, menuButtonExpr, attempt === 1 ? 12000 : 4000, 'REUP_MENU_BUTTON_NOT_FOUND');
+        await pauseAction();
         await clickPoint(menuBtn.x, menuBtn.y);
         try {
           createItem = await waitStage('Create menu item', createMenuExpr, attempt === 1 ? 3000 : 4500, 'REUP_MENU_NOT_FOUND', 50);
@@ -3205,11 +3225,22 @@ async function runReupFlow(tasks, port, options = {}) {
       await sleep(80);
     }
     if (!publishBtn) throw fail('REUP_PUBLISH_BUTTON_NOT_FOUND', 'Enabled publish button not found for ' + task.pageName + ': ' + JSON.stringify(pub && {both: pub.bothBtn, publish: pub.publish}).slice(0, 300));
+    await pauseFinalReview();
+    let readyBtn = null;
+    let lastReadyState = null;
+    const readyDeadline = Date.now() + 15000;
+    while (Date.now() < readyDeadline) {
+      lastReadyState = await readPublishState();
+      const candidate = lastReadyState && lastReadyState.ok ? lastReadyState.publish : null;
+      if (candidate && !candidate.disabled && candidate.clickable) { readyBtn = candidate; break; }
+      await sleep(100);
+    }
+    if (!readyBtn) throw fail('REUP_PUBLISH_BUTTON_NOT_FOUND', 'Publish button not enabled/clickable after final review for ' + task.pageName + ': ' + JSON.stringify(lastReadyState && {both: lastReadyState.bothBtn, publish: lastReadyState.publish}).slice(0, 300));
     await assertPageSafe('before publish ' + task.pageName);
     submission.clicked = true;
 
     const clickAt = Date.now();
-    await clickPoint(publishBtn.x, publishBtn.y);
+    await clickPoint(readyBtn.x, readyBtn.y);
 
     const closeDeadline = clickAt + 180000;
     let closed = false;
@@ -3272,6 +3303,8 @@ async function runReupFlow(tasks, port, options = {}) {
       debug('chosen', task.pageName, chosen, 'selection', {mode: selection.mode, newestSec: selection.newestSec, originalSec: selection.originalSec, cutSec: selection.cutSec, cutRatio: selection.cutRatio});
       const flow = await runOneReel(task, chosen, candidates, submission, selection);
       results.push({ok: true, via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, ...flow});
+      const taskIndex = tasks.indexOf(task);
+      if (taskIndex >= 0 && taskIndex < tasks.length - 1) await pausePageCooldown();
     } catch (error) {
       let code = error.code || 'REUP_ERROR';
       if (!error.code) error.code = code;
