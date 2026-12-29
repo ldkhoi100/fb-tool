@@ -13,6 +13,41 @@ const {csvToObjects, parseCsv} = require('./auto-link-publish');
 const {finalizeState} = require('./finalize-state');
 const {validateState, buildChatSummary} = require('./state-lib');
 const {FACEBOOK_NOTIFICATION_ORIGINS} = require('./facebook-permissions');
+const RULES = Object.freeze(require('../config/rules.json'));
+
+function randomBetween(min, max, rand = Math.random) {
+  const lo = Math.max(0, Number(min) || 0);
+  const hi = Math.max(lo, Number(max) || 0);
+  const value = typeof rand === 'function' ? Number(rand()) : 0.5;
+  const fraction = Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0.5;
+  return Math.round(lo + (hi - lo) * fraction);
+}
+
+function splitDescriptionChunks(text, chunkChars = 160) {
+  const value = String(text == null ? '' : text);
+  const size = Math.max(40, Number(chunkChars) || 160);
+  const chunks = [];
+  let start = 0;
+  while (start < value.length) {
+    let end = Math.min(value.length, start + size);
+    if (end < value.length) {
+      const slice = value.slice(start, end);
+      const paragraph = slice.lastIndexOf('\n\n');
+      const line = slice.lastIndexOf('\n');
+      const sentenceMatch = Math.max(slice.lastIndexOf('. '), slice.lastIndexOf('! '), slice.lastIndexOf('? '), slice.lastIndexOf('… '));
+      const space = slice.lastIndexOf(' ');
+      const minCut = Math.floor(size * 0.4);
+      if (paragraph >= minCut) end = start + paragraph + 2;
+      else if (sentenceMatch >= minCut) end = start + sentenceMatch + 2;
+      else if (line >= minCut) end = start + line + 1;
+      else if (space >= minCut) end = start + space + 1;
+    }
+    if (end <= start) end = Math.min(value.length, start + size);
+    chunks.push(value.slice(start, end));
+    start = end;
+  }
+  return chunks;
+}
 
 const GOOGLE_SHEET = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9_-]+)/;
 const VIA_REQUIRED = ['STT', 'Status', 'Id Story', 'Id page', 'Name page', 'Link page', 'Via', 'Note'];
@@ -1073,6 +1108,22 @@ async function runPostFlow(tasks, port, options = {}) {
   const results = [];
   const errors = [];
   let stopped = null;
+  const pacing = {
+    actionMinMs: Number(RULES.postActionPauseMinMs),
+    actionMaxMs: Number(RULES.postActionPauseMaxMs),
+    finalMinMs: Number(RULES.postFinalReviewMinMs),
+    finalMaxMs: Number(RULES.postFinalReviewMaxMs),
+    typeChunkChars: Number(RULES.postTypeChunkChars) || 160,
+    typeMinMs: Number(RULES.postTypePauseMinMs),
+    typeMaxMs: Number(RULES.postTypePauseMaxMs),
+    pageMinMs: Number(RULES.postPageCooldownMinMs),
+    pageMaxMs: Number(RULES.postPageCooldownMaxMs),
+    viaWarmupMinMs: Number(RULES.postViaWarmupMinMs),
+    viaWarmupMaxMs: Number(RULES.postViaWarmupMaxMs),
+  };
+  const pauseAction = () => sleep(randomBetween(pacing.actionMinMs, pacing.actionMaxMs));
+  const pauseFinalReview = () => sleep(randomBetween(pacing.finalMinMs, pacing.finalMaxMs));
+  const pausePageCooldown = () => sleep(randomBetween(pacing.pageMinMs, pacing.pageMaxMs));
 
   const fail = (code, message) => Object.assign(new Error(message), {code});
   const waitStage = async (name, expression, timeoutMs, code, intervalMs = 60) => {
@@ -1119,6 +1170,7 @@ async function runPostFlow(tasks, port, options = {}) {
     const labelList = Array.isArray(labels) ? labels : [labels];
     const labelText = labelList.join('/');
     await waitStage('enabled ' + labelText + ' ' + task.pageName, `(() => { const s = ${buttonStateExpression(labelList)}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 15000, code);
+    await pauseAction();
     const clicked = await evaluate(`(() => {
       ${VIS}
       const wanted = ${JSON.stringify(labelList)};
@@ -1154,9 +1206,14 @@ async function runPostFlow(tasks, port, options = {}) {
   /* Post button is clicked immediately once enabled; completion is the create-Reel panel disappearing. */
   const fillDescription = async task => {
     await waitStage('description box ' + task.pageName, descriptionStateExpression, 20000, 'DESCRIPTION_BOX_NOT_FOUND');
+    await pauseAction();
     const focused = await evaluate(`(() => { ${VIS} const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim|Describe your reel/i.test(e.getAttribute('aria-label') || '')); if (!el) return false; el.focus(); const sel = window.getSelection(); const r = document.createRange(); r.selectNodeContents(el); sel.removeAllRanges(); sel.addRange(r); return true; })()`);
     if (!focused) throw fail('DESCRIPTION_BOX_NOT_FOUND', 'Description box not found for ' + task.pageName);
-    await client.call('Input.insertText', {text: task.description});
+    const chunks = splitDescriptionChunks(task.description, pacing.typeChunkChars);
+    for (let index = 0; index < chunks.length; index += 1) {
+      await client.call('Input.insertText', {text: chunks[index]});
+      if (index < chunks.length - 1) await sleep(randomBetween(pacing.typeMinMs, pacing.typeMaxMs));
+    }
     const expected = task.description;
     const head = expected.slice(0, 60);
     const tail = expected.slice(-60);
@@ -1272,6 +1329,7 @@ async function runPostFlow(tasks, port, options = {}) {
       if (/dài hơn|2[.,]500|2500|longer than|shorten|too long/i.test(preRejected.message)) throw fail('DESCRIPTION_TOO_LONG', preRejected.message);
       throw fail('PRE_POST_VALIDATION_ERROR', preRejected.message);
     }
+    await pauseFinalReview();
     const clickable = await waitStage('clickable post button ' + task.pageName, postReadyExpr, 15000, 'POST_BUTTON_NOT_READY', 80);
     const finalReject = await preErrorText();
     if (finalReject?.code === 'UPLOAD_REJECTED') throw fail('UPLOAD_REJECTED', finalReject.message);
@@ -1337,6 +1395,7 @@ async function runPostFlow(tasks, port, options = {}) {
   await client.call('Page.navigate', {url: 'https://www.facebook.com/'});
   await waitStage('Facebook home ' + tasks[0].pageName, `(() => ({ok: location.origin === 'https://www.facebook.com' && document.readyState !== 'loading'}))()`, 30000, 'FACEBOOK_HOME_NOT_READY', 150);
   await assertNotCheckpoint('Facebook home');
+  await sleep(randomBetween(pacing.viaWarmupMinMs, pacing.viaWarmupMaxMs));
   const postTask = async (task, submission = {clicked: false}) => {
     try {
       await assertNotCheckpoint('current page');
@@ -1357,6 +1416,7 @@ async function runPostFlow(tasks, port, options = {}) {
       await client.call('Page.navigate', {url: 'https://www.facebook.com/reels/create'});
       await waitStage('create reel page ' + task.pageName, `(() => ({ok: document.readyState !== 'loading' && !!document.querySelector('input[type="file"][accept*="video"]') && /Tạo thước phim|Mô tả thước phim|Create reel|Describe your reel|Add video/i.test(document.body.innerText || ''), url:location.href}))()`, 30000, 'CREATE_PAGE_NOT_READY');
       await assertNotCheckpoint('Reels create ' + task.pageName);
+      await pauseAction();
       const inputObject = await client.call('Runtime.evaluate', {expression: `(() => { const inputs = [...document.querySelectorAll('input[type="file"]')]; return inputs.find(e => /video/i.test(e.getAttribute('accept') || '')) || inputs[0] || null; })()`});
       if (!inputObject.result?.objectId) throw fail('UPLOAD_FAILED', 'Video file input not found for ' + task.pageName);
       await client.call('DOM.setFileInputFiles', {files: [task.videoPath], objectId: inputObject.result.objectId});
@@ -1476,7 +1536,12 @@ async function runPostFlow(tasks, port, options = {}) {
         break;
       }
     }
-    if (!finalError) continue;
+    if (!finalError) {
+      const taskIndex = tasks.indexOf(task);
+      const lastResult = results[results.length - 1];
+      if (taskIndex >= 0 && taskIndex < tasks.length - 1 && !lastResult?.dryRun) await pausePageCooldown();
+      continue;
+    }
     if (finalError.code === 'CHECKPOINT') {
       stopped = {reason: 'checkpoint', code: finalError.code, pageName: task.pageName, pageId: task.pageId, via: task.via, message: String(finalError.message || finalError)};
       errors.push({ok: false, code: 'CHECKPOINT', via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, error: String(finalError.message || finalError), attempt: finalAttempt});
@@ -3443,6 +3508,8 @@ module.exports = {
   normalizeNameKey,
   matchViaProfile,
   fbUiLength,
+  randomBetween,
+  splitDescriptionChunks,
   splitTitleFacebook,
   buildPostReelDescription,
   parseViaCsvRows,
