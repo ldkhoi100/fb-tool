@@ -31,6 +31,7 @@ const POST_STORY_REQUIRED = ['STT', 'Title Facebook'];
 const VIDEO_EXT = /\.(?:mp4|mov|mkv|webm|m4v|avi)$/i;
 const POST_UI_LIMIT = 2450;
 const POST_STATUS_DONE = 'Đang làm';
+const VIA_STATUS_SUSPENDED = 'Ngưng';
 const PLAN_FILE = 'tool-mate-plan.json';
 const RESULT_FILE = 'tool-mate-result.json';
 const FINAL_FILE = 'tool-mate-final.json';
@@ -571,7 +572,7 @@ function mergeReupViaResult(existing, raw, plan, selectedVia) {
     planId: plan.planId,
     taskCount: (plan.tasks || []).length,
     skipped: plan.skipped || [],
-    arrays: ['noReels'],
+    arrays: ['noReels', 'viaSuspends'],
   });
 }
 
@@ -1578,10 +1579,11 @@ function buildSheetStatusUpdates(results) {
     .map(item => ({sheetRow: item.sheetRow, stt: item.stt, idStory: item.idStory, pageId: item.pageId, pageName: item.pageName, via: item.via, status: POST_STATUS_DONE}));
 }
 
-async function verifyViaStatuses(settings, stts) {
+async function verifyViaStatuses(settings, stts, expectedStatus = POST_STATUS_DONE) {
   const match = GOOGLE_SHEET.exec(settings?.excel || '');
   if (!match) throw new Error('Missing or invalid excel setting');
   const wanted = (stts || []).map(stt => String(stt).trim()).filter(Boolean);
+  const expected = String(expectedStatus == null ? POST_STATUS_DONE : expectedStatus).trim();
   let lastError = null;
   let lastMap = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -1594,7 +1596,7 @@ async function verifyViaStatuses(settings, stts) {
       }
       lastMap = map;
       lastError = null;
-      if (wanted.every(stt => map.get(stt) === POST_STATUS_DONE)) return map;
+      if (wanted.every(stt => map.get(stt) === expected)) return map;
     } catch (error) {
       lastError = error;
     }
@@ -1607,6 +1609,8 @@ async function verifyViaStatuses(settings, stts) {
 async function applySheetStatusUpdates(settings, updates, options = {}) {
   const list = Array.isArray(updates) ? updates : [];
   if (!list.length) return {ok: true, results: [], errors: []};
+  const expectedStatusFor = item => item && item.expectedStatus !== undefined ? String(item.expectedStatus) : (options.expectedStatus !== undefined ? String(options.expectedStatus) : 'Chưa làm');
+  const nextStatusFor = item => item && item.status !== undefined ? String(item.status) : (options.status !== undefined ? String(options.status) : POST_STATUS_DONE);
   const failAll = (code, message) => {
     const results = list.map(item => ({...item, ok: false, code, error: message}));
     return {ok: false, results, errors: results.map(item => ({...item}))};
@@ -1624,7 +1628,7 @@ async function applySheetStatusUpdates(settings, updates, options = {}) {
     body = await callSheetWebhook(credentials.webhook, credentials.secret, {
       action: 'update',
       sheet: 'Via',
-      updates: list.map(item => ({stt: String(item.stt), idStory: String(item.idStory || ''), expectedStatus: 'Chưa làm', status: POST_STATUS_DONE})),
+      updates: list.map(item => ({stt: String(item.stt), idStory: String(item.idStory || ''), expectedStatus: expectedStatusFor(item), status: nextStatusFor(item)})),
     }, options);
   } catch (error) {
     return failAll('SHEET_UPDATE_FAILED', 'Apps Script webhook update failed: ' + (error.message || error));
@@ -1650,7 +1654,7 @@ async function applySheetStatusUpdates(settings, updates, options = {}) {
       const codeMap = {status_mismatch: 'SHEET_UPDATE_STATUS_MISMATCH', row_not_found: 'SHEET_UPDATE_ROW_NOT_FOUND', unauthorized: 'SHEET_UPDATE_UNAUTHORIZED'};
       const code = codeMap[response.error] || 'SHEET_UPDATE_FAILED';
       const message = response.error === 'status_mismatch'
-        ? 'Sheet Status changed (expected Chưa làm, found ' + (trimmed(response.current) || '?') + '); not overwritten'
+        ? 'Sheet Status changed (expected ' + expectedStatusFor(update) + ', found ' + (trimmed(response.current) || '?') + '); not overwritten'
         : response.error === 'row_not_found'
           ? 'STT ' + update.stt + ' not found in the Via sheet'
           : 'Apps Script update failed: ' + (trimmed(response.error) || 'unknown error');
@@ -1659,24 +1663,26 @@ async function applySheetStatusUpdates(settings, updates, options = {}) {
       errors.push({...item});
       continue;
     }
-    results.push({...update, ok: true, verified: false, row: response.row ?? update.sheetRow, status: trimmed(response.status) || POST_STATUS_DONE});
+    results.push({...update, ok: true, verified: false, row: response.row ?? update.sheetRow, status: trimmed(response.status) || nextStatusFor(update)});
   }
   const successful = results.filter(item => item.ok);
   if (successful.length) {
     let statusMap = null;
     let verifyError = null;
+    const verifyValue = options.verifyStatusValue !== undefined ? String(options.verifyStatusValue) : nextStatusFor(successful[0]);
     try {
-      const verify = options.verifyStatuses || (stts => verifyViaStatuses(settings, stts));
+      const verify = options.verifyStatuses || (stts => verifyViaStatuses(settings, stts, verifyValue));
       statusMap = await verify(successful.map(item => item.stt));
     } catch (error) {
       verifyError = error;
     }
     for (const item of successful) {
-      if (verifyError || !(statusMap instanceof Map) || statusMap.get(String(item.stt).trim()) !== POST_STATUS_DONE) {
+      const expectedValue = options.verifyStatusValue !== undefined ? verifyValue : nextStatusFor(item);
+      if (verifyError || !(statusMap instanceof Map) || statusMap.get(String(item.stt).trim()) !== expectedValue) {
         item.ok = false;
         item.verified = false;
         item.code = 'SHEET_UPDATE_VERIFY_FAILED';
-        item.error = verifyError ? 'Could not verify Sheet Status via gviz: ' + (verifyError.message || verifyError) : 'Sheet Status is not Đang làm after webhook update';
+        item.error = verifyError ? 'Could not verify Sheet Status via gviz: ' + (verifyError.message || verifyError) : 'Sheet Status is not ' + expectedValue + ' after webhook update';
         errors.push({...item});
       } else {
         item.verified = true;
@@ -1684,6 +1690,81 @@ async function applySheetStatusUpdates(settings, updates, options = {}) {
     }
   }
   return {ok: errors.length === 0, results, errors};
+}
+
+function suspendSummaryLines(result) {
+  const list = Array.isArray(result?.viaSuspends) ? result.viaSuspends : (result && result.status === VIA_STATUS_SUSPENDED ? [result] : []);
+  const lines = [];
+  for (const item of list) {
+    if (!item) continue;
+    if (item.ok) lines.push(`Đã đổi Status các trang của Via ${item.via || '-'} sang ${VIA_STATUS_SUSPENDED} (${item.updatedCount || 0}/${item.total || 0} trang).`);
+    else lines.push(`Chưa đổi được Status Via ${item.via || '-'} sang ${VIA_STATUS_SUSPENDED}${item.message ? ': ' + tableCell(item.message, 120) : ''}.`);
+  }
+  return lines;
+}
+
+async function fetchViaRows(settings) {
+  const match = GOOGLE_SHEET.exec(settings?.excel || '');
+  if (!match) throw new Error('Missing or invalid excel setting');
+  return csvToObjects(await fetchSheetCsvFresh(match[1], 'Via'));
+}
+
+async function markViaSuspended(settings, viaName, options = {}) {
+  const base = {ok: false, via: String(viaName == null ? '' : viaName).trim(), status: VIA_STATUS_SUSPENDED, total: 0, updatedCount: 0, results: [], errors: []};
+  const wanted = normalizeNameKey(base.via);
+  if (!wanted) return {...base, message: 'Missing Via name'};
+  let rows;
+  try {
+    rows = Array.isArray(options.rows) ? options.rows : await fetchViaRows(settings);
+  } catch (error) {
+    return {...base, message: 'Không đọc được Sheet: ' + (error.message || error)};
+  }
+  const viaRows = rows.filter(row => trimmed(row.STT) && normalizeNameKey(trimmed(row.Via)) === wanted);
+  base.total = viaRows.length;
+  if (!viaRows.length) return {...base, ok: true, message: 'Không tìm thấy trang nào của Via trong Sheet'};
+  const targets = viaRows.filter(row => trimmed(row.Status) !== VIA_STATUS_SUSPENDED);
+  if (!targets.length) return {...base, ok: true, message: 'Tất cả trang của Via đã ở trạng thái ' + VIA_STATUS_SUSPENDED};
+  const updates = targets.map(row => ({stt: trimmed(row.STT), idStory: trimmed(row['Id Story']), expectedStatus: trimmed(row.Status), status: VIA_STATUS_SUSPENDED}));
+  const applied = await applySheetStatusUpdates(settings, updates, {...options, verifyStatusValue: VIA_STATUS_SUSPENDED});
+  const results = applied.results || [];
+  const errors = applied.errors || [];
+  const updatedCount = results.filter(item => item && item.ok && item.verified).length;
+  const ok = Boolean(applied.ok) && errors.length === 0;
+  return {...base, ok, updatedCount, results, errors, message: ok ? 'Đã đổi Status các trang của Via sang ' + VIA_STATUS_SUSPENDED : 'Không đổi được Status một số trang của Via sang ' + VIA_STATUS_SUSPENDED};
+}
+
+async function attachViaSuspendForStop({conversation, raw, selectedVia, updateSettingsImpl = updateSettings, markOptions = {}}) {
+  const hasFailure = Boolean(raw && (raw.stopped || (Array.isArray(raw.errors) && raw.errors.length > 0)));
+  if (!hasFailure) return null;
+  const via = selectedVia || raw.stopped?.via || raw.errors?.[0]?.via || '';
+  const base = {ok: false, via, status: VIA_STATUS_SUSPENDED, total: 0, updatedCount: 0, results: [], errors: []};
+  if (!conversation) return {...base, message: 'Thiếu thư mục hội thoại để đọc cấu hình Sheet'};
+  let settings;
+  try {
+    const loaded = await updateSettingsImpl(conversation, '{}', {reveal: true});
+    settings = loaded.settings || {};
+  } catch (error) {
+    return {...base, message: 'Không đọc được cấu hình: ' + (error.message || error)};
+  }
+  try {
+    return await markViaSuspended(settings, via, markOptions);
+  } catch (error) {
+    return {...base, message: String(error.message || error)};
+  }
+}
+
+function inferConversationDirFromRunDir(runDir) {
+  const resolved = path.resolve(runDir || '.');
+  const parts = resolved.split(path.sep);
+  const index = parts.lastIndexOf('runs');
+  if (index > 0) return parts.slice(0, index).join(path.sep);
+  return null;
+}
+
+async function markViaStoppedCommand({conversation, runDir, via, reason = ''}) {
+  const loaded = await updateSettings(conversation, '{}', {reveal: true});
+  const result = await markViaSuspended(loaded.settings || {}, via);
+  return {...result, via: result.via || via, reason};
 }
 
 const FRIENDLY_ERROR_MESSAGES = {
@@ -1775,6 +1856,7 @@ function resultSummary(result) {
     else lines.push(`Đã dừng tại ${stop.pageName || '-'}.`);
   }
   if (result.skipped?.length) lines.push(`Bỏ qua không đủ điều kiện: ${result.skipped.length} mục.`);
+  lines.push(...suspendSummaryLines(result));
   return lines.join('\n');
 }
 
@@ -1838,7 +1920,7 @@ async function planToolMate({conversation, runDir, viaCsv = null, storyCsv = nul
   return {ok: true, profile: plan.profile, baseRun: plan.baseRun, reportRunId: plan.reportRunId, runDir: dir, planPath, taskCount: plan.tasks.length, tasks: plan.tasks, errors: plan.errors, skipped: plan.skipped};
 }
 
-async function commentToolMate({runDir, cdpPort, tabUrlPart = '', via = null}) {
+async function commentToolMate({runDir, cdpPort, tabUrlPart = '', via = null, conversation = null}) {
   const dir = path.resolve(runDir);
   const planPath = path.join(dir, PLAN_FILE);
   if (!fs.existsSync(planPath)) throw new Error('Plan file not found: ' + planPath + ' (run plan first)');
@@ -1859,6 +1941,9 @@ async function commentToolMate({runDir, cdpPort, tabUrlPart = '', via = null}) {
     runningPlan = {...plan, tasks: tasks.filter(task => norm(task.via) === norm(matching))};
   }
   const rawResult = await runCommentFlow(runningPlan, Number(cdpPort), {tabUrlPart});
+  const effectiveConversation = conversation || inferConversationDirFromRunDir(runDir);
+  const viaSuspend = await attachViaSuspendForStop({conversation: effectiveConversation, raw: rawResult, selectedVia});
+  const rawForMerge = {...rawResult, viaSuspends: viaSuspend ? [viaSuspend] : []};
   const resultPath = path.join(dir, RESULT_FILE);
   let existing = null;
   if (requestedVia && fs.existsSync(resultPath)) {
@@ -1869,10 +1954,11 @@ async function commentToolMate({runDir, cdpPort, tabUrlPart = '', via = null}) {
   }
   const result = mergeViaScopedResult({
     existing,
-    raw: rawResult,
+    raw: rawForMerge,
     selectedVia,
     taskCount: tasks.length,
     skipped: plan.skipped || [],
+    arrays: ['viaSuspends'],
   });
   fs.writeFileSync(resultPath, JSON.stringify(result, null, 2) + '\n');
   result.resultPath = resultPath;
@@ -1934,6 +2020,7 @@ function postResultSummary(result) {
     }
   }
   if (result.planErrors?.length) lines.push(`Lỗi chuẩn bị nội dung: ${result.planErrors.length} mục.`);
+  lines.push(...suspendSummaryLines(result));
   return lines.join('\n');
 }
 
@@ -2026,6 +2113,7 @@ async function postToolMate({conversation = null, runDir, cdpPort, tabUrlPart = 
     } catch { existing = null; }
   }
   const rawResult = await runPostFlow(runningPlan.tasks, Number(cdpPort), {tabUrlPart, priorErrors: existing?.errors || []});
+  const viaSuspend = await attachViaSuspendForStop({conversation, raw: rawResult, selectedVia});
   const proposedUpdates = buildSheetStatusUpdates(rawResult.results || []);
   let rawSheetUpdateResults = [];
   let rawSheetErrors = [];
@@ -2044,12 +2132,12 @@ async function postToolMate({conversation = null, runDir, cdpPort, tabUrlPart = 
   }
   const result = mergeViaScopedResult({
     existing,
-    raw: {...rawResult, sheetUpdateResults: rawSheetUpdateResults, sheetErrors: rawSheetErrors},
+    raw: {...rawResult, sheetUpdateResults: rawSheetUpdateResults, sheetErrors: rawSheetErrors, viaSuspends: viaSuspend ? [viaSuspend] : []},
     selectedVia,
     planId: plan.planId,
     taskCount: tasks.length,
     skipped: plan.skipped || [],
-    arrays: ['sheetUpdateResults', 'sheetErrors'],
+    arrays: ['sheetUpdateResults', 'sheetErrors', 'viaSuspends'],
     extra: {planErrors: plan.errors || []},
   });
   result.sheetUpdates = (result.sheetUpdateResults || [])
@@ -2434,6 +2522,7 @@ function reupResultSummary(result, plan = {}) {
       lines.push(`Đã dừng tại ${stop.pageName || '-'}${reason ? ' — ' + tableCell(reason, 120) : ''}.`);
     }
   }
+  lines.push(...suspendSummaryLines(result));
   return lines.join('\n');
 }
 
@@ -3376,6 +3465,7 @@ async function reupToolMate({conversation = null, runDir, cdpPort, tabUrlPart = 
     return empty;
   }
   const raw = await runReupFlow(runningTasks, Number(cdpPort), {tabUrlPart});
+  const viaSuspend = await attachViaSuspendForStop({conversation, raw, selectedVia});
   let existing = null;
   if (fs.existsSync(resultPath)) {
     try {
@@ -3383,7 +3473,7 @@ async function reupToolMate({conversation = null, runDir, cdpPort, tabUrlPart = 
       if (previous.planId === plan.planId) existing = previous;
     } catch { existing = null; }
   }
-  const result = mergeReupViaResult(existing, raw, plan, selectedVia);
+  const result = mergeReupViaResult(existing, {...raw, viaSuspends: viaSuspend ? [viaSuspend] : []}, plan, selectedVia);
   fs.writeFileSync(resultPath, JSON.stringify(result, null, 2) + '\n');
   result.resultPath = resultPath;
   result.summary = reupResultSummary(result, plan);
@@ -3397,6 +3487,8 @@ function parseArgs(argv) {
   for (let i = 0; i < rest.length; i += 1) {
     const token = rest[i];
     if (token === '--json') args.options.json = true;
+    else if (token === '--conversation') args.options.conversation = rest[++i];
+    else if (token === '--reason') args.options.reason = rest[++i];
     else if (token === '--via-csv') args.options.viaCsv = rest[++i];
     else if (token === '--story-csv') args.options.storyCsv = rest[++i];
     else if (token === '--profiles-json') args.options.profilesJson = rest[++i];
@@ -3424,11 +3516,19 @@ if (require.main === module) {
       }
     } else if (args.command === 'comment') {
       const [runDir] = args.positional;
-      if (!runDir || !args.options.cdpPort) throw new Error('Usage: node scripts/tool-mate.js comment RUN_DIR --cdp-port PORT [--via VIA] [--tab-url PART] [--json]');
-      const result = await commentToolMate({runDir, cdpPort: args.options.cdpPort, tabUrlPart: args.options.tabUrlPart || '', via: args.options.via || null});
+      if (!runDir || !args.options.cdpPort) throw new Error('Usage: node scripts/tool-mate.js comment RUN_DIR --cdp-port PORT [--via VIA] [--conversation DIR] [--tab-url PART] [--json]');
+      const result = await commentToolMate({runDir, cdpPort: args.options.cdpPort, tabUrlPart: args.options.tabUrlPart || '', via: args.options.via || null, conversation: args.options.conversation || null});
       if (args.options.json) process.stdout.write(JSON.stringify(result) + '\n');
       else process.stdout.write(result.summary + '\n');
       if (result.stopped) process.exitCode = 2;
+    } else if (args.command === 'mark-via-stopped') {
+      const [conversation, runDir] = args.positional;
+      const via = args.options.via || '';
+      if (!conversation || !runDir || !via) throw new Error('Usage: node scripts/tool-mate.js mark-via-stopped CONVERSATION RUN_DIR --via VIA [--reason TEXT] [--json]');
+      const result = await markViaStoppedCommand({conversation, runDir, via, reason: args.options.reason || ''});
+      if (args.options.json) process.stdout.write(JSON.stringify(result) + '\n');
+      else process.stdout.write((result.message || (result.ok ? 'Via Status updated' : 'Via Status not updated')) + '\n');
+      if (!result.ok) process.exitCode = 1;
     } else if (args.command === 'post-plan') {
       const [conversation, runDir] = args.positional;
       if (!conversation || !runDir) throw new Error('Usage: node scripts/tool-mate.js post-plan CONVERSATION RUN_DIR [--via-csv FILE] [--story-csv FILE] [--profiles-json FILE] [--json]');
@@ -3538,6 +3638,11 @@ module.exports = {
   priorStopForVia,
   mergeViaScopedResult,
   mergeReupViaResult,
+  markViaSuspended,
+  markViaStoppedCommand,
+  attachViaSuspendForStop,
+  suspendSummaryLines,
+  inferConversationDirFromRunDir,
   chooseReupReel,
   computeReupTrimDrag,
   buildReupReelTasks,

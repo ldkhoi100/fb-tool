@@ -12,6 +12,8 @@ Multiple modes may appear in one invocation: execute each mode's full workflow s
 
 **Common Via-isolation rule (all modes — `link-reel`, `post-reel`, `reup-reel`):** a Via-level Facebook failure (checkpoint/security, repeated error, uncertain after click) or proxy/profile launch failure affects only that Via. Record its failed pages/stop note, skip remaining tasks of that Via, stop its profile except checkpoint keeps that profile open for the user, and **continue with the next Via in plan order**. Never abort the whole run for one Via's Facebook error; continue until every Via is attempted. Only shared prerequisite/setup/Sheet-read/plan failures stop before remaining profiles. Merged result files keep every Via stop in `viaStops`; `stopped` and CLI exit code 2 reflect only the current Via run.
 
+**Status `Ngưng` for a failed Via (all modes):** whenever a Via records any Facebook-side error (a Via stop/skip condition such as checkpoint/repeated error/uncertain click, or any failed page in that Via) or a proxy/profile launch failure, automatically set `Status` of **all** rows of that Via in sheet `Via` to `Ngưng` through the Apps Script webhook (`action:"update"`, each update `expectedStatus` = that row's current Status, `status:"Ngưng"`), then verify with fresh gviz that every row is `Ngưng`; save results/warnings in `viaSuspends`. CLI-detected Via failures (`comment`/`post`/`reup` with `stopped` or any page `errors`) do this automatically; for proxy/profile launch failures or other agent-detected Via failures run `node scripts/tool-mate.js mark-via-stopped CONVERSATION RUN_DIR --via "<Via>" [--json]`. If `sheet_webhook`/`sheet_secret` is missing or update/verify fails, report a clear warning but still skip that Via and continue with the next Via. Never use browser DOM or Google Drive MCP for this write.
+
 All modes use the MateLogin profile CDP session for Facebook actions. Before page actions, the CDP driver grants the `notifications` permission for Facebook origins (`www`, `business`, `web`, `m`) via `Browser.setPermission`, so the browser never blocks on a “Show notifications” prompt; never click such a prompt manually. When several tabs exist, prefer the focused/visible Facebook tab; fall back to the first `www.facebook.com` tab, then a `business.facebook.com` tab. An explicit `--tab-url PART` still selects the matching tab (focused match first).
 
 Read stored `/setting`: `excel`, optional `keyproxy`, `folder_video` (`post-reel` only), `sheet_webhook` + `sheet_secret` (`post-reel`). Workbook tabs are fixed `Story` and `Via` (no `sheet` setting). Never hardcode or print secrets/profile notes. Read sheets via HTTPS CSV/gviz or logged-in browser tab; never Google Drive MCP. Apply [matelogin-proxy.md](../references/matelogin-proxy.md) and [profiles.md](../references/profiles.md) before opening a profile. `post-reel` writes `Via.Status` only via the Apps Script webhook, never browser DOM. Setup/template: [apps-script-sheet-webhook.md](../references/apps-script-sheet-webhook.md).
@@ -26,7 +28,7 @@ When finishing (including early stop/zero tasks): compact Markdown table `Page |
 Link-reel:
 ```powershell
 node scripts/tool-mate.js plan CONVERSATION RUN_DIR [--via-csv FILE] [--story-csv FILE] [--json]
-node scripts/tool-mate.js comment RUN_DIR --cdp-port PORT [--via VIA] [--tab-url PART] [--json]
+node scripts/tool-mate.js comment RUN_DIR --cdp-port PORT [--via VIA] [--conversation DIR] [--tab-url PART] [--json]
 node scripts/tool-mate.js finalize CONVERSATION RUN_DIR [--json]
 ```
 
@@ -41,7 +43,7 @@ node scripts/tool-mate.js post CONVERSATION RUN_DIR --cdp-port PORT --via VIA [-
 
 - `post-plan`: requires valid `folder_video` + `sheet_webhook` + `sheet_secret`; loads whole `Via` and `Story` tabs in parallel while pinging webhook (`action:"ping"`), scans videos, builds eligible tasks/shortened descriptions, writes `tool-mate-post-plan.json`. Returns `runDir` (reuses an empty existing folder, allocates a unique suffix when the folder already has files); use that returned folder for `post`. Pass `--profiles-json FILE` (`list_profiles` result with `items`) to attach relative Via→profile matches and skip unmatched/ambiguous Vias. `taskCount: 0` → report and stop before proxy/profile work.
 - `sheet-ping`: read-only webhook ping; prints `Webhook OK` or exact config/auth error without the secret.
-- `post`: runs one Via's pages sequentially on the open CDP port; for confirmed successes sends webhook `action:"update"` (`expectedStatus:"Chưa làm"`, `status:"Đang làm"`), verifies each STT via fresh gviz, writes `tool-mate-post-result.json`, prints the compact table, exits 2 when `stopped`. Never opens/stops profiles. Page errors continue; stop on second identical error, checkpoint, or post-click timeout.
+- `post`: runs one Via's pages sequentially on the open CDP port; for confirmed successes sends webhook `action:"update"` (`expectedStatus:"Chưa làm"`, `status:"Đang làm"`), verifies each STT via fresh gviz, writes `tool-mate-post-result.json`, prints the compact table, exits 2 when `stopped`. If stopped, it also sets every row of that Via to `Status = Ngưng` via webhook + gviz (`viaSuspends`). Never opens/stops profiles. Page errors continue; stop current Via on second identical error, checkpoint, or post-click timeout, then agent continues next Via.
 
 Reup-reel:
 ```powershell
@@ -50,7 +52,13 @@ node scripts/tool-mate.js reup CONVERSATION RUN_DIR --cdp-port PORT [--via VIA] 
 ```
 
 - `reup-plan`: reads `Via`/`Story` from stored `excel` (no `folder_video`/webhook required), selects `Status = Đang làm` rows with non-empty `Id page`/`Name page`/`Id Story`/`Via`, requires `Id Story` to match `Story.STT`, and relative-matches `Via` to a MateLogin profile when `--profiles-json` is provided. Writes `tool-mate-reup-plan.json` and returns `runDir` (reuses an empty existing folder, allocates a unique suffix when the folder already has files); use that returned folder for `reup`; zero tasks → report and stop.
-- `reup`: runs one Via's Pages sequentially on the open CDP port; writes `tool-mate-reup-result.json`; no Sheet write yet. `--via` is required when the plan contains multiple Vias.
+- `reup`: runs one Via's Pages sequentially on the open CDP port; writes `tool-mate-reup-result.json`. If the Via stops, automatically sets all its rows in sheet `Via` to `Status = Ngưng` via webhook + gviz (`viaSuspends`). `--via` is required when the plan contains multiple Vias.
+
+Via failure status helper (all modes; use after agent-side proxy/profile/launch failure):
+```powershell
+node scripts/tool-mate.js mark-via-stopped CONVERSATION RUN_DIR --via VIA [--reason TEXT] [--json]
+```
+Sets every row of the Via in sheet `Via` to `Status = Ngưng` via webhook + gviz; reports warnings without blocking the next Via.
 
 ## link-reel
 - Inputs: Story tab `FULL TITLE` (displayed text, never formula; never write cells) and `Link Mới` (K); Via tab `Status`, `Id Story`, `Id page`, `Name page`, `Via`.

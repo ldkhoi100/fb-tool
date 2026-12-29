@@ -40,6 +40,9 @@ const {
   priorStopForVia,
   mergeViaScopedResult,
   mergeReupViaResult,
+  markViaSuspended,
+  attachViaSuspendForStop,
+  suspendSummaryLines,
   chooseReupReel,
   computeReupTrimDrag,
   buildReupReelTasks,
@@ -642,7 +645,7 @@ test('tool-mate reup waits for rows or an explicit empty page before marking no 
   const full = source.slice(source.indexOf('async function runReupFlow('), source.indexOf('async function reupToolMate('));
   assert.match(full, /stopped = \{reason: 'checkpoint', code, via: task\.via/);
   const merge = source.slice(source.indexOf('async function reupToolMate('), source.indexOf('function parseArgs('));
-  assert.match(merge, /mergeReupViaResult\(existing, raw, plan, selectedVia\)/);
+  assert.match(merge, /mergeReupViaResult\(existing, \{\.\.\.raw, viaSuspends:/);
   assert.match(merge, /result\.ok = !raw\.stopped && !\(raw\.errors \|\| \[\]\)\.length/);
 });
 
@@ -753,6 +756,75 @@ test('tool-mate all modes keep per-Via stops in viaStops and let the next Via ru
   assert.match(doc, /Merged result files keep every Via stop in `viaStops`/);
   assert.match(doc, /post-reel.*viaStops/s);
   assert.match(doc, /stops only the current Via/);
+});
+
+test('tool-mate failed Via sets every Via row Status to Ngưng via webhook and verifies', async () => {
+  const rows = [
+    {STT: '1', Status: 'Chưa làm', Via: 'Via A', 'Id Story': '501'},
+    {STT: '2', Status: 'Đang làm', Via: 'via a', 'Id Story': '502'},
+    {STT: '3', Status: 'Ngưng', Via: 'Via A', 'Id Story': '503'},
+    {STT: '4', Status: 'Chưa làm', Via: 'Via B', 'Id Story': '504'},
+  ];
+  const payloads = [];
+  const fetchImpl = async (url, opts = {}) => {
+    const payload = JSON.parse(opts.body);
+    payloads.push(payload);
+    return {status: 200, ok: true, headers: {get: () => null}, text: async () => JSON.stringify({ok: true, results: payload.updates.map(u => ({stt: u.stt, ok: true, row: Number(u.stt) + 1, status: u.status}))})};
+  };
+  const settings = {excel: 'https://docs.google.com/spreadsheets/d/sheet1/edit', sheet_webhook: 'https://script.google.com/macros/s/demo/exec', sheet_secret: 'sheet-secret-12345'};
+  const result = await markViaSuspended(settings, 'Via A', {rows, fetchImpl, retries: 0, verifyStatuses: async stts => new Map(stts.map(stt => [stt, 'Ngưng']))});
+  assert.equal(result.ok, true);
+  assert.equal(result.via, 'Via A');
+  assert.equal(result.status, 'Ngưng');
+  assert.equal(result.total, 3);
+  assert.equal(result.updatedCount, 2);
+  assert.equal(result.errors.length, 0);
+  assert.equal(payloads.length, 1);
+  assert.equal(payloads[0].action, 'update');
+  assert.equal(payloads[0].sheet, 'Via');
+  assert.equal(payloads[0].secret, 'sheet-secret-12345');
+  assert.deepEqual(payloads[0].updates, [
+    {stt: '1', idStory: '501', expectedStatus: 'Chưa làm', status: 'Ngưng'},
+    {stt: '2', idStory: '502', expectedStatus: 'Đang làm', status: 'Ngưng'},
+  ]);
+  assert.match(suspendSummaryLines(result).join('\n'), /Đã đổi Status các trang của Via Via A sang Ngưng \(2\/3 trang\)\./);
+  const already = await markViaSuspended(settings, 'Via A', {rows: rows.map(r => String(r.Via).toLowerCase() === 'via a' ? {...r, Status: 'Ngưng'} : r), fetchImpl, retries: 0, verifyStatuses: async stts => new Map(stts.map(stt => [stt, 'Ngưng']))});
+  assert.equal(already.ok, true);
+  assert.equal(already.updatedCount, 0);
+  assert.equal(payloads.length, 1);
+  const missing = await markViaSuspended({excel: settings.excel}, 'Via A', {rows, retries: 0});
+  assert.equal(missing.ok, false);
+  assert.equal(missing.errors.length, 2);
+  assert.match(suspendSummaryLines(missing).join('\n'), /Chưa đổi được Status Via Via A sang Ngưng/);
+  const none = await markViaSuspended(settings, 'Unknown Via', {rows, retries: 0});
+  assert.equal(none.ok, true);
+  assert.equal(none.total, 0);
+  const failedVerify = await markViaSuspended(settings, 'Via A', {rows, fetchImpl, retries: 0, verifyStatuses: async stts => new Map(stts.map(stt => [stt, 'Chưa làm']))});
+  assert.equal(failedVerify.ok, false);
+  assert.equal(failedVerify.updatedCount, 0);
+  const viaSuspend = await attachViaSuspendForStop({
+    conversation: 'conv',
+    raw: {errors: [{via: 'Via A', code: 'REUP_EDITOR_NOT_OPEN'}], stopped: null},
+    selectedVia: 'Via A',
+    updateSettingsImpl: async () => ({settings}),
+    markOptions: {rows, fetchImpl, retries: 0, verifyStatuses: async stts => new Map(stts.map(stt => [stt, 'Ngưng']))},
+  });
+  assert.equal(viaSuspend.ok, true);
+  assert.equal(viaSuspend.updatedCount, 2);
+  assert.equal(await attachViaSuspendForStop({conversation: 'conv', raw: {errors: [], stopped: null}, selectedVia: 'Via A', updateSettingsImpl: async () => ({settings})}), null);
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  assert.match(source, /const VIA_STATUS_SUSPENDED = 'Ngưng';/);
+  assert.match(source, /viaSuspend = await attachViaSuspendForStop\(\{conversation: effectiveConversation, raw: rawResult, selectedVia\}\);/);
+  assert.match(source, /viaSuspend = await attachViaSuspendForStop\(\{conversation, raw: rawResult, selectedVia\}\);/);
+  assert.match(source, /viaSuspend = await attachViaSuspendForStop\(\{conversation, raw, selectedVia\}\);/);
+  assert.match(source, /mark-via-stopped/);
+  assert.match(source, /lines\.push\(\.\.\.suspendSummaryLines\(result\)\);/);
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
+  assert.match(doc, /Status `Ngưng` for a failed Via \(all modes\)/);
+  assert.match(doc, /each update `expectedStatus` = that row's current Status/);
+  assert.match(doc, /status:"Ngưng"/);
+  assert.match(doc, /mark-via-stopped CONVERSATION RUN_DIR --via/);
+  assert.match(doc, /Never use browser DOM or Google Drive MCP for this write/);
 });
 
 test('tool-mate post-reel reports localized upload rejection per Page without retry', () => {
