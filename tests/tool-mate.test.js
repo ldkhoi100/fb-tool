@@ -824,7 +824,11 @@ test('tool-mate failed Via sets every Via row Status to Ngưng via webhook and v
   assert.match(doc, /each update `expectedStatus` = that row's current Status/);
   assert.match(doc, /status:"Ngưng"/);
   assert.match(doc, /mark-via-stopped CONVERSATION RUN_DIR --via/);
+  assert.match(doc, /Proxy\/profile launch failures are NOT Facebook errors: do NOT change any Status for them/);
+  assert.match(doc, /NEVER for proxy\/profile\/launch failures/);
   assert.match(doc, /Never use browser DOM or Google Drive MCP for this write/);
+  const skillDoc = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
+  assert.match(skillDoc, /Proxy\/profile launch failures are NOT Facebook errors: do not change any Status for them/);
 });
 
 test('tool-mate post-reel reports localized upload rejection per Page without retry', () => {
