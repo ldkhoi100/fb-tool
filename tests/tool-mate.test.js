@@ -17,6 +17,7 @@ const {
   commentToolMate,
   matchViaProfile,
   fbUiLength,
+  randomBetween,
   buildPostReelDescription,
   parseViaCsvRows,
   scanVideoFolder,
@@ -750,6 +751,41 @@ test('tool-mate post-reel waits until upload progress and spinners settle before
   assert.match(doc, /visibly enabled\/bright and clickable/);
   assert.match(doc, /POST_BUTTON_NOT_READY/);
   assert.match(doc, /never click while the button is disabled/);
+});
+
+test('tool-mate post-reel uses human-like pacing before actions, final review and page cooldown', () => {
+  const rules = require('../config/rules.json');
+  assert.equal(rules.postActionPauseMinMs, 900);
+  assert.equal(rules.postActionPauseMaxMs, 2400);
+  assert.equal(rules.postFinalReviewMinMs, 1800);
+  assert.equal(rules.postFinalReviewMaxMs, 4500);
+  assert.equal(rules.postPageCooldownMinMs, 30000);
+  assert.equal(rules.postPageCooldownMaxMs, 60000);
+  assert.equal(rules.postTypeChunkChars, undefined);
+  assert.equal(rules.postViaWarmupMinMs, undefined);
+  assert.equal(randomBetween(1000, 2000, () => 0), 1000);
+  assert.equal(randomBetween(1000, 2000, () => 0.5), 1500);
+  assert.equal(randomBetween(1000, 2000, () => 1), 2000);
+  assert.equal(randomBetween(-5, -1, () => 0.5), 0);
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  assert.match(source, /const RULES = Object\.freeze\(require\('\.\.\/config\/rules\.json'\)\);/);
+  assert.match(source, /const pauseAction = \(\) => sleep\(randomBetween\(pacing\.actionMinMs, pacing\.actionMaxMs\)\);/);
+  assert.match(source, /const pauseFinalReview = \(\) => sleep\(randomBetween\(pacing\.finalMinMs, pacing\.finalMaxMs\)\);/);
+  assert.match(source, /const pausePageCooldown = \(\) => sleep\(randomBetween\(pacing\.pageMinMs, pacing\.pageMaxMs\)\);/);
+  assert.match(source, /await pauseFinalReview\(\);\s*\n\s*const clickable = await waitStage\('clickable post button '/);
+  assert.match(source, /await pausePageCooldown\(\);\s*\n\s*continue;/);
+  assert.match(source, /await client\.call\('Input\.insertText', \{text: task\.description\}\);/);
+  assert.doesNotMatch(source, /splitDescriptionChunks/);
+  assert.doesNotMatch(source, /postViaWarmup/);
+  const actionPauseCount = (source.slice(source.indexOf('async function runPostFlow('), source.indexOf('function tableCell(')).match(/await pauseAction\(\);/g) || []).length;
+  assert.ok(actionPauseCount >= 3, 'expected action pauses before upload, Next clicks and description focus');
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
+  assert.match(doc, /Human-like pacing \(anti-spam/);
+  assert.match(doc, /postActionPauseMinMs/);
+  assert.match(doc, /postFinalReviewMinMs/);
+  assert.match(doc, /postPageCooldownMinMs/);
+  assert.match(doc, /no chunked typing/);
+  assert.match(doc, /Do not remove or shorten these waits/);
 });
 
 test('tool-mate prefers the focused Facebook tab and maps technical errors to plain Vietnamese', () => {
