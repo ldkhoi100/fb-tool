@@ -18,6 +18,9 @@ const {
   matchViaProfile,
   fbUiLength,
   randomBetween,
+  isDescriptionLengthError,
+  parseShorterCount,
+  shortenPostDescription,
   buildPostReelDescription,
   parseViaCsvRows,
   scanVideoFolder,
@@ -300,6 +303,36 @@ test('tool-mate post-reel description auto-fits under 2450 with colon-less PART 
   const hugeCta = buildPostReelDescription('PART 1\n\nShort opening.\n\n“Hi.”\n\n🔥 PART 2 IS READY! ' + 'Very long call to action sentence. '.repeat(120));
   assert.ok(hugeCta.used <= 2450);
   assert.ok(fbUiLength(hugeCta.description) <= 2450);
+});
+
+test('tool-mate post-reel counts newlines like Facebook and auto-shortens length errors below 2450', () => {
+  assert.equal(fbUiLength('a\nb'), 5);
+  const errorText = "A status can't be longer than 2,500 characters. Please make yours 13 characters shorter and try again.";
+  assert.equal(isDescriptionLengthError(errorText), true);
+  assert.equal(parseShorterCount(errorText), 13);
+  assert.equal(parseShorterCount('Trạng thái không được dài hơn 2.500 ký tự. Vui lòng ngắn hơn 20 ký tự.'), 20);
+  const cta = '🔥 PART 2 IS READY! The story is far from over… and what happens next might surprise you! 😱❤️\nStill following along? Drop a ❤️ or comment “YES” below if you’re excited to see what happens next! 👇🔥';
+  const bodyBlocks = Array.from({length: 60}, (_, i) => 'Narrative paragraph ' + i + ' with some words to take space.\nSecond line here.');
+  const desc = bodyBlocks.join('\n\n') + '\n\n' + cta;
+  assert.ok(fbUiLength(desc) > 2500);
+  const shortened = shortenPostDescription(desc, 13, 2449);
+  assert.ok(shortened.used < 2450);
+  assert.equal(fbUiLength(shortened.description), shortened.used);
+  assert.ok(shortened.description.endsWith(cta));
+  assert.ok(shortened.description.length < desc.length);
+  const smallOver = shortenPostDescription('a\nb'.repeat(100), 0, 2449);
+  assert.ok(smallOver.used < 2450);
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
+  assert.match(doc, /length \+ 2×newlines < 2450/);
+  assert.match(doc, /Facebook length validation auto-fix/);
+  assert.match(doc, /retry up to 3 times/);
+  const src = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  assert.match(src, /const POST_UI_LIMIT = 2449;/);
+  assert.match(src, /function shortenPostDescription\(/);
+  assert.match(src, /autoFixDescriptionLength/);
+  assert.match(src, /isDescriptionLengthError\(validation\.message\)/);
+  assert.match(src, /await autoFixDescriptionLength\(validation\)/);
+  assert.match(src, /const BLOCK_SEPARATOR_COST = fbUiLength\('\\n\\n'\);/);
 });
 
 test('tool-mate post-reel Via matching is relative, diacritic-insensitive and prefers exact matches', () => {
@@ -913,7 +946,9 @@ test('tool-mate post-reel waits until upload progress and spinners settle before
   assert.doesNotMatch(uploadLoop, /postUploadBusyState\(document, window\);/);
   assert.match(source, /const hardBusy = postUploadBusyState\(document, window, true\);/);
   assert.match(source, /if \(busy\) return \{ok: false, busy: true, busyReason: busy\};/);
-  assert.match(source, /'enabled post button ' \+ task\.pageName, postReadyExpr, 300000, 'POST_BUTTON_NOT_READY'/);
+  assert.match(source, /const readyDeadline = Date\.now\(\) \+ 300000;/);
+  assert.match(source, /Timeout waiting for enabled post button ' \+ task\.pageName/);
+  assert.match(source, /'POST_BUTTON_NOT_READY'/);
   assert.match(source, /if \(el\.disabled === true \|\| el\.getAttribute\('aria-disabled'\) === 'true'\) return true;/);
   assert.match(source, /reason:'button_disabled'/);
   assert.match(source, /reason:'not_hittable'/);
@@ -945,7 +980,7 @@ test('tool-mate post-reel uses human-like pacing before actions, final review an
   assert.match(source, /const pauseAction = \(\) => sleep\(randomBetween\(pacing\.actionMinMs, pacing\.actionMaxMs\)\);/);
   assert.match(source, /const pauseFinalReview = \(\) => sleep\(randomBetween\(pacing\.finalMinMs, pacing\.finalMaxMs\)\);/);
   assert.match(source, /const pausePageCooldown = \(\) => sleep\(randomBetween\(pacing\.pageMinMs, pacing\.pageMaxMs\)\);/);
-  assert.match(source, /await pauseFinalReview\(\);\s*\n\s*const clickable = await waitStage\('clickable post button '/);
+  assert.match(source, /await pauseFinalReview\(\);[\s\S]{0,2000}?clickable = await waitStage\('clickable post button '/);
   assert.match(source, /await pausePageCooldown\(\);\s*\n\s*continue;/);
   assert.match(source, /await client\.call\('Input\.insertText', \{text: task\.description\}\);/);
   assert.doesNotMatch(source, /splitDescriptionChunks/);

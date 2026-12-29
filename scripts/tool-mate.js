@@ -29,7 +29,7 @@ const STORY_REQUIRED = ['STT', 'Link Mới', 'FULL TITLE'];
 const POST_VIA_COLUMNS = ['STT', 'Status', 'Id Story', 'Id page', 'Name page', 'Link page', 'Via', 'Note'];
 const POST_STORY_REQUIRED = ['STT', 'Title Facebook'];
 const VIDEO_EXT = /\.(?:mp4|mov|mkv|webm|m4v|avi)$/i;
-const POST_UI_LIMIT = 2450;
+const POST_UI_LIMIT = 2449;
 const POST_STATUS_DONE = 'Đang làm';
 const VIA_STATUS_SUSPENDED = 'Ngưng';
 const PLAN_FILE = 'tool-mate-plan.json';
@@ -107,10 +107,31 @@ function matchViaProfile(viaName, profiles) {
 
 function fbUiLength(text) {
   const value = String(text == null ? '' : text);
-  return value.length + (value.match(/\n/g) || []).length;
+  return value.length + 2 * ((value.match(/\n/g) || []).length);
 }
 
 const POST_CTA_PATTERN = /PART\s*2\s*IS\s*READY|FULL\s+STORY\s+IN\s+THE\s+COMMENT|PART\s*2\s*READY/i;
+const BLOCK_SEPARATOR_COST = fbUiLength('\n\n');
+
+function isDescriptionLengthError(message) {
+  return /(?:can['’]?t|cannot|must not|không được)[^.\n]{0,50}(?:longer|dài hơn|vượt)|2[.,]500|2500|characters?\s+shorter|shorten|ngắn hơn|too long|quá dài/i.test(String(message || ''));
+}
+
+function parseShorterCount(message) {
+  const text = String(message || '');
+  const patterns = [
+    /make (?:yours|your (?:status|reel|description)) (\d+)\s+characters?\s+shorter/i,
+    /(\d+)\s+characters?\s+shorter/i,
+    /shorter by (\d+)\s+characters?/i,
+    /ngắn hơn\s*(\d+)\s*ký tự/i,
+    /bớt\s*(\d+)\s*ký tự/i,
+  ];
+  for (const pattern of patterns) {
+    const match = pattern.exec(text);
+    if (match) return Math.max(0, Number(match[1]) || 0);
+  }
+  return 0;
+}
 const PART2_LINE = /(?:^|\n)[ \t]*(?:\*\*)?PART[ \t]*2(?![ \t]*(?:IS[ \t]+)?READY\b)(?:\*\*)?[ \t]*(?=[:\-–—.]|\n|$)/i;
 const SENTENCE_END = /[.!?…]/;
 const CLOSING_MARKS = /["”’')\]»]/;
@@ -181,6 +202,32 @@ function truncateTextToBudget(text, budget) {
   return prefix + (canEllipsis && fbUiLength(prefix + ellipsis) <= budget ? ellipsis : '');
 }
 
+function shortenPostDescription(description, neededShorter = 0, limit = POST_UI_LIMIT) {
+  const value = String(description == null ? '' : description);
+  const current = fbUiLength(value);
+  const targetLimit = Math.max(80, Math.min(Number(limit) || POST_UI_LIMIT, current - 1));
+  const required = Math.max(1, current - targetLimit, (Number(neededShorter) || 0) + 2);
+  const budget = Math.max(0, current - required);
+  const blocks = value.split('\n\n');
+  let cta = '';
+  if (blocks.length > 1 && POST_CTA_PATTERN.test(blocks[blocks.length - 1])) cta = blocks.pop();
+  const ctaText = cta || '';
+  const body = blocks.join('\n\n');
+  const ctaCost = ctaText ? fbUiLength(ctaText) + BLOCK_SEPARATOR_COST : 0;
+  let result = '';
+  if (ctaText && budget > ctaCost) {
+    const trimmedBody = truncateTextToBudget(body, budget - ctaCost);
+    result = trimmedBody ? trimmedBody + '\n\n' + ctaText : ctaText;
+  }
+  if (!result) result = truncateTextToBudget(value, budget > 0 ? budget : targetLimit);
+  let used = fbUiLength(result);
+  if (used > targetLimit || used >= current) {
+    result = truncateTextToBudget(result || value, Math.max(40, targetLimit - 2));
+    used = fbUiLength(result);
+  }
+  return {description: result, used, limit: targetLimit, requiredShorter: Number(neededShorter) || 0, trimmed: true};
+}
+
 function buildPostReelDescription(titleFacebook, limit = POST_UI_LIMIT) {
   const {blocks, cta} = splitTitleFacebook(titleFacebook);
   const fail = (code, message) => Object.assign(new Error(message), {code});
@@ -201,7 +248,7 @@ function buildPostReelDescription(titleFacebook, limit = POST_UI_LIMIT) {
       trimmed: true,
     };
   }
-  const items = blocks.map((text, index) => ({text, index, cost: fbUiLength(text) + 4, required: isDialogueBlock(text)}));
+  const items = blocks.map((text, index) => ({text, index, cost: fbUiLength(text) + BLOCK_SEPARATOR_COST, required: isDialogueBlock(text)}));
   const priorityScore = item => {
     let score = 0;
     if (item.index === 0) score += 1000;
@@ -239,7 +286,7 @@ function buildPostReelDescription(titleFacebook, limit = POST_UI_LIMIT) {
   let hardTrimmed = ctaText !== (cta || '');
   if (selected.size === 0) {
     for (const candidate of ranked) {
-      const text = truncateTextToBudget(candidate.text, Math.max(0, remaining - 4));
+      const text = truncateTextToBudget(candidate.text, Math.max(0, remaining - BLOCK_SEPARATOR_COST));
       if (text) {
         selected.set(candidate.index, text);
         hardTrimmed = true;
@@ -1274,34 +1321,77 @@ async function runPostFlow(tasks, port, options = {}) {
       return hittable ? {ok:true, x, y, text:(btn.innerText || btn.textContent || '').trim().slice(0,80)} : {ok:false, reason:'not_hittable'};
     })()`;
     await waitStage('post button ' + task.pageName, buttonStateExpression(postLabels), 15000, 'POST_BUTTON_NOT_FOUND');
-    await waitStage('enabled post button ' + task.pageName, postReadyExpr, 300000, 'POST_BUTTON_NOT_READY', 80);
-    await assertNotCheckpoint('before posting ' + task.pageName);
     const preErrorText = async () => evaluate(`(() => {
       ${VIS}
       const postUploadRejectedMessage = ${postUploadRejectedMessage.toString()};
       const body = document.body && document.body.innerText || '';
       const rejected = postUploadRejectedMessage(body);
-      if (rejected) return {code: 'UPLOAD_REJECTED', message: rejected.slice(0, 200)};
+      if (rejected) return {code: 'UPLOAD_REJECTED', message: rejected.slice(0, 200), shortenBy: 0};
       const dialogs = [...document.querySelectorAll('[role="dialog"]')].filter(visible).map(d => d.innerText || '');
       const statuses = [...document.querySelectorAll('[role="status"],[role="alert"],[aria-live]')].filter(visible).map(e => e.innerText || '');
       const text = [...dialogs, ...statuses, body].join('\\n');
       const match = text.match(/(Trạng thái không được dài hơn[^\\n]*|Không thể đăng[^\\n]*|Đã xảy ra lỗi[^\\n]*|Something went wrong[^\\n]*|Unable to (?:post|publish)[^\\n]*|Couldn't (?:be )?(?:post|posted|publish|published)[^\\n]*|can(?:'|’)t be longer than[^\\n]*|must be[^\\n]*2,?500[^\\n]*|Please shorten[^\\n]*|failed to (?:post|publish)[^\\n]*)/i);
-      return match ? {code: 'PRE_POST_VALIDATION_ERROR', message: match[1].trim().slice(0, 200)} : null;
+      const shortMatch = text.match(/(?:make (?:yours|your (?:status|reel|description))\\s+)?(\\d+)\\s+characters?\\s+shorter|shorter by (\\d+)\\s+characters?|ngắn hơn\\s*(\\d+)\\s*ký tự|bớt\\s*(\\d+)\\s*ký tự/i);
+      const shortenBy = shortMatch ? Number(shortMatch[1] || shortMatch[2] || shortMatch[3] || shortMatch[4] || 0) : 0;
+      return match ? {code: 'PRE_POST_VALIDATION_ERROR', message: match[1].trim().slice(0, 240), shortenBy} : null;
     })()`);
-    const preRejected = await preErrorText();
-    if (preRejected?.code === 'UPLOAD_REJECTED') throw fail('UPLOAD_REJECTED', preRejected.message);
-    if (preRejected) {
-      if (/dài hơn|2[.,]500|2500|longer than|shorten|too long/i.test(preRejected.message)) throw fail('DESCRIPTION_TOO_LONG', preRejected.message);
-      throw fail('PRE_POST_VALIDATION_ERROR', preRejected.message);
+    const autoFixDescriptionLength = async validation => {
+      const shortened = shortenPostDescription(task.description, validation?.shortenBy || 0, POST_UI_LIMIT);
+      if (!shortened.description || shortened.used >= fbUiLength(task.description)) return false;
+      task.description = shortened.description;
+      task.descriptionTrimmed = true;
+      const boxPresent = await evaluate(`(() => { ${VIS} return !![...document.querySelectorAll('[contenteditable="true"][role="textbox"],textarea')].filter(visible).find(e => /Mô tả thước phim|Describe your reel/i.test((e.getAttribute('aria-label') || '') + ' ' + (e.getAttribute('placeholder') || ''))); })()`);
+      if (!boxPresent) return false;
+      try {
+        await fillDescription(task);
+      } catch (error) {
+        if (error.code === 'CHECKPOINT') throw error;
+        return false;
+      }
+      await sleep(500);
+      const saved = await evaluate(`(() => { ${VIS} const dlgs = [...document.querySelectorAll('[role="dialog"]')].filter(visible); const scope = dlgs.length ? dlgs[dlgs.length - 1] : document; const btn = [...scope.querySelectorAll('button,[role="button"]')].filter(visible).find(e => /^(?:Save|Lưu)$/i.test(((e.innerText || e.textContent || '') + '').trim()) && !(e.getAttribute('aria-disabled') === 'true' || e.disabled === true)); if (!btn) return false; btn.click(); return true; })()`);
+      if (saved) await sleep(700);
+      return true;
+    };
+    let clickable = null;
+    for (let attempt = 0; attempt < 4 && !clickable; attempt += 1) {
+      let validation = null;
+      let ready = null;
+      const readyDeadline = Date.now() + 300000;
+      while (Date.now() < readyDeadline) {
+        await assertNotCheckpoint('before posting ' + task.pageName);
+        validation = await preErrorText();
+        if (validation) break;
+        const state = await evaluate(postReadyExpr);
+        if (state?.ok) { ready = state; break; }
+        await sleep(120);
+      }
+      if (!validation && !ready) {
+        throw fail('POST_BUTTON_NOT_READY', 'Timeout waiting for enabled post button ' + task.pageName + ': ' + JSON.stringify(await evaluate(postReadyExpr)).slice(0, 400));
+      }
+      if (validation) {
+        if (validation.code === 'UPLOAD_REJECTED') throw fail('UPLOAD_REJECTED', validation.message);
+        if (isDescriptionLengthError(validation.message) && attempt < 3) {
+          if (await autoFixDescriptionLength(validation)) continue;
+          throw fail('DESCRIPTION_TOO_LONG', validation.message);
+        }
+        if (isDescriptionLengthError(validation.message)) throw fail('DESCRIPTION_TOO_LONG', validation.message);
+        throw fail('PRE_POST_VALIDATION_ERROR', validation.message);
+      }
+      await pauseFinalReview();
+      validation = await preErrorText();
+      if (validation) {
+        if (validation.code === 'UPLOAD_REJECTED') throw fail('UPLOAD_REJECTED', validation.message);
+        if (isDescriptionLengthError(validation.message) && attempt < 3) {
+          if (await autoFixDescriptionLength(validation)) continue;
+          throw fail('DESCRIPTION_TOO_LONG', validation.message);
+        }
+        if (isDescriptionLengthError(validation.message)) throw fail('DESCRIPTION_TOO_LONG', validation.message);
+        throw fail('PRE_POST_VALIDATION_ERROR', validation.message);
+      }
+      clickable = await waitStage('clickable post button ' + task.pageName, postReadyExpr, 15000, 'POST_BUTTON_NOT_READY', 80);
     }
-    await pauseFinalReview();
-    const clickable = await waitStage('clickable post button ' + task.pageName, postReadyExpr, 15000, 'POST_BUTTON_NOT_READY', 80);
-    const finalReject = await preErrorText();
-    if (finalReject?.code === 'UPLOAD_REJECTED') throw fail('UPLOAD_REJECTED', finalReject.message);
-    if (finalReject) {
-      if (/dài hơn|2[.,]500|2500|longer than|shorten|too long/i.test(finalReject.message)) throw fail('DESCRIPTION_TOO_LONG', finalReject.message);
-      throw fail('PRE_POST_VALIDATION_ERROR', finalReject.message);
-    }
+    if (!clickable) throw fail('POST_BUTTON_NOT_READY', 'Timeout waiting for enabled post button ' + task.pageName + ': ' + JSON.stringify(await evaluate(postReadyExpr)).slice(0, 400));
     submission.clicked = true;
     await clickPoint(clickable.x, clickable.y);
     const started = Date.now();
@@ -3571,6 +3661,9 @@ module.exports = {
   matchViaProfile,
   fbUiLength,
   randomBetween,
+  isDescriptionLengthError,
+  parseShorterCount,
+  shortenPostDescription,
   splitTitleFacebook,
   buildPostReelDescription,
   parseViaCsvRows,
