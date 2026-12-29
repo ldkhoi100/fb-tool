@@ -3139,7 +3139,7 @@ async function runReupFlow(tasks, port, options = {}) {
     };
     const corners = cornerLayout(crop.handles);
     const picked = corners[crypto.randomInt(corners.length)];
-    const inch = crypto.randomInt(5, 21) / 100;
+    const inch = crypto.randomInt(2, 9) / 100;
     const cropDelta = Math.round(inch * 96 * 10) / 10;
     let cropDrag = null;
     for (let attempt = 1; attempt <= 2 && !cropDrag; attempt += 1) {

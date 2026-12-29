@@ -943,9 +943,13 @@ test('tool-mate reup crop waits only for 4-corner crop frame, not video readines
   const block = source.slice(start, end);
   assert.match(block, /ok: hs\.length === 4/);
   assert.doesNotMatch(block, /readyState|videoWidth|Number\.isFinite\(video\.duration\)/);
+  assert.match(source, /const inch = crypto\.randomInt\(2, 9\) \/ 100;/);
+  assert.doesNotMatch(source, /crypto\.randomInt\(5, 21\)/);
   const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
   assert.match(doc, /4 corner resize handles/);
   assert.match(doc, /do NOT require the video frame\/image to be loaded/);
+  assert.match(doc, /0\.02–0\.08 inch/);
+  assert.match(doc, /≈1\.92–7\.68 CSS px/);
 });
 
 test('tool-mate link-reel opens main Facebook before page switching from a leftover Business Suite tab', () => {
