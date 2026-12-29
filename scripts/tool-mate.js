@@ -541,6 +541,26 @@ function priorStopForVia(existing, selectedVia) {
   return priorStop;
 }
 
+function mergeReupViaResult(existing, raw, plan, selectedVia) {
+  const sameVia = item => !selectedVia || normalizeNameKey(item?.via) === normalizeNameKey(selectedVia);
+  const currentStop = raw && raw.stopped ? {...raw.stopped, via: raw.stopped.via || selectedVia || null} : null;
+  const priorStops = Array.isArray(existing?.viaStops) ? existing.viaStops : (existing?.stopped ? [existing.stopped] : []);
+  const viaStops = [...priorStops.filter(stop => stop && !sameVia(stop)), ...(currentStop ? [currentStop] : [])];
+  const base = existing || {};
+  return {
+    ...(raw || {}),
+    planId: plan.planId,
+    taskCount: (plan.tasks || []).length,
+    results: [...(base.results || []).filter(item => !sameVia(item)), ...((raw && raw.results) || [])],
+    errors: [...(base.errors || []).filter(item => !sameVia(item)), ...((raw && raw.errors) || [])],
+    noReels: [...(base.noReels || []).filter(item => !sameVia(item)), ...((raw && raw.noReels) || [])],
+    skipped: plan.skipped || [],
+    viaStops,
+    stopped: currentStop,
+    via: selectedVia,
+  };
+}
+
 function buildLinkOnlyCandidate(preparedState, results) {
   const candidate = JSON.parse(JSON.stringify(preparedState));
   delete candidate.runErrors;
@@ -2401,8 +2421,9 @@ function reupResultSummary(result, plan = {}) {
   const total = result?.taskCount ?? (results.length + noReels.length + errors.length);
   lines.push('');
   lines.push(`Tổng: Đã reup ${results.length}/${total} · Chưa có reel: ${noReels.length} · Lỗi: ${errors.length}${skipped.length ? ' · Bỏ qua: ' + skipped.length : ''}`);
-  if (result?.stopped) {
-    const stop = result.stopped;
+  const stops = Array.isArray(result?.viaStops) && result.viaStops.length ? result.viaStops : (result?.stopped ? [result.stopped] : []);
+  for (const stop of stops) {
+    if (!stop) continue;
     if (stop.reason === 'repeated_error') {
       const reason = friendlyErrorMessage({code: stop.code, error: stop.message}, 'Lỗi lặp lại');
       lines.push(`Đã dừng: lỗi lặp lại lần 2 tại ${stop.pageName || '-'} — ${tableCell(reason, 120)}`);
@@ -3363,28 +3384,11 @@ async function reupToolMate({conversation = null, runDir, cdpPort, tabUrlPart = 
       if (previous.planId === plan.planId) existing = previous;
     } catch { existing = null; }
   }
-  const sameVia = item => !selectedVia || normalizeNameKey(item.via) === normalizeNameKey(selectedVia);
-  const carryPriorStop = priorStopForVia(existing, selectedVia);
-  let result;
-  if (existing) {
-    result = {
-      ...raw,
-      planId: plan.planId,
-      taskCount: tasks.length,
-      results: [...(existing.results || []).filter(item => !sameVia(item)), ...raw.results],
-      errors: [...(existing.errors || []).filter(item => !sameVia(item)), ...raw.errors],
-      noReels: [...(existing.noReels || []).filter(item => !sameVia(item)), ...raw.noReels],
-      skipped: plan.skipped || [],
-      stopped: raw.stopped || carryPriorStop || null,
-      via: selectedVia,
-    };
-  } else {
-    result = {...raw, planId: plan.planId, taskCount: tasks.length, skipped: plan.skipped || [], via: selectedVia};
-  }
+  const result = mergeReupViaResult(existing, raw, plan, selectedVia);
   fs.writeFileSync(resultPath, JSON.stringify(result, null, 2) + '\n');
   result.resultPath = resultPath;
   result.summary = reupResultSummary(result, plan);
-  result.ok = !result.stopped && !(result.errors || []).length && !(plan.errors || []).length;
+  result.ok = !raw.stopped && !(raw.errors || []).length && !(plan.errors || []).length;
   return result;
 }
 
@@ -3533,6 +3537,7 @@ module.exports = {
   friendlyErrorMessage,
   selectToolMateTarget,
   priorStopForVia,
+  mergeReupViaResult,
   chooseReupReel,
   computeReupTrimDrag,
   buildReupReelTasks,

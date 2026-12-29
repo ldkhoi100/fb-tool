@@ -38,6 +38,7 @@ const {
   friendlyErrorMessage,
   selectToolMateTarget,
   priorStopForVia,
+  mergeReupViaResult,
   chooseReupReel,
   computeReupTrimDrag,
   buildReupReelTasks,
@@ -640,7 +641,8 @@ test('tool-mate reup waits for rows or an explicit empty page before marking no 
   const full = source.slice(source.indexOf('async function runReupFlow('), source.indexOf('async function reupToolMate('));
   assert.match(full, /stopped = \{reason: 'checkpoint', code, via: task\.via/);
   const merge = source.slice(source.indexOf('async function reupToolMate('), source.indexOf('function parseArgs('));
-  assert.match(merge, /carryPriorStop/);
+  assert.match(merge, /mergeReupViaResult\(existing, raw, plan, selectedVia\)/);
+  assert.match(merge, /result\.ok = !raw\.stopped && !\(raw\.errors \|\| \[\]\)\.length/);
 });
 
 test('tool-mate reup maps Business Suite columns by header instead of fixed positions', () => {
@@ -657,17 +659,52 @@ test('tool-mate reup maps Business Suite columns by header instead of fixed posi
   assert.match(source, /parseReupDurationText\.toString\(\)/);
 });
 
-test('tool-mate merge clears a stale stop when rerunning the same Via and keeps another Via stop', () => {
+test('tool-mate post merge keeps prior-stop semantics; reup merge records per-Via stops without aborting next Via', () => {
   assert.equal(priorStopForVia(null, 'Via A'), null);
   assert.equal(priorStopForVia({stopped: {reason: 'repeated_error', via: 'Via A'}, via: 'Via A'}, 'Via A'), null);
   assert.equal(priorStopForVia({stopped: {reason: 'repeated_error'}, via: 'Via A'}, 'Via A'), null);
   assert.deepEqual(priorStopForVia({stopped: {reason: 'repeated_error', via: 'Via A'}, via: 'Via A'}, 'Via B'), {reason: 'repeated_error', via: 'Via A'});
   assert.deepEqual(priorStopForVia({stopped: {reason: 'uncertain_after_click'}, via: 'Via A'}, 'Via B'), {reason: 'uncertain_after_click'});
+  const plan = {planId: 'p1', tasks: [{via: 'Via A'}, {via: 'Via B'}], skipped: []};
+  const first = mergeReupViaResult(null, {
+    results: [],
+    errors: [{via: 'Via A', pageName: 'Page A1', code: 'CHECKPOINT', error: 'checkpoint'}],
+    noReels: [],
+    stopped: {reason: 'checkpoint', code: 'CHECKPOINT', via: 'Via A', pageName: 'Page A1'},
+  }, plan, 'Via A');
+  assert.equal(first.stopped.reason, 'checkpoint');
+  assert.equal(first.viaStops.length, 1);
+  assert.equal(first.viaStops[0].via, 'Via A');
+  const second = mergeReupViaResult(first, {
+    results: [{via: 'Via B', ok: true, pageName: 'Page B1'}],
+    errors: [],
+    noReels: [],
+    stopped: null,
+  }, plan, 'Via B');
+  assert.equal(second.stopped, null);
+  assert.equal(second.viaStops.length, 1);
+  assert.equal(second.viaStops[0].via, 'Via A');
+  assert.equal(second.results.some(item => item.via === 'Via B'), true);
+  assert.equal(second.errors.some(item => item.via === 'Via A'), true);
+  const stoppedSecond = mergeReupViaResult(second, {
+    results: [],
+    errors: [{via: 'Via B', code: 'REUP_TIMEOUT', error: 'uncertain'}],
+    noReels: [],
+    stopped: {reason: 'uncertain_after_click', code: 'REUP_TIMEOUT', via: 'Via B', pageName: 'Page B2'},
+  }, plan, 'Via B');
+  assert.equal(stoppedSecond.stopped.reason, 'uncertain_after_click');
+  assert.deepEqual(stoppedSecond.viaStops.map(stop => stop.via), ['Via A', 'Via B']);
+  const rerunB = mergeReupViaResult(stoppedSecond, {results: [{via: 'Via B', ok: true}], errors: [], noReels: [], stopped: null}, plan, 'Via B');
+  assert.equal(rerunB.stopped, null);
+  assert.deepEqual(rerunB.viaStops.map(stop => stop.via), ['Via A']);
+  const summary = reupResultSummary({taskCount: 2, results: [{pageName: 'Page B1', via: 'Via B', idStory: '2', ok: true}], errors: [{pageName: 'Page A1', via: 'Via A', idStory: '1', code: 'CHECKPOINT'}], noReels: [], viaStops: first.viaStops.concat(stoppedSecond.stopped ? [stoppedSecond.stopped] : [])});
+  assert.match(summary, /Facebook yêu cầu xác minh tại Page A1/);
+  assert.match(summary, /chưa xác nhận sau khi bấm Đăng tại Page B2/);
   const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
   assert.equal((source.match(/stopped: rawResult\.stopped \|\| existing\.stopped \|\| null/g) || []).length, 0);
   assert.equal((source.match(/stopped: rawResult\.stopped \|\| priorStopForVia\(existing, selectedVia\) \|\| null/g) || []).length, 2);
-  assert.match(source, /const carryPriorStop = priorStopForVia\(existing, selectedVia\);/);
-  assert.match(source, /stopped: raw\.stopped \|\| carryPriorStop \|\| null/);
+  assert.match(source, /stopped: currentStop/);
+  assert.doesNotMatch(source, /carryPriorStop/);
 });
 
 test('tool-mate post-reel reports localized upload rejection per Page without retry', () => {
@@ -822,6 +859,8 @@ test('tool-mate reup-reel uses human-like pacing before actions, final review an
   assert.match(doc, /reupFinalReviewMinMs/);
   assert.match(doc, /reupPageCooldownMinMs/);
   assert.match(doc, /No Via warm-up/);
+  assert.match(doc, /continue with the next Via/);
+  assert.match(doc, /never abort the whole run for one Via/);
   assert.match(doc, /no chunked typing/);
   assert.match(doc, /wait random 1\.5–4s, re-check the button is still enabled and clickable/);
 });
