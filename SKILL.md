@@ -5,7 +5,7 @@ description: Manage fbtool.site profiles with /set-username, /setting, /link-pro
 
 # FB Tool
 
-Version: **1.135**.
+Version: **1.136**.
 
 ## Commands
 

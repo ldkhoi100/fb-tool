@@ -1247,41 +1247,6 @@ async function runPostFlow(tasks, port, options = {}) {
     return confirmed.audience.text;
   };
 
-  const ensureAiLabel = async task => {
-    const switchExpr = `(() => {
-      ${VIS}
-      const check = el => { if (!el) return false; if (el.checked === true || el.getAttribute('aria-checked') === 'true') return true; const inp = el.querySelector && el.querySelector('input[role="switch"],input[type="checkbox"]'); return !!(inp && (inp.checked === true || inp.getAttribute('aria-checked') === 'true')); };
-      const matchesLabel = e => /Thêm nhãn AI|Add AI label|AI-generated content|AI label/i.test((e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || ''));
-      const all = [...document.querySelectorAll('div[role="switch"],input[role="switch"],[role="switch"]')].filter(matchesLabel);
-      const el = all.find(visible) || all[0];
-      if (!el) return {ok:false};
-      const r = el.getBoundingClientRect();
-      return {ok:true, checked:check(el), tag:el.tagName, rect:{x:r.x+r.width/2, y:r.y+r.height/2, w:r.width, h:r.height}, text:(el.innerText || '').slice(0,40)};
-    })()`;
-    let state = await waitStage('AI label switch ' + task.pageName, switchExpr, 15000, 'AI_LABEL_NOT_FOUND');
-    if (state.checked) return true;
-    const pollChecked = async timeoutMs => {
-      try {
-        const result = await waitStage('AI label checked ' + task.pageName, `(() => { const s = ${switchExpr}; return {ok: !!(s && s.ok && s.checked), checked: !!(s && s.checked), state: s}; })()`, timeoutMs, 'AI_LABEL_NOT_TICKED', 60);
-        return result.state;
-      } catch (error) {
-        if (error.code === 'CHECKPOINT') throw error;
-        return {ok: true, checked: false};
-      }
-    };
-    const domToggled = await evaluate(`(() => { const matchesLabel = e => /Thêm nhãn AI|Add AI label|AI-generated content|AI label/i.test((e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || '')); const el = [...document.querySelectorAll('div[role="switch"],input[role="switch"],[role="switch"]')].find(matchesLabel); if (!el) return false; const inp = el.matches && el.matches('input') ? el : el.querySelector && el.querySelector('input[role="switch"],input[type="checkbox"]'); if (inp) inp.click(); else el.click(); return true; })()`);
-    if (domToggled) state = await pollChecked(2500);
-    if (!state?.ok || !state.checked) {
-      state = await evaluate(switchExpr);
-      if (state?.ok && state.rect && state.rect.w > 0 && state.rect.h > 0) {
-        await clickPoint(state.rect.x, state.rect.y);
-        state = await pollChecked(2500);
-      }
-    }
-    if (!state?.ok || !state.checked) throw fail('AI_LABEL_NOT_TICKED', 'Could not tick Thêm nhãn AI for ' + task.pageName);
-    return true;
-  };
-
   const postAndWait = async (task, uiVariant, preClickUrl, submission = {clicked: false}) => {
     const postLabels = ['Đăng', 'Post', 'Publish'];
     const postReadyExpr = `(() => {
@@ -1478,10 +1443,9 @@ async function runPostFlow(tasks, port, options = {}) {
         await clickButtonDom(task, ['Tiếp', 'Next'], 'NEXT_BUTTON_NOT_FOUND');
         await waitStage('settings screen ' + task.pageName, `(() => { const d = ${descriptionStateExpression}; return {ok: !!d.ok}; })()`, 30000, 'SCREEN_TRANSITION_TIMEOUT');
         await fillDescription(task);
-        await waitStage('post settings ' + task.pageName, `(() => { ${VIS} const post = [...document.querySelectorAll('button,[role="button"]')].filter(visible).some(e => /^(?:Đăng|Post|Publish)$/i.test((e.getAttribute('aria-label') || '').trim()) || /^(?:Đăng|Post|Publish)$/i.test(((e.innerText || e.textContent || '') + '').trim())); const ai = [...document.querySelectorAll('[role="switch"]')].some(e => /Thêm nhãn AI|Add AI label|AI-generated content|AI label/i.test((e.innerText || e.textContent || '') + ' ' + (e.getAttribute('aria-label') || ''))); return {ok: post && ai}; })()`, 15000, 'SCREEN_TRANSITION_TIMEOUT');
+        await waitStage('post settings ' + task.pageName, `(() => { ${VIS} const post = [...document.querySelectorAll('button,[role="button"]')].filter(visible).some(e => /^(?:Đăng|Post|Publish)$/i.test((e.getAttribute('aria-label') || '').trim()) || /^(?:Đăng|Post|Publish)$/i.test(((e.innerText || e.textContent || '') + '').trim())); return {ok: !!post}; })()`, 15000, 'SCREEN_TRANSITION_TIMEOUT');
       }
       const audience = await ensureAudiencePublic(task);
-      await ensureAiLabel(task);
       const preClickUrl = await evaluate('location.href');
       if (options.stopBeforePost) {
         return {ok: true, dryRun: true, via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, uiVariant, descriptionUiLength: fbUiLength(task.description), descriptionTrimmed: !!task.descriptionTrimmed, switchInfo, audience, confirmation: {by: 'dry_run', text: '', url: preClickUrl, elapsedMs: 0}, postedAt: null};
@@ -1780,8 +1744,6 @@ const FRIENDLY_ERROR_MESSAGES = {
   DESCRIPTION_MISMATCH: 'Mô tả không khớp sau khi nhập',
   NEXT_BUTTON_NOT_FOUND: 'Không tìm thấy nút Tiếp',
   AUDIENCE_NOT_PUBLIC: 'Không đặt được đối tượng Công khai',
-  AI_LABEL_NOT_FOUND: 'Không tìm thấy nhãn AI',
-  AI_LABEL_NOT_TICKED: 'Không bật được nhãn AI',
   POST_BUTTON_NOT_FOUND: 'Không tìm thấy nút Đăng',
   POST_BUTTON_NOT_READY: 'Nút Đăng chưa bật sau khi chờ tải video',
   PRE_POST_VALIDATION_ERROR: 'Facebook báo lỗi trước khi đăng',

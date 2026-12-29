@@ -580,7 +580,7 @@ test('tool-mate UI automation supports both Vietnamese and English Facebook inte
     'Mô tả thước phim', 'Describe your reel', 'Tiếp', 'Next',
     'Thu ngắn video', 'Trim (?:your )?video', 'Chỉnh sửa thước phim', 'Edit (?:your )?reel',
     'Đối tượng của bài viết', 'Post audience', 'Audience', 'Công khai', 'Public',
-    'Thêm nhãn AI', 'Add AI label', 'Đăng', 'Post', 'Publish',
+    'Đăng', 'Post', 'Publish',
     'Bình luận', 'Comment', 'Đăng bình luận', 'Post comment',
     'Tạo thước phim', 'Create reel', 'Tạo', 'Tạo Reel', 'Tạo video ngắn',
     'Manual Cropping', 'Cắt thủ công', 'Cắt khung thủ công', 'Chỉnh sửa thủ công',
@@ -594,6 +594,11 @@ test('tool-mate UI automation supports both Vietnamese and English Facebook inte
     'Không thể tải file của bạn lên', "Your file can't be uploaded", 'Unable to upload your file', 'UPLOAD_REJECTED',
   ];
   for (const token of required) assert.ok(source.includes(token), 'missing bilingual UI token: ' + token);
+  for (const removed of ['Thêm nhãn AI', 'Add AI label', 'AI-generated content', 'AI label', 'ensureAiLabel', 'AI_LABEL_NOT_FOUND', 'AI_LABEL_NOT_TICKED']) {
+    assert.equal(source.includes(removed), false, 'AI-label step must stay removed: ' + removed);
+  }
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
+  assert.doesNotMatch(doc, /Thêm nhãn AI|Add AI label|nhãn AI/);
 });
 
 test('tool-mate reup parses view counts in English and Vietnamese formats', () => {
