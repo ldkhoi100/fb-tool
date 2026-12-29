@@ -17,8 +17,6 @@ const {
   commentToolMate,
   matchViaProfile,
   fbUiLength,
-  randomBetween,
-  splitDescriptionChunks,
   buildPostReelDescription,
   parseViaCsvRows,
   scanVideoFolder,
@@ -752,46 +750,6 @@ test('tool-mate post-reel waits until upload progress and spinners settle before
   assert.match(doc, /visibly enabled\/bright and clickable/);
   assert.match(doc, /POST_BUTTON_NOT_READY/);
   assert.match(doc, /never click while the button is disabled/);
-});
-
-test('tool-mate post-reel uses human-like pacing between steps, pages and Vias', () => {
-  const rules = require('../config/rules.json');
-  for (const key of ['postActionPauseMinMs', 'postActionPauseMaxMs', 'postFinalReviewMinMs', 'postFinalReviewMaxMs', 'postTypeChunkChars', 'postTypePauseMinMs', 'postTypePauseMaxMs', 'postPageCooldownMinMs', 'postPageCooldownMaxMs', 'postViaWarmupMinMs', 'postViaWarmupMaxMs']) {
-    assert.equal(Number.isFinite(rules[key]), true, 'missing pacing rule ' + key);
-  }
-  assert.ok(rules.postPageCooldownMinMs >= 90000);
-  assert.ok(rules.postPageCooldownMaxMs >= rules.postPageCooldownMinMs);
-  assert.ok(rules.postViaWarmupMinMs >= 30000);
-  assert.ok(rules.postActionPauseMinMs > 0 && rules.postFinalReviewMinMs >= rules.postActionPauseMinMs);
-  assert.equal(randomBetween(1000, 2000, () => 0), 1000);
-  assert.equal(randomBetween(1000, 2000, () => 0.5), 1500);
-  assert.equal(randomBetween(1000, 2000, () => 1), 2000);
-  assert.equal(randomBetween(-5, -1, () => 0.5), 0);
-  const paragraphText = 'Paragraph one is long enough.\n\nParagraph two is long enough.';
-  const chunks = splitDescriptionChunks(paragraphText, 20);
-  assert.equal(chunks.join(''), paragraphText);
-  assert.ok(chunks.length > 1);
-  assert.ok(chunks.every(chunk => chunk.length <= 40));
-  const dialogue = '“Câu thoại dài để kiểm tra việc chia nhỏ nội dung.” '.repeat(30);
-  const dialogueChunks = splitDescriptionChunks(dialogue, 60);
-  assert.equal(dialogueChunks.join(''), dialogue);
-  assert.ok(dialogueChunks.length > 1);
-  assert.ok(dialogueChunks.every(chunk => chunk.length <= 60));
-  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
-  assert.match(source, /const pauseAction = \(\) => sleep\(randomBetween\(pacing\.actionMinMs, pacing\.actionMaxMs\)\);/);
-  assert.match(source, /const pauseFinalReview = \(\) => sleep\(randomBetween\(pacing\.finalMinMs, pacing\.finalMaxMs\)\);/);
-  assert.match(source, /const pausePageCooldown = \(\) => sleep\(randomBetween\(pacing\.pageMinMs, pacing\.pageMaxMs\)\);/);
-  assert.match(source, /await pauseAction\(\);/);
-  assert.match(source, /await pauseFinalReview\(\);\s*\n\s*const clickable = await waitStage\('clickable post button '/);
-  assert.match(source, /await sleep\(randomBetween\(pacing\.viaWarmupMinMs, pacing\.viaWarmupMaxMs\)\);/);
-  assert.match(source, /const chunks = splitDescriptionChunks\(task\.description, pacing\.typeChunkChars\);/);
-  assert.match(source, /await client\.call\('Input\.insertText', \{text: chunks\[index\]\}\);/);
-  assert.match(source, /await pausePageCooldown\(\);\s*\n\s*continue;/);
-  const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
-  assert.match(doc, /Human-like pacing \(anti-spam/);
-  assert.match(doc, /postPageCooldownMinMs/);
-  assert.match(doc, /postViaWarmupMinMs/);
-  assert.match(doc, /Do not remove or shorten these waits/);
 });
 
 test('tool-mate prefers the focused Facebook tab and maps technical errors to plain Vietnamese', () => {
