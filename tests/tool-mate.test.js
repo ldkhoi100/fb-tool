@@ -38,6 +38,7 @@ const {
   friendlyErrorMessage,
   selectToolMateTarget,
   priorStopForVia,
+  mergeViaScopedResult,
   mergeReupViaResult,
   chooseReupReel,
   computeReupTrimDrag,
@@ -659,12 +660,52 @@ test('tool-mate reup maps Business Suite columns by header instead of fixed posi
   assert.match(source, /parseReupDurationText\.toString\(\)/);
 });
 
-test('tool-mate post merge keeps prior-stop semantics; reup merge records per-Via stops without aborting next Via', () => {
+test('tool-mate all modes keep per-Via stops in viaStops and let the next Via run normally', () => {
   assert.equal(priorStopForVia(null, 'Via A'), null);
   assert.equal(priorStopForVia({stopped: {reason: 'repeated_error', via: 'Via A'}, via: 'Via A'}, 'Via A'), null);
   assert.equal(priorStopForVia({stopped: {reason: 'repeated_error'}, via: 'Via A'}, 'Via A'), null);
   assert.deepEqual(priorStopForVia({stopped: {reason: 'repeated_error', via: 'Via A'}, via: 'Via A'}, 'Via B'), {reason: 'repeated_error', via: 'Via A'});
   assert.deepEqual(priorStopForVia({stopped: {reason: 'uncertain_after_click'}, via: 'Via A'}, 'Via B'), {reason: 'uncertain_after_click'});
+  const postFirst = mergeViaScopedResult({
+    existing: null,
+    raw: {results: [], errors: [{via: 'Via A', pageName: 'Page A1', code: 'CHECKPOINT', error: 'checkpoint'}], sheetUpdateResults: [], sheetErrors: [], stopped: {reason: 'checkpoint', code: 'CHECKPOINT', via: 'Via A', pageName: 'Page A1'}},
+    selectedVia: 'Via A',
+    planId: 'p1',
+    taskCount: 2,
+    skipped: [],
+    arrays: ['sheetUpdateResults', 'sheetErrors'],
+    extra: {planErrors: []},
+  });
+  assert.equal(postFirst.stopped.reason, 'checkpoint');
+  assert.equal(postFirst.viaStops.length, 1);
+  const postSecond = mergeViaScopedResult({
+    existing: postFirst,
+    raw: {results: [{via: 'Via B', ok: true, pageName: 'Page B1'}], errors: [], sheetUpdateResults: [{via: 'Via B', ok: true, verified: true, pageName: 'Page B1'}], sheetErrors: [], stopped: null},
+    selectedVia: 'Via B',
+    planId: 'p1',
+    taskCount: 2,
+    skipped: [],
+    arrays: ['sheetUpdateResults', 'sheetErrors'],
+    extra: {planErrors: []},
+  });
+  assert.equal(postSecond.stopped, null);
+  assert.equal(postSecond.viaStops.length, 1);
+  assert.equal(postSecond.viaStops[0].via, 'Via A');
+  assert.equal(postSecond.results.length, 1);
+  assert.equal(postSecond.sheetUpdateResults.length, 1);
+  assert.equal(postSecond.sheetErrors.length, 0);
+  assert.equal(postSecond.errors.length, 1);
+  const postSummary = postResultSummary({...postSecond, taskCount: 2});
+  assert.match(postSummary, /Đã đăng: 1\/2/);
+  assert.match(postSummary, /Facebook yêu cầu xác minh tại Page A1/);
+  const linkFirst = mergeViaScopedResult({existing: null, raw: {results: [], errors: [{via: 'Via A', pageId: 'p1', code: 'CHECKPOINT'}], stopped: {reason: 'checkpoint', code: 'CHECKPOINT', via: 'Via A', pageName: 'Page A1'}}, selectedVia: 'Via A', taskCount: 2, skipped: []});
+  const linkSecond = mergeViaScopedResult({existing: linkFirst, raw: {results: [{via: 'Via B', pageName: 'Page B1', reelId: 'r2'}], errors: [], stopped: null}, selectedVia: 'Via B', taskCount: 2, skipped: []});
+  assert.equal(linkSecond.stopped, null);
+  assert.equal(linkSecond.viaStops.length, 1);
+  assert.equal(linkSecond.viaStops[0].via, 'Via A');
+  const linkSummary = resultSummary(linkSecond);
+  assert.match(linkSummary, /Đã bình luận: 1\/2/);
+  assert.match(linkSummary, /Facebook yêu cầu xác minh tại Page A1/);
   const plan = {planId: 'p1', tasks: [{via: 'Via A'}, {via: 'Via B'}], skipped: []};
   const first = mergeReupViaResult(null, {
     results: [],
@@ -702,9 +743,16 @@ test('tool-mate post merge keeps prior-stop semantics; reup merge records per-Vi
   assert.match(summary, /chưa xác nhận sau khi bấm Đăng tại Page B2/);
   const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
   assert.equal((source.match(/stopped: rawResult\.stopped \|\| existing\.stopped \|\| null/g) || []).length, 0);
-  assert.equal((source.match(/stopped: rawResult\.stopped \|\| priorStopForVia\(existing, selectedVia\) \|\| null/g) || []).length, 2);
+  assert.equal((source.match(/\|\| priorStopForVia\(existing, selectedVia\)/g) || []).length, 0);
+  assert.ok((source.match(/mergeViaScopedResult\(\{/g) || []).length >= 4);
   assert.match(source, /stopped: currentStop/);
   assert.doesNotMatch(source, /carryPriorStop/);
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
+  assert.match(doc, /Common Via-isolation rule \(all modes/);
+  assert.match(doc, /Never abort the whole run for one Via's Facebook error/);
+  assert.match(doc, /Merged result files keep every Via stop in `viaStops`/);
+  assert.match(doc, /post-reel.*viaStops/s);
+  assert.match(doc, /stops only the current Via/);
 });
 
 test('tool-mate post-reel reports localized upload rejection per Page without retry', () => {

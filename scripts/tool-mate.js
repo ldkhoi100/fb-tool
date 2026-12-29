@@ -541,24 +541,38 @@ function priorStopForVia(existing, selectedVia) {
   return priorStop;
 }
 
-function mergeReupViaResult(existing, raw, plan, selectedVia) {
+function mergeViaScopedResult({existing, raw, selectedVia, planId, taskCount, skipped, arrays = [], extra = {}}) {
   const sameVia = item => !selectedVia || normalizeNameKey(item?.via) === normalizeNameKey(selectedVia);
   const currentStop = raw && raw.stopped ? {...raw.stopped, via: raw.stopped.via || selectedVia || null} : null;
   const priorStops = Array.isArray(existing?.viaStops) ? existing.viaStops : (existing?.stopped ? [existing.stopped] : []);
   const viaStops = [...priorStops.filter(stop => stop && !sameVia(stop)), ...(currentStop ? [currentStop] : [])];
   const base = existing || {};
-  return {
+  const merged = {
     ...(raw || {}),
-    planId: plan.planId,
-    taskCount: (plan.tasks || []).length,
-    results: [...(base.results || []).filter(item => !sameVia(item)), ...((raw && raw.results) || [])],
-    errors: [...(base.errors || []).filter(item => !sameVia(item)), ...((raw && raw.errors) || [])],
-    noReels: [...(base.noReels || []).filter(item => !sameVia(item)), ...((raw && raw.noReels) || [])],
-    skipped: plan.skipped || [],
+    ...(planId !== undefined ? {planId} : {}),
+    ...(taskCount !== undefined ? {taskCount} : {}),
+    ...(skipped !== undefined ? {skipped} : {}),
+    ...extra,
     viaStops,
     stopped: currentStop,
     via: selectedVia,
   };
+  for (const key of ['results', 'errors', ...arrays]) {
+    merged[key] = [...(base[key] || []).filter(item => !sameVia(item)), ...((raw && raw[key]) || [])];
+  }
+  return merged;
+}
+
+function mergeReupViaResult(existing, raw, plan, selectedVia) {
+  return mergeViaScopedResult({
+    existing,
+    raw,
+    selectedVia,
+    planId: plan.planId,
+    taskCount: (plan.tasks || []).length,
+    skipped: plan.skipped || [],
+    arrays: ['noReels'],
+  });
 }
 
 function buildLinkOnlyCandidate(preparedState, results) {
@@ -1748,9 +1762,10 @@ function resultSummary(result) {
   if (!results.length && !errors.length) lines.push('| - | - | - | Không có Reel nào được bình luận |');
   for (const item of results) lines.push(`| ${tableCell(item.pageName)} | ${tableCell(item.via)} | ${tableCell(item.reelId, 40)} | ✅ Đã bình luận |`);
   for (const item of errors) lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.reelId || '?', 40)} | ❌ ${tableCell(friendlyErrorMessage(item, 'Lỗi khi bình luận'))} |`);
-  if (result.stopped) {
-    const stop = result.stopped;
-    lines.push('');
+  const stops = Array.isArray(result.viaStops) && result.viaStops.length ? result.viaStops : (result.stopped ? [result.stopped] : []);
+  if (stops.length) lines.push('');
+  for (const stop of stops) {
+    if (!stop) continue;
     if (stop.reason === 'checkpoint') lines.push(`Đã dừng: Facebook yêu cầu xác minh tại ${stop.pageName || '-'} — giữ profile mở cho người dùng xử lý.`);
     else if (stop.reason === 'uncertain_after_click') lines.push(`Đã dừng: chưa xác nhận sau khi bấm Đăng tại ${stop.pageName || '-'} — kiểm tra thủ công trước khi chạy lại.`);
     else if (stop.reason === 'repeated_error') {
@@ -1852,21 +1867,13 @@ async function commentToolMate({runDir, cdpPort, tabUrlPart = '', via = null}) {
       if (previous.planRunId === plan.reportRunId) existing = previous;
     } catch { existing = null; }
   }
-  let result;
-  if (existing) {
-    const sameVia = item => norm(item.via) === norm(selectedVia);
-    result = {
-      ...rawResult,
-      taskCount: tasks.length,
-      results: [...(existing.results || []).filter(item => !sameVia(item)), ...rawResult.results],
-      errors: [...(existing.errors || []).filter(item => !sameVia(item)), ...rawResult.errors],
-      skipped: plan.skipped || [],
-      stopped: rawResult.stopped || priorStopForVia(existing, selectedVia) || null,
-      via: selectedVia,
-    };
-  } else {
-    result = {...rawResult, taskCount: tasks.length, skipped: plan.skipped || [], via: selectedVia};
-  }
+  const result = mergeViaScopedResult({
+    existing,
+    raw: rawResult,
+    selectedVia,
+    taskCount: tasks.length,
+    skipped: plan.skipped || [],
+  });
   fs.writeFileSync(resultPath, JSON.stringify(result, null, 2) + '\n');
   result.resultPath = resultPath;
   result.summary = resultSummary(result);
@@ -1911,9 +1918,10 @@ function postResultSummary(result) {
     if (matchedSheetKeys.has(key)) continue;
     lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ⚠️ Lỗi Status: ${tableCell(friendlyErrorMessage(item, 'Không cập nhật được Status trên Sheet'))} |`);
   }
-  if (result.stopped) {
-    const stop = result.stopped;
-    lines.push('');
+  const stops = Array.isArray(result.viaStops) && result.viaStops.length ? result.viaStops : (result.stopped ? [result.stopped] : []);
+  if (stops.length) lines.push('');
+  for (const stop of stops) {
+    if (!stop) continue;
     if (stop.reason === 'repeated_error') {
       const reason = friendlyErrorMessage({code: stop.code, error: stop.message}, 'Lỗi lặp lại');
       lines.push(`Đã dừng: lỗi lặp lại lần 2 tại ${stop.pageName || '-'} — ${tableCell(reason, 100)}`);
@@ -2034,25 +2042,16 @@ async function postToolMate({conversation = null, runDir, cdpPort, tabUrlPart = 
       rawSheetErrors = rawSheetUpdateResults.map(item => ({...item}));
     }
   }
-  let result;
-  if (existing) {
-    const sameVia = item => normalizeNameKey(item.via) === normalizeNameKey(selectedVia);
-    result = {
-      ...rawResult,
-      planId: plan.planId,
-      taskCount: tasks.length,
-      results: [...(existing.results || []).filter(item => !sameVia(item)), ...rawResult.results],
-      errors: [...(existing.errors || []).filter(item => !sameVia(item)), ...rawResult.errors],
-      sheetUpdateResults: [...(existing.sheetUpdateResults || []).filter(item => !sameVia(item)), ...rawSheetUpdateResults],
-      sheetErrors: [...(existing.sheetErrors || []).filter(item => !sameVia(item)), ...rawSheetErrors],
-      planErrors: plan.errors || [],
-      skipped: plan.skipped || [],
-      stopped: rawResult.stopped || priorStopForVia(existing, selectedVia) || null,
-      via: selectedVia,
-    };
-  } else {
-    result = {...rawResult, planId: plan.planId, taskCount: tasks.length, planErrors: plan.errors || [], skipped: plan.skipped || [], sheetUpdateResults: rawSheetUpdateResults, sheetErrors: rawSheetErrors, via: selectedVia};
-  }
+  const result = mergeViaScopedResult({
+    existing,
+    raw: {...rawResult, sheetUpdateResults: rawSheetUpdateResults, sheetErrors: rawSheetErrors},
+    selectedVia,
+    planId: plan.planId,
+    taskCount: tasks.length,
+    skipped: plan.skipped || [],
+    arrays: ['sheetUpdateResults', 'sheetErrors'],
+    extra: {planErrors: plan.errors || []},
+  });
   result.sheetUpdates = (result.sheetUpdateResults || [])
     .filter(item => item && item.ok && item.verified)
     .map(item => ({sheetRow: item.sheetRow, stt: item.stt, idStory: item.idStory, pageId: item.pageId, pageName: item.pageName, via: item.via, status: item.status || POST_STATUS_DONE}));
@@ -3537,6 +3536,7 @@ module.exports = {
   friendlyErrorMessage,
   selectToolMateTarget,
   priorStopForVia,
+  mergeViaScopedResult,
   mergeReupViaResult,
   chooseReupReel,
   computeReupTrimDrag,
