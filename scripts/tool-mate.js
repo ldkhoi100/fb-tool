@@ -1430,7 +1430,7 @@ async function runPostFlow(tasks, port, options = {}) {
             const postUploadBusyState = ${postUploadBusyState.toString()};
             const rejected = postUploadRejectedMessage(document.body && document.body.innerText || '');
             if (rejected) return {ok: false, rejected: true, message: rejected.slice(0, 220)};
-            const busy = postUploadBusyState(document, window);
+            const busy = postUploadBusyState(document, window, true);
             if (busy) return {ok: false, busy: true, busyReason: busy};
             const next = [...document.querySelectorAll('button,[role="button"]')].filter(visible).find(el => /^(?:Tiếp|Next)$/i.test((el.getAttribute('aria-label') || '').trim()) || /^(?:Tiếp|Next)$/i.test(((el.innerText || el.textContent || '') + '').trim()));
             if (!next) return {ok:false};

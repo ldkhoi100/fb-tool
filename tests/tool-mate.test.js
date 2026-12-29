@@ -900,6 +900,12 @@ test('tool-mate post-reel waits until upload progress and spinners settle before
   assert.equal(postUploadBusyState(docFor({bar: el({w: 200, h: 4})}), win, true), 'progressbar');
   const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
   assert.ok(source.includes('const postUploadBusyState = ${postUploadBusyState.toString()};'));
+  const uploadStart = source.indexOf('const uploadEnd = Date.now() + 180000');
+  const uploadDone = source.indexOf('let uiVariant;', uploadStart);
+  assert.ok(uploadStart > 0 && uploadDone > uploadStart);
+  const uploadLoop = source.slice(uploadStart, uploadDone);
+  assert.match(uploadLoop, /const busy = postUploadBusyState\(document, window, true\);/);
+  assert.doesNotMatch(uploadLoop, /postUploadBusyState\(document, window\);/);
   assert.match(source, /const hardBusy = postUploadBusyState\(document, window, true\);/);
   assert.match(source, /if \(busy\) return \{ok: false, busy: true, busyReason: busy\};/);
   assert.match(source, /'enabled post button ' \+ task\.pageName, postReadyExpr, 300000, 'POST_BUTTON_NOT_READY'/);
@@ -912,6 +918,7 @@ test('tool-mate post-reel waits until upload progress and spinners settle before
   assert.match(doc, /visibly enabled\/bright and clickable/);
   assert.match(doc, /POST_BUTTON_NOT_READY/);
   assert.match(doc, /never click while the button is disabled/);
+  assert.match(doc, /When `Tiếp`\/`Next` is enabled, ignore lingering generic `role=status`\/`aria-busy`\/spinner\/dots/);
 });
 
 test('tool-mate post-reel uses human-like pacing before actions, final review and page cooldown', () => {
