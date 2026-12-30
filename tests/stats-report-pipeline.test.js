@@ -70,7 +70,13 @@ test('short grids compare observed Views and retain chart history across runs', 
     assert.equal(saved.current.rawTotals.pageCount, 2);
     assert.equal(saved.current.pages['101'].reelOrder.length, 4);
     assert.deepEqual(saved.current.pages['101'].departedReels, []);
-    assert.deepEqual(saved.baselines.full.pages['101'], previous.baselines.full.pages['101']);
+    const mergedBaseline = saved.baselines.full.pages['101'];
+    assert.deepEqual(mergedBaseline.reels['10199'], previous.baselines.full.pages['101'].reels['10199']);
+    for (let index = 0; index < 4; index += 1) {
+      assert.deepEqual(mergedBaseline.reels[String(10100 + index)], {views: {raw: 100, text: '100', observedAt: later}});
+    }
+    assert.deepEqual(mergedBaseline.followers, {raw: 100, text: '100', observedAt: later});
+    assert.equal(mergedBaseline.checkedAt, later);
     assert.equal(saved.current.meta.totalViewsDeltaText, '-999,5K');
     assert.deepEqual(saved.history.full, [{checkedAt: at, totalViews: 2000000, pageViews: {'101': 1000000, '202': 1000000}}]);
     assert.equal(Object.hasOwn(saved, 'runErrors'), false);
@@ -93,6 +99,9 @@ test('short grids compare observed Views and retain chart history across runs', 
     const nextState = validateState(JSON.parse(fs.readFileSync(nextOutput.statePath, 'utf8')));
     assert.equal(nextState.current.meta.totalViewsDeltaText, '+200');
     assert.match(nextOutput.chatSummary, /Tăng 200 Views/);
+    assert.equal(nextState.current.pages['101'].reels['10199'].views.deltaText, '-999,5K');
+    assert.equal(nextState.current.pages['101'].reels['10199'].status.kind, 'down');
+    assert.equal(nextState.baselines.full.pages['101'].reels['10199'].views.raw, 500);
     assert.deepEqual(toDashboard(nextState).chart.points.map(point => point.value), [2000000, 1000500, 1000700]);
   } finally { fs.rmSync(directory, {recursive: true, force: true}); }
 });

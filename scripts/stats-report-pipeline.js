@@ -125,7 +125,21 @@ function createStatsReportBuilder({previous, scope}) {
       current.meta.completionText = UNCONFIRMED_GRID_COMPLETION;
       for (const id of unconfirmedIds) {
         const previousPage = source.baselines.full?.pages[id];
-        if (previousPage) baseline.pages[id] = previousPage;
+        if (previousPage) {
+          // Keep prior reels that this partial snapshot did not show, but refresh every
+          // observed reel and followers so the next run compares against the latest reading.
+          const merged = copy(previousPage);
+          merged.reels = {...copy(previousPage.reels || {})};
+          const observed = baseline.pages[id];
+          for (const [rid, reel] of Object.entries((observed && observed.reels) || {})) {
+            merged.reels[rid] = copy(reel);
+          }
+          if (observed && observed.checkedAt && (!merged.checkedAt || Date.parse(observed.checkedAt) >= Date.parse(merged.checkedAt))) {
+            merged.checkedAt = observed.checkedAt;
+            merged.followers = copy(observed.followers);
+          }
+          baseline.pages[id] = merged;
+        }
       }
     }
     const candidate = {schema: source.schema, current, baselines: {full: baseline}, history: copy(source.history), integrity: null,
