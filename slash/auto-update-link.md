@@ -4,9 +4,17 @@ Machine-local adaptation: before starting, read `node scripts/local-overrides.js
 
 Apply `../references/unavailable-content.md` first: retry “Trang này hiện không hiển thị” / Page-not-available until success without a total cap. Only the distinct content-unavailable panel skips the Page and produces an error-bearing report. In the user-facing reply, explain skipped/unchecked items briefly in Vietnamese and keep internal runner/checkpoint diagnostics out of chat.
 
-Always run this command in the OpenCode browser using its browser tools. Never substitute MateLogin/CDP, another browser, headless fetches or synthesized/mocked data for the Facebook link scan.
+Always run this command's browser scan in the OpenCode browser using its browser tools. Never substitute MateLogin/CDP, another browser, headless fetches or synthesized/mocked data for the Facebook link scan. **Exception:** the explicit `mode: direct` path below is a user-requested direct marker update and performs no Facebook work and opens no browser.
 
-Load the selected profile from the API, scan Page-authored link comments on eligible Reels and update only Linked.
+Load the selected profile from the API, scan Page-authored link comments on eligible Reels and update only Linked. When the user explicitly requests `mode: direct`, convert the requested stored `☣️` Reels straight to `✅` without any browser check.
+
+## Modes
+
+- **Default (no `mode:` or `mode: scan`):** run the browser link scan below for every stored `☣️` Reel.
+- **`mode: direct`:** convert `☣️` → `✅` directly in the stored report, only when the user explicitly asks for direct conversion (for example `/auto-update-link mode: direct`). Never choose this mode on your own and never use it as a fallback when the browser scan fails, is blocked or cannot find a link. Optional targets after `target:` keep the update scoped to the requested Reels; without `target:` convert every stored `☣️` Reel. Targets are comma-separated and may be a full Reel ID/URL or a Page name (all stored `☣️` Reels of that Page); resolve “Reel N của Page X” to that Reel's stored ID. Only entries currently marked `☣️` change to `✅`; `✅` and `❌` stay untouched, and Views, Status, velocity, timestamps, baselines, history, statsScope and runErrors policy stay as in the link-only transaction. Do not open Facebook, do not run `facebook-permissions.js`, and do not touch browser tabs.
+  1. Prepare the profile/run directory per `../references/profiles.md` and require the pinned API report to have `current` with stored `☣️` entries. If there is no stored `☣️`, stop and report that there is nothing to convert.
+  2. Build the candidate with `node scripts/auto-update-link-direct.js RUN_DIR/fb_stats_data.json RUN_DIR/link-direct-candidate.json --all` (or repeat `--reel <id|url>` / `--page "<page name>"` for each resolved target). The script prints `{changed, alreadyLinked, unmatched, requested}`; report unmatched or already-`✅` targets briefly and do not treat them as converted.
+  3. Finalize once with `COMMAND=/auto-update-link` using the normal link-only finalizer (`node scripts/finalize-state.js RUN_DIR/link-direct-candidate.json RUN_DIR/fb_stats_data.json /auto-update-link`), publish the fresh state under `../references/profiles.md`, print the finalizer's exact `chatSummary`, then add `Đã chuyển trực tiếp Y Reel ☣️ thành ✅ (không kiểm tra trình duyệt); còn Z Reel ☣️.` End with the elapsed line. Never claim browser checks or inspected comments for this mode.
 
 Apply `../references/browser-tabs.md` before work, during retry/replacement, and before returning.
 

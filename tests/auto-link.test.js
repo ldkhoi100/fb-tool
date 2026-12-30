@@ -570,3 +570,62 @@ test('link Code Mode runner bounds each call and resumes from checkpoint without
   assert.equal(mock2.calls.some(call => call.method === 'read' && call.args.reelId === '1760781692287194'), false);
   assert.equal(mock2.calls.filter(call => call.method === 'navigate').length, 1);
 });
+
+test('auto-update-link mode direct converts only requested stored warning markers without browser work', () => {
+  const {createStatsReportBuilder} = require('../scripts/stats-report-pipeline');
+  const {statsScopeFromInput} = require('../scripts/page-grid-rules');
+  const {sealState, validateState} = require('../scripts/state-lib');
+  const {finalizeState} = require('../scripts/finalize-state');
+  const {buildDirectLinkCandidate, extractReelId} = require('../scripts/auto-update-link-direct');
+  const WARN = '\u2623\uFE0F', OK = '\u2705', NO = '\u274C';
+  const at = '2026-11-09T10:00:00.000Z';
+  const input = statsScopeFromInput(at, [
+    {pageId: '101', name: 'Page One', url: 'https://www.facebook.com/profile.php?id=101'},
+    {pageId: '202', name: 'Page Two', url: 'https://www.facebook.com/profile.php?id=202'}
+  ]);
+  const builder = createStatsReportBuilder({previous: JSON.parse(fs.readFileSync(path.join(__dirname, '../assets/facebook-stats-data-template.json'), 'utf8')), scope: input});
+  builder.accept({page: {pageId: '101'}, kind: 'committed', reason: 'short-grid', observedAt: at, followers: 5, pageName: 'Page One', cards: [
+    {id: '1700000000000001', url: 'https://www.facebook.com/reel/1700000000000001/', views: 6000, observedAt: at},
+    {id: '1700000000000002', url: 'https://www.facebook.com/reel/1700000000000002/', views: 1000, observedAt: at}
+  ]});
+  builder.accept({page: {pageId: '202'}, kind: 'committed', reason: 'short-grid', observedAt: at, followers: 8, pageName: 'Page Two', cards: [
+    {id: '1700000000000003', url: 'https://www.facebook.com/reel/1700000000000003/', views: 7000, observedAt: at}
+  ]});
+  const source = sealState(builder.build());
+  assert.equal(source.current.pages['101'].reels['1700000000000001'].linked, WARN);
+  assert.equal(source.current.pages['101'].reels['1700000000000002'].linked, NO);
+  assert.equal(source.current.pages['202'].reels['1700000000000003'].linked, WARN);
+  assert.equal(extractReelId('https://www.facebook.com/reel/1700000000000003/?s=1'), '1700000000000003');
+  assert.equal(extractReelId('1700000000000001'), '1700000000000001');
+
+  const targeted = buildDirectLinkCandidate(source, {reels: ['https://www.facebook.com/reel/1700000000000003/'], pages: ['Page One', 'missing page']});
+  assert.deepEqual(targeted.changed.map(item => item.reelId).sort(), ['1700000000000001', '1700000000000003']);
+  assert.deepEqual(targeted.unmatched.map(item => item.reason), ['page-not-found']);
+  assert.equal(targeted.candidate.current.pages['101'].reels['1700000000000001'].linked, OK);
+  assert.equal(targeted.candidate.current.pages['101'].reels['1700000000000002'].linked, NO);
+  assert.equal(targeted.candidate.current.pages['202'].reels['1700000000000003'].linked, OK);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-direct-link-'));
+  try {
+    const statePath = path.join(dir, 'fb_stats_data.json');
+    fs.writeFileSync(statePath, JSON.stringify(source));
+    const delivery = finalizeState({candidate: targeted.candidate, statePath, command: '/auto-update-link'});
+    const saved = validateState(JSON.parse(fs.readFileSync(delivery.statePath, 'utf8')));
+    assert.equal(saved.current.pages['101'].reels['1700000000000001'].linked, OK);
+    assert.equal(saved.current.pages['101'].reels['1700000000000002'].linked, NO);
+    assert.equal(saved.current.pages['202'].reels['1700000000000003'].linked, OK);
+    assert.equal(saved.current.checkedAt, source.current.checkedAt);
+    assert.deepEqual(saved.current.pages['101'].reels['1700000000000001'].views, source.current.pages['101'].reels['1700000000000001'].views);
+    assert.deepEqual(saved.baselines, source.baselines);
+    assert.deepEqual(saved.history, source.history);
+    assert.deepEqual(saved.statsScope, source.statsScope);
+    assert.equal(Object.hasOwn(saved, 'runErrors'), false);
+
+    const all = buildDirectLinkCandidate(source, {all: true});
+    assert.equal(all.changed.length, 2);
+    const already = buildDirectLinkCandidate({...source, current: {...source.current, pages: {...source.current.pages, '202': {...source.current.pages['202'], reels: {'1700000000000003': {...source.current.pages['202'].reels['1700000000000003'], linked: OK}}}}}}, {reels: ['1700000000000003']});
+    assert.equal(already.changed.length, 0);
+    assert.equal(already.alreadyLinked.length, 1);
+    assert.throws(() => buildDirectLinkCandidate(source, {}), /Specify --all/);
+  } finally { fs.rmSync(dir, {recursive: true, force: true}); }
+});
