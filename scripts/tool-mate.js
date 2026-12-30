@@ -903,7 +903,43 @@ function createPageEnsurer({client, evaluate, waitFor, clickPoint, clickMatch, l
   const accountExpr = `document.querySelector('[aria-label="Tài khoản, trang cá nhân của bạn"], [aria-label="Your account, your profile"], [aria-label="Your profile"], [aria-label="Account"]') || [...document.querySelectorAll('button,[role="button"]')].find(e => /^(?:Tài khoản|Your account|Your profile|Account)(?:,|$)/i.test((e.getAttribute('aria-label') || '').trim()))`;
   const dialogExpr = `[...document.querySelectorAll('[role="dialog"]')].find(d => /Xem tất cả trang cá nhân|Trang cá nhân của bạn|Chọn trang cá nhân|Chuyển nhanh trang cá nhân|See all profiles|Your profiles|Choose profile|Select profile|Switch profiles?|Switch between profiles|Profiles and Pages/i.test(d.innerText || ''))`;
   const chooserExpr = `[...document.querySelectorAll('[role="dialog"]')].find(d => /Chọn trang cá nhân|Trang & trang cá nhân của bạn|Tìm kiếm trang cá nhân và Trang|Choose profile|Select profile|Profiles and Pages|Search profiles and Pages|Search profiles/i.test(d.innerText || ''))`;
+  const forcedSwitchExpr = `(() => {
+    const visible = el => { if (!el) return false; const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; };
+    const href = location.href || '';
+    const body = (document.body && document.body.innerText) || '';
+    const forced = /\\/forced_account_switch(?:\\/|\\?|$)/i.test(href) || (/(?:Chuyển tài khoản|Switch account)/i.test(body) && /(?:Bạn cần chuyển sang|You need to switch to)/i.test(body) && /(?:Tiếp tục|Continue)/i.test(body));
+    if (!forced) return {forced:false};
+    const btn = [...document.querySelectorAll('button,[role="button"],a,input[type="submit"]')].filter(visible).find(e => /^(?:Tiếp tục|Continue)$/i.test(((e.innerText || e.value || e.textContent || '') + '').trim()) || /^(?:Tiếp tục|Continue)$/i.test((e.getAttribute('aria-label') || '').trim()));
+    if (!btn) return {forced:true, ok:false};
+    btn.scrollIntoView({block:'center', inline:'center'});
+    const r = btn.getBoundingClientRect();
+    return {forced:true, ok:true, x:r.x+r.width/2, y:r.y+r.height/2, text:((btn.innerText || btn.value || btn.textContent || '') + '').trim().slice(0,40)};
+  })()`;
+  const clearForcedAccountSwitch = async () => {
+    let sawForced = false;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const state = await evaluate(forcedSwitchExpr).catch(() => null);
+      if (!state || !state.forced) return sawForced;
+      sawForced = true;
+      if (state.ok) {
+        await clickPoint(state.x, state.y);
+      } else {
+        await evaluate(`(() => { const visible = el => { if (!el) return false; const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; }; const btn = [...document.querySelectorAll('button,[role="button"],a,input[type="submit"]')].filter(visible).find(e => /^(?:Tiếp tục|Continue)$/i.test(((e.innerText || e.value || e.textContent || '') + '').trim()) || /^(?:Tiếp tục|Continue)$/i.test((e.getAttribute('aria-label') || '').trim())); if (!btn) return false; btn.click(); return true; })()`).catch(() => false);
+      }
+      await sleep(350);
+      const waitEnd = Date.now() + 8000;
+      while (Date.now() < waitEnd) {
+        const after = await evaluate(`(() => ({forced: /\\/forced_account_switch(?:\\/|\\?|$)/i.test(location.href || '')}))()`).catch(() => ({forced:false}));
+        if (!after || !after.forced) return sawForced;
+        await sleep(250);
+      }
+      await evaluate(`(() => { const visible = el => { if (!el) return false; const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; }; const btn = [...document.querySelectorAll('button,[role="button"],a,input[type="submit"]')].filter(visible).find(e => /^(?:Tiếp tục|Continue)$/i.test(((e.innerText || e.value || e.textContent || '') + '').trim()) || /^(?:Tiếp tục|Continue)$/i.test((e.getAttribute('aria-label') || '').trim())); if (!btn) return false; btn.click(); return true; })()`).catch(() => false);
+      await sleep(600);
+    }
+    return sawForced;
+  };
   return async pageName => {
+    await clearForcedAccountSwitch();
     await waitFor('account menu button', `(${locator(accountExpr)})`, 12000);
     await clickMatch('account menu button', accountExpr);
     await waitFor('account menu dialog', `(() => ({ok: !!(${dialogExpr})}))()`, 8000);

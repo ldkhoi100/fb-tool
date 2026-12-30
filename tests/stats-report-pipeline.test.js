@@ -340,9 +340,13 @@ function codeModeGridBrowser(byPage) {
         calls.push({method:'evaluate', tabID, kind:'download'});
         return {value:{ok:true, bytes:JSON.stringify(payload).length, filename}};
       }
-      calls.push({method:'evaluate', tabID, kind:'reader', bytes:script.length});
+      const kind = /readStatsGrid/.test(script) ? 'reader' : 'forced-switch';
+      calls.push({method:'evaluate', tabID, kind, bytes:script.length});
       const match = script.match(/"pageId":"(\d+)"/);
-      if (!match) throw new Error('Mock reader script has no pageId');
+      if (!match) {
+        if (kind === 'forced-switch') return {value:{forced:false, href:'https://www.facebook.com/'}};
+        throw new Error('Mock reader script has no pageId');
+      }
       const list = byPage[match[1]];
       const next = Array.isArray(list) ? (list.length > 1 ? list.shift() : list[0]) : list;
       if (typeof next === 'function') return {value: next(match[1])};

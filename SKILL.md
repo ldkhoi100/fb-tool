@@ -5,7 +5,7 @@ description: Manage fbtool.site profiles with /set-username, /setting, /link-pro
 
 # FB Tool
 
-Version: **1.140**.
+Version: **1.141**.
 
 ## Commands
 
@@ -30,7 +30,7 @@ Version: **1.140**.
 
 1. **Resolve username:** follow [references/profiles.md](references/profiles.md); check availability before opening Facebook.
 2. **Pin source:** prepare the profile from `https://fbtool.site/` via `profile-sync.js`; use the API baseline, run directory, and Page scope. Preparation failure stops the run.
-3. **Apply the slash file:** for commands reading Facebook via OpenCode browser, use [references/direct-dom-reading.md](references/direct-dom-reading.md); both measurement commands also use [references/grid-readiness.md](references/grid-readiness.md) and its bundled scanner. `/auto-update-link` uses the shared direct reader plus its packaged Code Mode runner/reader (`references/link-code-mode-runner.md`). `/tool-mate` uses the MateLogin profile CDP session per [slash/tool-mate.md](slash/tool-mate.md).
+3. **Apply the slash file:** for commands reading Facebook via OpenCode browser, use [references/direct-dom-reading.md](references/direct-dom-reading.md); both measurement commands also use [references/grid-readiness.md](references/grid-readiness.md) and its bundled scanner. `/auto-update-link` uses the shared direct reader plus its packaged Code Mode runner/reader (`references/link-code-mode-runner.md`). `/tool-mate` uses the MateLogin profile CDP session per [slash/tool-mate.md](slash/tool-mate.md). In `post-reel` and `/stats-fanpage` (including `mode: auto-link`), a Facebook `forced_account_switch` page (`Chuyển tài khoản` / `Switch account`, `Tiếp tục` / `Continue`) is handled by clicking Continue automatically and resuming; it is never a checkpoint/Page failure/stop.
 4. **Finalize/publish:** follow [references/state-and-output.md](references/state-and-output.md) once; publish fresh verified JSON to fbtool.site with the standing authorization in `references/profiles.md`; return only the user-meaningful summary and conditional file delivery rule. Keep internal `runId`, hashes, paths, raw statuses/codes, and tool/CLI output out of the user-facing reply (see “User-facing reply hygiene” in `state-and-output.md`).
 
 ## Shared rules

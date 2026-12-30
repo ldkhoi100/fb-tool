@@ -618,3 +618,30 @@ test('auto-update-link direct conversion selects stored ☣️ by all/Page/Reel 
   assert.match(doc, /scripts\/auto-link-direct\.js/);
   assert.match(doc, /--publish --json/);
 });
+
+test('post-reel and stats auto-link handle Facebook forced account switch automatically', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = path.join(__dirname, '..');
+  const toolMate = fs.readFileSync(path.join(root, 'scripts', 'tool-mate.js'), 'utf8');
+  const statsRunner = fs.readFileSync(path.join(root, 'assets', 'stats-code-runner.js'), 'utf8');
+  const toolDoc = fs.readFileSync(path.join(root, 'slash', 'tool-mate.md'), 'utf8');
+  const statsDoc = fs.readFileSync(path.join(root, 'slash', 'stats-fanpage.md'), 'utf8');
+  const runnerDoc = fs.readFileSync(path.join(root, 'references', 'stats-code-mode-runner.md'), 'utf8');
+  assert.match(toolMate, /clearForcedAccountSwitch/);
+  assert.match(toolMate, /forced_account_switch/);
+  assert.match(toolMate, /Chuyển tài khoản\|Switch account/);
+  assert.match(toolMate, /Tiếp tục\|Continue/);
+  assert.match(toolMate, /await clearForcedAccountSwitch\(\);/);
+  assert.match(statsRunner, /handleForcedAccountSwitch/);
+  assert.match(statsRunner, /forced_account_switch/);
+  assert.match(statsRunner, /Chuyển tài khoản\|Switch account/);
+  assert.match(statsRunner, /Tiếp tục\|Continue/);
+  assert.match(statsRunner, /tools\.browser\.click\(\{tabID, ref: items\[0\]\.ref\}\)/);
+  assert.match(statsRunner, /if \(await handleForcedAccountSwitch\(tabID\)\) \{\s*await tools\.browser\.navigate/);
+  assert.match(toolDoc, /forced_account_switch/);
+  assert.match(toolDoc, /not a checkpoint or Via failure/);
+  assert.match(statsDoc, /Forced account switch page/);
+  assert.match(statsDoc, /mode: auto-link/);
+  assert.match(runnerDoc, /forced_account_switch/);
+});

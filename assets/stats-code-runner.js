@@ -112,6 +112,60 @@ const readPage = async (tabID, page) => {
   return value;
 };
 
+function parseRefLines(content) {
+  const items = [];
+  for (const rawLine of String(content || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    const match = line.match(/^@?(e\d+)\s+\[([^\]]+)\]\s+"((?:\\.|[^"])*)"/);
+    if (!match) continue;
+    let label = match[3];
+    try { label = JSON.parse('"' + match[3] + '"'); } catch (_) { label = match[3]; }
+    items.push({ref: match[1], role: match[2], label, line});
+  }
+  return items;
+}
+
+const forcedSwitchState = async tabID => {
+  try {
+    const value = await evaluate(tabID, `(() => {
+      const href = location.href || '';
+      const body = (document.body && document.body.innerText) || '';
+      const forced = /\\/forced_account_switch(?:\\/|\\?|$)/i.test(href) || (/(?:Chuyển tài khoản|Switch account)/i.test(body) && /(?:Bạn cần chuyển sang|You need to switch to)/i.test(body) && /(?:Tiếp tục|Continue)/i.test(body));
+      return {forced, href};
+    })()`);
+    return value && value.forced ? value : null;
+  } catch (_) {
+    return null;
+  }
+};
+
+const handleForcedAccountSwitch = async tabID => {
+  let saw = false;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const state = await forcedSwitchState(tabID);
+    if (!state) return saw;
+    saw = true;
+    let clicked = false;
+    for (const query of ['Tiếp tục', 'Continue']) {
+      let found = null;
+      try { found = await tools.browser.find({tabID, query, interactive: true, maxLines: 60, maxChars: 8000}); } catch (_) { found = null; }
+      const items = parseRefLines(found && found.content).filter(item => /button|link/i.test(item.role) && /^(?:Tiếp tục|Continue)$/i.test(item.label));
+      if (items.length) {
+        await tools.browser.click({tabID, ref: items[0].ref});
+        clicked = true;
+        break;
+      }
+    }
+    if (!clicked) { await pause(tabID); continue; }
+    await pause(tabID);
+    for (let wait = 0; wait < 30; wait += 1) {
+      await tools.browser.wait({tabID, delayMs: 250});
+      if (!(await forcedSwitchState(tabID))) return true;
+    }
+  }
+  return saw;
+};
+
 const downloadBatch = async (payload, tabID) => {
   const download = await evaluate(tabID, `(() => {
     const data = ${JSON.stringify(payload)};
@@ -179,8 +233,13 @@ const recordFailure = (page, failure) => {
 };
 
 const scanPage = async (tabID, page) => {
+  const targetUrl = 'https://www.facebook.com/profile.php?id=' + encodeURIComponent(page.pageId) + '&sk=reels_tab';
   await pause(tabID);
-  await tools.browser.navigate({tabID, url: 'https://www.facebook.com/profile.php?id=' + encodeURIComponent(page.pageId) + '&sk=reels_tab'});
+  await tools.browser.navigate({tabID, url: targetUrl});
+  if (await handleForcedAccountSwitch(tabID)) {
+    await tools.browser.navigate({tabID, url: targetUrl});
+    await handleForcedAccountSwitch(tabID);
+  }
   await tools.browser.wait({tabID, selector: '[role="main"]', timeout: gridWaitMs});
   let snap = await readPage(tabID, page);
   const zeroStarted = Date.now();

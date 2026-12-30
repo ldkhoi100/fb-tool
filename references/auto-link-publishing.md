@@ -1,6 +1,6 @@
 # Auto-link publishing
 
-Use for `/stats-fanpage: mode: auto-link`. Run the normal measurement first, then publish stories for Reels marked `☣️`. Reels without `☣️` are ignored; when no Reel carries `☣️`, finish with the normal stats report.
+Use for `/stats-fanpage: mode: auto-link`. Run the normal measurement first (if Facebook redirects to `forced_account_switch` / `Chuyển tài khoản`, the stats runner automatically clicks `Tiếp tục`/`Continue`, waits, and reopens the target Page), then publish stories for Reels marked `☣️`. Reels without `☣️` are ignored; when no Reel carries `☣️`, finish with the normal stats report.
 
 Settings come from the active profile's `/setting` values on fbtool.site: `apiweb` (story token) and `excel` (Google Sheets link). The spreadsheet always uses fixed tabs `Story` (stories) and `Via` (status); there is no `sheet` setting. When `sheet_webhook` + `sheet_secret` are also configured, the same Apps Script Web App used by `post-reel` writes the `Link Mới` column through `action: "update_links"`; if they are absent, the agent keeps the browser UI write fallback below. Never hardcode settings and never keep them only in chat memory. See [apps-script-sheet-webhook.md](apps-script-sheet-webhook.md).
 
