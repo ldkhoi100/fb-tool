@@ -32,6 +32,10 @@ const VIDEO_EXT = /\.(?:mp4|mov|mkv|webm|m4v|avi)$/i;
 const POST_UI_LIMIT = 2449;
 const POST_STATUS_DONE = 'Đang làm';
 const VIA_STATUS_SUSPENDED = 'Ngưng';
+const FACEBOOK_VIA_FAILURE_CODES = new Set(['CHECKPOINT', 'POST_FAILED', 'REUP_PUBLISH_FAILED']);
+function isFacebookViaFailure(item) {
+  return FACEBOOK_VIA_FAILURE_CODES.has(String(item?.code || '').trim());
+}
 const PLAN_FILE = 'tool-mate-plan.json';
 const RESULT_FILE = 'tool-mate-result.json';
 const FINAL_FILE = 'tool-mate-final.json';
@@ -1788,9 +1792,10 @@ async function markViaSuspended(settings, viaName, options = {}) {
 }
 
 async function attachViaSuspendForStop({conversation, raw, selectedVia, updateSettingsImpl = updateSettings, markOptions = {}}) {
-  const hasFailure = Boolean(raw && (raw.stopped || (Array.isArray(raw.errors) && raw.errors.length > 0)));
-  if (!hasFailure) return null;
-  const via = selectedVia || raw.stopped?.via || raw.errors?.[0]?.via || '';
+  const failures = [...((raw && Array.isArray(raw.errors)) ? raw.errors : []), ...(raw && raw.stopped ? [raw.stopped] : [])];
+  const facebookFailure = failures.find(isFacebookViaFailure) || null;
+  if (!facebookFailure) return null;
+  const via = selectedVia || facebookFailure.via || raw.stopped?.via || raw.errors?.[0]?.via || '';
   const base = {ok: false, via, status: VIA_STATUS_SUSPENDED, total: 0, updatedCount: 0, results: [], errors: []};
   if (!conversation) return {...base, message: 'Thiếu thư mục hội thoại để đọc cấu hình Sheet'};
   let settings;
@@ -2892,6 +2897,13 @@ async function runReupFlow(tasks, port, options = {}) {
     const dlgs = [...document.querySelectorAll('[role="dialog"]')].filter(visible);
     const dlg = dlgs.find(d => /Publish video|Xuất bản video|Đăng video|Review and publish|Xem lại và xuất bản|Publish reels|Publish both|Đăng thước phim|Xuất bản thước phim|Đăng cả hai/i.test(d.innerText || ''));
     if (!dlg) return {ok: false, reason: 'no_dialog'};
+    const publishRe = /^(?:publish reels?|publish|dang thuoc phim|xuat ban thuoc phim|dang video ngan|xuat ban video ngan|dang reel|xuat ban reel|dang|xuat ban)$/;
+    const bothRe = /^(?:publish both|dang ca hai|xuat ban ca hai|xuat ban ca hai thuoc phim)$/;
+    const buttonEls = [...dlg.querySelectorAll('button,[role="button"]')].filter(visible);
+    const labelOf = e => (e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim();
+    const isDisabled = e => e.getAttribute('aria-disabled') === 'true' || e.disabled === true;
+    const publishTarget = buttonEls.find(e => publishRe.test(clean(labelOf(e))) && !/both|ca hai/.test(clean(labelOf(e))) && !isDisabled(e)) || buttonEls.find(e => publishRe.test(clean(labelOf(e))) && !/both|ca hai/.test(clean(labelOf(e))));
+    if (publishTarget) { try { publishTarget.scrollIntoView({block: 'center', inline: 'center'}); } catch (error) {} }
     const boxes = [...dlg.querySelectorAll('input[type="checkbox"]')].filter(visible).filter(e => e.getAttribute('role') !== 'switch').map((e, i) => {
       const r = e.getBoundingClientRect();
       const wrap = e.closest('label') || e.parentElement;
@@ -2902,18 +2914,16 @@ async function runReupFlow(tasks, port, options = {}) {
     let stories = boxes.find(b => /^(?:stories|tin)\\b/.test(b.cleanLabel)) || null;
     if (!reels) reels = boxes[0] || null;
     if (!stories) stories = boxes.find(b => b !== reels) || null;
-    const btns = [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).map(e => {
+    const btns = buttonEls.map(e => {
       const r = e.getBoundingClientRect();
-      const text = (e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim();
+      const text = labelOf(e);
       const cx = r.x + r.width / 2, cy = r.y + r.height / 2;
       const hit = document.elementFromPoint(cx, cy);
       const style = getComputedStyle(e);
       const dimmed = style.pointerEvents === 'none' || Number(style.opacity == null ? 1 : style.opacity) < 0.35;
       const hittable = !!(hit && (hit === e || e.contains(hit) || hit.contains(e)));
-      return {text, cleanText: clean(text), disabled: e.getAttribute('aria-disabled') === 'true' || e.disabled === true, x: cx, y: cy, clickable: !dimmed && r.width > 0 && r.height > 0 && hittable};
+      return {text, cleanText: clean(text), disabled: isDisabled(e), x: cx, y: cy, hittable, clickable: !dimmed && r.width > 0 && r.height > 0};
     });
-    const publishRe = /^(?:publish reels?|publish|dang thuoc phim|xuat ban thuoc phim|dang video ngan|xuat ban video ngan|dang reel|xuat ban reel|dang|xuat ban)$/;
-    const bothRe = /^(?:publish both|dang ca hai|xuat ban ca hai|xuat ban ca hai thuoc phim)$/;
     const candidates = btns.filter(b => publishRe.test(b.cleanText) && !/both|ca hai/.test(b.cleanText));
     const publish = candidates.find(b => !b.disabled) || candidates[0] || null;
     const bothBtn = btns.find(b => bothRe.test(b.cleanText)) || null;
@@ -2996,6 +3006,18 @@ async function runReupFlow(tasks, port, options = {}) {
     }
     throw fail('REUP_CAPTION_MISMATCH', 'Caption was not fully inserted for ' + task.pageName + ': ' + JSON.stringify(lastCheck).slice(0, 260));
   };
+
+  const clickPublishDom = () => evaluate(`(() => { ${VIS}
+    const clean = value => String(value == null ? '' : value).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[đĐ]/g, 'd').replace(/\\s+/g, ' ').trim().toLowerCase();
+    const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Publish video|Xuất bản video|Đăng video|Review and publish|Xem lại và xuất bản|Publish reels|Publish both|Đăng thước phim|Xuất bản thước phim|Đăng cả hai/i.test(d.innerText || ''));
+    if (!dlg) return false;
+    const publishRe = /^(?:publish reels?|publish|dang thuoc phim|xuat ban thuoc phim|dang video ngan|xuat ban video ngan|dang reel|xuat ban reel|dang|xuat ban)$/;
+    const btn = [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).find(e => publishRe.test(clean((e.innerText || e.textContent || '').replace(/\\s+/g, ' ').trim())) && !(e.getAttribute('aria-disabled') === 'true' || e.disabled === true));
+    if (!btn) return false;
+    try { btn.scrollIntoView({block: 'center', inline: 'center'}); } catch (error) {}
+    btn.click();
+    return true;
+  })()`);
 
   const runOneReel = async (task, chosen, candidates, submission, selection = null) => {
     const startedAt = Date.now();
@@ -3178,7 +3200,7 @@ async function runReupFlow(tasks, port, options = {}) {
 
     const manualOptionExpr = `(() => { ${VIS}
       const clean = value => String(value == null ? '' : value).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[đĐ]/g, 'd').replace(/\\s+/g, ' ').trim().toLowerCase();
-      const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
+      const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create (?:video|reel)|Edit (?:video|reel)|Tạo video|Tạo thước phim|Tạo Reel|Chỉnh sửa (?:video|thước phim)|Cắt (?:video|thước phim)|Crop video|Layout|Bố cục/i.test(d.innerText || ''));
       if (!dlg) return {ok: false};
       const all = [...dlg.querySelectorAll('*')].filter(visible);
       let els = all.filter(e => { const t = (e.innerText || '').trim(); return t && t.length < 140 && /Manual Cropping|Cắt thủ công|Cắt khung thủ công|Chỉnh sửa thủ công/i.test(t); });
@@ -3194,7 +3216,7 @@ async function runReupFlow(tasks, port, options = {}) {
       return {ok: true, x, y, text: (el.innerText || '').trim().slice(0, 80)};
     })()`;
     const originalOptionExpr = `(() => { ${VIS}
-      const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
+      const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create (?:video|reel)|Edit (?:video|reel)|Tạo video|Tạo thước phim|Tạo Reel|Chỉnh sửa (?:video|thước phim)|Cắt (?:video|thước phim)|Crop video|Layout|Bố cục/i.test(d.innerText || ''));
       if (!dlg) return {ok: false};
       const all = [...dlg.querySelectorAll('*')].filter(visible);
       let els = all.filter(e => { const t = (e.innerText || '').trim(); return t && t.length < 60 && /^Original(?:\\s|$)/i.test(t); });
@@ -3210,10 +3232,21 @@ async function runReupFlow(tasks, port, options = {}) {
     })()`;
 
     const cropStateExpr = `(() => { ${VIS}
-      const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
+      const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create (?:video|reel)|Edit (?:video|reel)|Tạo video|Tạo thước phim|Tạo Reel|Chỉnh sửa (?:video|thước phim)|Cắt (?:video|thước phim)|Crop video|Layout|Bố cục/i.test(d.innerText || ''));
       if (!dlg) return {ok: false, reason: 'no_dialog'};
-      const hs = [...dlg.querySelectorAll('*')].filter(visible).filter(e => /resize/.test(getComputedStyle(e).cursor)).map(e => { const r = e.getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height}; });
-      return {ok: hs.length === 4, handles: hs, reason: hs.length === 4 ? '' : 'corners_missing'};
+      const hs = [...dlg.querySelectorAll('*')].filter(visible).filter(e => /resize/.test(getComputedStyle(e).cursor)).map(e => { const r = e.getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height}; }).filter(h => h.w > 0 && h.h > 0);
+      if (hs.length < 4) return {ok: false, handles: hs, reason: 'corners_missing'};
+      let handles = hs;
+      if (hs.length > 4) {
+        const centers = hs.map(h => ({...h, cx: h.x + h.w / 2, cy: h.y + h.h / 2}));
+        const minX = Math.min(...centers.map(h => h.cx)), maxX = Math.max(...centers.map(h => h.cx));
+        const minY = Math.min(...centers.map(h => h.cy)), maxY = Math.max(...centers.map(h => h.cy));
+        const pick = (tx, ty) => centers.slice().sort((a, b) => ((a.cx - tx) ** 2 + (a.cy - ty) ** 2) - ((b.cx - tx) ** 2 + (b.cy - ty) ** 2))[0];
+        const chosen = [pick(minX, minY), pick(maxX, minY), pick(minX, maxY), pick(maxX, maxY)];
+        if (new Set(chosen).size !== 4) return {ok: false, handles: hs, reason: 'corners_ambiguous'};
+        handles = chosen.map(({x, y, w, h}) => ({x, y, w, h}));
+      }
+      return {ok: handles.length === 4, handles, reason: handles.length === 4 ? '' : 'corners_missing'};
     })()`;
     let crop = null;
     let lastCropError = null;
@@ -3241,7 +3274,7 @@ async function runReupFlow(tasks, port, options = {}) {
         await clickPoint(pt.x, pt.y);
       };
       for (let attempt = 1; attempt <= 6 && !crop; attempt += 1) {
-        const waitEnd = Date.now() + 2000;
+        const waitEnd = Date.now() + 3000;
         while (Date.now() < waitEnd) {
           await sleep(70);
           const st = await evaluate(cropStateExpr);
@@ -3262,7 +3295,7 @@ async function runReupFlow(tasks, port, options = {}) {
       if (error.code === 'CHECKPOINT') throw error;
       lastCropError = {message: String(error.message || error)};
     }
-    if (!crop) throw fail('REUP_CROP_NOT_READY', 'Crop frame with 4 corners did not appear for ' + task.pageName);
+    if (!crop) throw fail('REUP_CROP_NOT_READY', 'Crop frame with 4 corners did not appear for ' + task.pageName + ': ' + JSON.stringify({cropAttempts, lastCropState, lastCropError}).slice(0, 300));
     await sleep(100);
     crop = await evaluate(cropStateExpr);
     if (!crop.ok) throw fail('REUP_CROP_NOT_READY', 'Crop frame with 4 corners not ready for ' + task.pageName);
@@ -3338,7 +3371,7 @@ async function runReupFlow(tasks, port, options = {}) {
     }
     if (!cropDrag) throw fail('REUP_CROP_FAILED', 'Crop corner did not move for ' + task.pageName);
 
-    await clickDialogButton('layout Next ' + task.pageName, '/Create video|Tạo video|Tạo thước phim|Tạo Reel/i', '/^(?:Next|Tiếp)$/i', 'REUP_NEXT_MISSING');
+    await clickDialogButton('layout Next ' + task.pageName, '/Create (?:video|reel)|Edit (?:video|reel)|Tạo video|Tạo thước phim|Tạo Reel|Chỉnh sửa (?:video|thước phim)|Cắt (?:video|thước phim)|Crop video|Layout|Bố cục/i', '/^(?:Next|Tiếp)$/i', 'REUP_NEXT_MISSING');
 
     let pub = null;
     const pubDeadline = Date.now() + 30000;
@@ -3401,7 +3434,12 @@ async function runReupFlow(tasks, port, options = {}) {
     submission.clicked = true;
 
     const clickAt = Date.now();
-    await clickPoint(readyBtn.x, readyBtn.y);
+    if (readyBtn.hittable === false) {
+      const domClicked = await clickPublishDom();
+      if (!domClicked) await clickPoint(readyBtn.x, readyBtn.y);
+    } else {
+      await clickPoint(readyBtn.x, readyBtn.y);
+    }
 
     const closeDeadline = clickAt + 180000;
     let closed = false;
@@ -3693,6 +3731,7 @@ module.exports = {
   priorStopForVia,
   mergeViaScopedResult,
   mergeReupViaResult,
+  isFacebookViaFailure,
   markViaSuspended,
   markViaStoppedCommand,
   attachViaSuspendForStop,

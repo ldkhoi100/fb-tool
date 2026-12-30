@@ -43,6 +43,7 @@ const {
   priorStopForVia,
   mergeViaScopedResult,
   mergeReupViaResult,
+  isFacebookViaFailure,
   markViaSuspended,
   attachViaSuspendForStop,
   suspendSummaryLines,
@@ -840,9 +841,15 @@ test('tool-mate failed Via sets every Via row Status to Ngưng via webhook and v
   const failedVerify = await markViaSuspended(settings, 'Via A', {rows, fetchImpl, retries: 0, verifyStatuses: async stts => new Map(stts.map(stt => [stt, 'Chưa làm']))});
   assert.equal(failedVerify.ok, false);
   assert.equal(failedVerify.updatedCount, 0);
+  assert.equal(isFacebookViaFailure({code: 'CHECKPOINT'}), true);
+  assert.equal(isFacebookViaFailure({code: 'POST_FAILED'}), true);
+  assert.equal(isFacebookViaFailure({code: 'REUP_PUBLISH_FAILED'}), true);
+  for (const code of ['REUP_CROP_NOT_READY', 'REUP_PUBLISH_BUTTON_NOT_FOUND', 'REUP_EDITOR_NOT_OPEN', 'UPLOAD_REJECTED', 'REUP_CAPTION_MISMATCH', 'POST_BUTTON_NOT_READY', 'POST_TIMEOUT']) {
+    assert.equal(isFacebookViaFailure({code}), false, 'non-Facebook UI error must not suspend Via: ' + code);
+  }
   const viaSuspend = await attachViaSuspendForStop({
     conversation: 'conv',
-    raw: {errors: [{via: 'Via A', code: 'REUP_EDITOR_NOT_OPEN'}], stopped: null},
+    raw: {errors: [{via: 'Via A', code: 'REUP_PUBLISH_FAILED'}], stopped: null},
     selectedVia: 'Via A',
     updateSettingsImpl: async () => ({settings}),
     markOptions: {rows, fetchImpl, retries: 0, verifyStatuses: async stts => new Map(stts.map(stt => [stt, 'Ngưng']))},
@@ -850,6 +857,10 @@ test('tool-mate failed Via sets every Via row Status to Ngưng via webhook and v
   assert.equal(viaSuspend.ok, true);
   assert.equal(viaSuspend.updatedCount, 2);
   assert.equal(await attachViaSuspendForStop({conversation: 'conv', raw: {errors: [], stopped: null}, selectedVia: 'Via A', updateSettingsImpl: async () => ({settings})}), null);
+  assert.equal(await attachViaSuspendForStop({conversation: 'conv', raw: {errors: [{via: 'Via A', code: 'REUP_CROP_NOT_READY'}], stopped: null}, selectedVia: 'Via A', updateSettingsImpl: async () => ({settings})}), null);
+  assert.equal(await attachViaSuspendForStop({conversation: 'conv', raw: {errors: [{via: 'Via A', code: 'REUP_PUBLISH_BUTTON_NOT_FOUND'}], stopped: null}, selectedVia: 'Via A', updateSettingsImpl: async () => ({settings})}), null);
+  assert.equal(await attachViaSuspendForStop({conversation: 'conv', raw: {errors: [], stopped: {reason: 'repeated_error', code: 'REUP_CROP_NOT_READY', via: 'Via A'}}, selectedVia: 'Via A', updateSettingsImpl: async () => ({settings})}), null);
+  assert.equal((await attachViaSuspendForStop({conversation: 'conv', raw: {errors: [], stopped: {reason: 'checkpoint', code: 'CHECKPOINT', via: 'Via A'}}, selectedVia: 'Via A', updateSettingsImpl: async () => ({settings}), markOptions: {rows, fetchImpl, retries: 0, verifyStatuses: async stts => new Map(stts.map(stt => [stt, 'Ngưng']))}})).ok, true);
   const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
   assert.match(source, /const VIA_STATUS_SUSPENDED = 'Ngưng';/);
   assert.match(source, /viaSuspend = await attachViaSuspendForStop\(\{conversation: effectiveConversation, raw: rawResult, selectedVia\}\);/);
@@ -859,14 +870,15 @@ test('tool-mate failed Via sets every Via row Status to Ngưng via webhook and v
   assert.match(source, /lines\.push\(\.\.\.suspendSummaryLines\(result\)\);/);
   const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
   assert.match(doc, /Status `Ngưng` for a failed Via \(all modes\)/);
+  assert.match(doc, /Non-Facebook \/ UI-automation \/ skill errors must NOT change any Status/);
   assert.match(doc, /each update `expectedStatus` = that row's current Status/);
   assert.match(doc, /status:"Ngưng"/);
   assert.match(doc, /mark-via-stopped CONVERSATION RUN_DIR --via/);
-  assert.match(doc, /Proxy\/profile launch failures are NOT Facebook errors: do NOT change any Status for them/);
+  assert.match(doc, /proxy\/profile launch failures, crop frame missing, publish button not clickable\/obscured/);
   assert.match(doc, /NEVER for proxy\/profile\/launch failures/);
   assert.match(doc, /Never use browser DOM or Google Drive MCP for this write/);
   const skillDoc = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
-  assert.match(skillDoc, /Proxy\/profile launch failures are NOT Facebook errors: do not change any Status for them/);
+  assert.match(skillDoc, /Non-Facebook\/UI-automation\/skill errors and proxy\/profile launch failures/);
 });
 
 test('tool-mate post-reel reports localized upload rejection per Page without retry', () => {
@@ -1018,7 +1030,10 @@ test('tool-mate reup-reel uses human-like pacing before actions, final review an
   assert.match(reup, /await pauseAction\(\);\s*\n\s*await clickPoint\(menuBtn\.x, menuBtn\.y\);/);
   assert.match(reup, /await pauseFinalReview\(\);\s*\n\s*let readyBtn = null;/);
   assert.match(reup, /candidate && !candidate\.disabled && candidate\.clickable/);
-  assert.match(reup, /clickable: !dimmed && r\.width > 0 && r\.height > 0 && hittable/);
+  assert.match(reup, /hittable, clickable: !dimmed && r\.width > 0 && r\.height > 0/);
+  assert.match(reup, /if \(readyBtn\.hittable === false\)/);
+  assert.match(reup, /const domClicked = await clickPublishDom\(\);/);
+  assert.match(reup, /publishTarget\.scrollIntoView\(\{block: 'center', inline: 'center'\}\)/);
   assert.match(reup, /await client\.call\('Input\.insertText', \{text: caption\}\);/);
   assert.match(reup, /await pausePageCooldown\(\);/);
   assert.doesNotMatch(reup, /splitDescriptionChunks/);
@@ -1064,8 +1079,12 @@ test('tool-mate reup crop waits only for 4-corner crop frame, not video readines
   const end = source.indexOf('let crop = null;', start);
   assert.ok(start > 0 && end > start);
   const block = source.slice(start, end);
-  assert.match(block, /ok: hs\.length === 4/);
+  assert.match(block, /hs\.length < 4/);
+  assert.match(block, /ok: handles\.length === 4/);
+  assert.match(block, /hs\.length > 4/);
   assert.doesNotMatch(block, /readyState|videoWidth|Number\.isFinite\(video\.duration\)/);
+  assert.match(source, /const waitEnd = Date\.now\(\) \+ 3000;/);
+  assert.match(source, /const clickPublishDom = \(\) => evaluate/);
   assert.match(source, /const inch = crypto\.randomInt\(2, 9\) \/ 100;/);
   assert.doesNotMatch(source, /crypto\.randomInt\(5, 21\)/);
   const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
