@@ -979,8 +979,8 @@ test('tool-mate post-reel uses human-like pacing before actions, final review an
   assert.equal(rules.postActionPauseMaxMs, 2400);
   assert.equal(rules.postFinalReviewMinMs, 7000);
   assert.equal(rules.postFinalReviewMaxMs, 10000);
-  assert.equal(rules.postPageCooldownMinMs, 30000);
-  assert.equal(rules.postPageCooldownMaxMs, 60000);
+  assert.equal(rules.postPageCooldownMinMs, 10000);
+  assert.equal(rules.postPageCooldownMaxMs, 15000);
   assert.equal(rules.postTypeChunkChars, undefined);
   assert.equal(rules.postViaWarmupMinMs, undefined);
   assert.equal(randomBetween(1000, 2000, () => 0), 1000);
@@ -1015,7 +1015,7 @@ test('tool-mate reup-reel uses human-like pacing before actions, final review an
   assert.equal(rules.reupFinalReviewMinMs, 1500);
   assert.equal(rules.reupFinalReviewMaxMs, 4000);
   assert.equal(rules.reupPageCooldownMinMs, 10000);
-  assert.equal(rules.reupPageCooldownMaxMs, 20000);
+  assert.equal(rules.reupPageCooldownMaxMs, 15000);
   assert.equal(rules.reupViaWarmupMinMs, undefined);
   const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
   const reup = source.slice(source.indexOf('async function runReupFlow('), source.indexOf('async function reupToolMate('));
