@@ -978,16 +978,25 @@ function createPageEnsurer({client, evaluate, waitFor, clickPoint, clickMatch, l
       const r = el.getBoundingClientRect();
       return {ok:true, label:(el.innerText || el.textContent || '').trim().slice(0,120), x:r.x+r.width/2, y:r.y+r.height/2};
     })()`;
+    const findEntry = async timeoutMs => {
+      try { return await waitFor('page entry in chooser', entryExpr, timeoutMs); } catch (error) { return null; }
+    };
+    let pageEntry = await findEntry(1200);
     let search = await evaluate(searchExpr);
     let searchUsed = false;
-    if (search?.ok) {
-      searchUsed = true;
+    const typeSearch = async () => {
       await clickPoint(search.x, search.y);
       await evaluate(`(() => { const roots = [...document.querySelectorAll('[role="dialog"]')].filter(d => /Chọn trang cá nhân|Trang & trang cá nhân của bạn|Tìm kiếm trang cá nhân và Trang|Choose profile|Select profile|Profiles and Pages|Search profiles and Pages|Search profiles/i.test(d.innerText || '')); const scope = roots.find(d => /Trang & trang cá nhân|Tìm kiếm trang cá nhân|Profiles and Pages|Search profiles/i.test(d.innerText || '')) || roots[0] || document; const el = [...scope.querySelectorAll('input:not([type="hidden"]), [role="searchbox"], [role="textbox"], textarea')].find(e => { const text = [e.getAttribute('aria-label'), e.getAttribute('placeholder'), e.getAttribute('name')].filter(Boolean).join(' '); return /Tìm kiếm trang cá nhân|Tìm kiếm.*Trang|Search profiles|Search.*pages/i.test(text); }); if (!el) return false; el.focus(); if (typeof el.select === 'function') el.select(); else { const range = document.createRange(); range.selectNodeContents(el); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range); } return true; })()`);
       await client.call('Input.insertText', {text: pageName});
       await sleep(700);
+      searchUsed = true;
+    };
+    for (let attempt = 0; attempt < 2 && !pageEntry && search?.ok; attempt += 1) {
+      await typeSearch();
+      pageEntry = await findEntry(attempt === 0 ? 9000 : 5000);
+      if (!pageEntry) search = await evaluate(searchExpr);
     }
-    const pageEntry = await waitFor('page entry in chooser', entryExpr, 12000);
+    if (!pageEntry) pageEntry = await waitFor('page entry in chooser', entryExpr, 12000);
     await clickPoint(pageEntry.x, pageEntry.y);
     await sleep(450);
     await waitFor('page context switch dialog close', `(() => ({ok: !(${chooserExpr}) && !(${dialogExpr})}))()`, 10000);

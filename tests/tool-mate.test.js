@@ -633,6 +633,11 @@ test('tool-mate UI automation supports both Vietnamese and English Facebook inte
   }
   const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
   assert.doesNotMatch(doc, /Thêm nhãn AI|Add AI label|nhãn AI/);
+  assert.match(source, /const findEntry = async timeoutMs =>/);
+  assert.match(source, /for \(let attempt = 0; attempt < 2 && !pageEntry && search\?\.ok; attempt \+= 1\)/);
+  assert.match(source, /const typeSearch = async \(\) =>/);
+  assert.match(doc, /if the target Page is not found in the visible list \(regardless of Page count\), type the exact Page name into `Tìm kiếm trang cá nhân và Trang` \/ `Search profiles and Pages`/);
+  assert.match(doc, /retry the search up to 2 times/);
 });
 
 test('tool-mate reup parses view counts in English and Vietnamese formats', () => {
