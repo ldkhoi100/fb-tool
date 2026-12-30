@@ -4,7 +4,7 @@ Machine-local adaptation: before starting, read `node scripts/local-overrides.js
 
 Apply `../references/unavailable-content.md` first: retry “Trang này hiện không hiển thị” / Page-not-available until success without a total cap. Only the distinct content-unavailable panel skips the Page and produces an error-bearing report. In the user-facing reply, explain skipped/unchecked items briefly in Vietnamese and keep internal runner/checkpoint diagnostics out of chat.
 
-Always run this command in the OpenCode browser using its browser tools. Never substitute MateLogin/CDP, another browser, headless fetches or synthesized/mocked data for the Facebook link scan.
+Always run this command in the OpenCode browser using its browser tools for the normal Facebook link scan. Never substitute MateLogin/CDP, another browser, headless fetches or synthesized/mocked data for that scan. **Direct conversion exception:** when the user explicitly asks to convert stored `☣️` markers directly to `✅` without checking comments (e.g. “chuyển trực tiếp các ☣️ sang ✅”, “đánh dấu ✅ luôn không cần quét”), skip the browser completely and follow **Direct ☣️ → ✅ conversion (user-requested)** below — no tabs, no Code Mode runner, no comment scan.
 
 Load the selected profile from the API, scan Page-authored link comments on eligible Reels and update only Linked.
 
@@ -15,6 +15,20 @@ Apply `../references/browser-tabs.md` before work, during retry/replacement, and
 - Prepare the selected profile through `../references/profiles.md` before opening Facebook and require its pinned API report to have a `current` measurement. This includes the latest link-only update if one exists.
 - Traverse `current.pageOrder` and each Page's `reelOrder`; assign the next stored Reel marked `☣️` whenever a configured worker is available. Skip `❌` and `✅`. Do not build a separate candidate inventory or use a Views threshold.
 - Use stored Page identity, Page name, Reel URL, full Reel ID, and Reel order. Never discover new Reels or refresh any metric, timestamp, Status, ranking, or snapshot.
+
+## Direct ☣️ → ✅ conversion (user-requested)
+
+Use only when the user explicitly requests direct conversion; it replaces the browser scan for that invocation.
+
+1. Start timer (`elapsed.js start`), resolve `CONVERSATION_DIRECTORY` with `conversation-dir.js`, and read `local-overrides.js notes auto-update-link`.
+2. Determine targets from the request: if the user names Pages or Reel IDs, pass `--page "<Page name>"` (repeatable), `--page-id ID`, or `--reel-id ID`; if the user asks to convert all stored `☣️` Reels, pass `--all`. If the scope is genuinely ambiguous, ask one short clarification. Only stored `☣️` Reels can change; `✅` and `❌` stay untouched.
+3. Do NOT open browser tabs, run `facebook-permissions.js ensure`, or run the Code Mode link runner. The helper calls `prepare` itself (pins the selected profile's current API report), converts only the selected markers, finalizes with command `/auto-update-link`, and publishes under the standing authorization when `--publish` is passed:
+
+   ```sh
+   node scripts/auto-link-direct.js CONVERSATION_DIRECTORY RUN_DIRECTORY (--all | --page "<Page name>" ... | --page-id ID | --reel-id ID) [--html] --publish --json
+   ```
+
+4. Read the JSON output (`chatSummary`, `updated`, `remainingWarnings`, `publish`). Reply with the exact `chatSummary`, then `Đã chuyển trực tiếp X Reel ☣️ sang ✅; còn Y Reel ☣️.`; when `publish.ok` is true add at most one short confirmation (`Đã cập nhật báo cáo lên fbtool.site.`; for a duplicate response `Báo cáo đã có trên fbtool.site.`). If the helper reports no matching `☣️`, reply `Không có Reel ☣️ nào khớp yêu cầu để chuyển sang ✅.` and do not finalize/publish. On publish failure follow the fresh attachment rule in `state-and-output.md`. End with the elapsed-time line last; keep internal IDs, paths and run metadata out of chat.
 
 ## Throughput
 

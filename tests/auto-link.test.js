@@ -570,3 +570,51 @@ test('link Code Mode runner bounds each call and resumes from checkpoint without
   assert.equal(mock2.calls.some(call => call.method === 'read' && call.args.reelId === '1760781692287194'), false);
   assert.equal(mock2.calls.filter(call => call.method === 'navigate').length, 1);
 });
+
+test('auto-update-link direct conversion selects stored ☣️ by all/Page/Reel and updates only Linked', () => {
+  const {selectDirectLinkTargets, buildDirectLinkCandidate, countLinkedMarkers} = require('../scripts/auto-link-direct');
+  const state = {
+    schema: 'facebook_reel_stats',
+    current: {
+      pageOrder: ['p1', 'p2'],
+      pages: {
+        p1: {name: 'Nguyễn Vy', reelOrder: ['111', '222', '333'], reels: {
+          '111': {id: '111', url: 'https://www.facebook.com/reel/111', linked: '☣️'},
+          '222': {id: '222', url: 'https://www.facebook.com/reel/222', linked: '✅'},
+          '333': {id: '333', url: 'https://www.facebook.com/reel/333', linked: '❌'},
+        }},
+        p2: {name: 'Chloé Fernandez', reelOrder: ['444', '555'], reels: {
+          '444': {id: '444', url: 'https://www.facebook.com/reel/444', linked: '☣️'},
+          '555': {id: '555', url: 'https://www.facebook.com/reel/555', linked: '☣️'},
+        }},
+      },
+    },
+  };
+  assert.deepEqual(selectDirectLinkTargets(state, {all: true}).map(item => item.reelId), ['111', '444', '555']);
+  assert.deepEqual(selectDirectLinkTargets(state, {pages: ['nguyen vy']}).map(item => item.reelId), ['111']);
+  assert.deepEqual(selectDirectLinkTargets(state, {pages: ['chloe fernandez']}).map(item => item.reelId), ['444', '555']);
+  assert.deepEqual(selectDirectLinkTargets(state, {pageIds: ['p1']}).map(item => item.reelId), ['111']);
+  assert.deepEqual(selectDirectLinkTargets(state, {reelIds: ['555', '222']}).map(item => item.reelId), ['555']);
+  assert.throws(() => selectDirectLinkTargets(state, {}), /Specify --all or at least one/);
+  const built = buildDirectLinkCandidate(state, {all: true});
+  assert.equal(built.updated, 3);
+  assert.equal(built.candidate.current.pages.p1.reels['111'].linked, '✅');
+  assert.equal(built.candidate.current.pages.p1.reels['222'].linked, '✅');
+  assert.equal(built.candidate.current.pages.p1.reels['333'].linked, '❌');
+  assert.equal(built.candidate.current.pages.p2.reels['444'].linked, '✅');
+  assert.equal(built.candidate.current.pages.p2.reels['555'].linked, '✅');
+  assert.equal(state.current.pages.p1.reels['111'].linked, '☣️');
+  assert.deepEqual(countLinkedMarkers(built.candidate), {'✅': 4, '☣️': 0, '❌': 1});
+  const partial = buildDirectLinkCandidate(state, {pages: ['Nguyễn Vy']});
+  assert.equal(partial.updated, 1);
+  assert.equal(partial.candidate.current.pages.p1.reels['111'].linked, '✅');
+  assert.equal(partial.candidate.current.pages.p2.reels['444'].linked, '☣️');
+  assert.equal(partial.candidate.current.pages.p2.reels['555'].linked, '☣️');
+  assert.deepEqual(countLinkedMarkers(partial.candidate), {'✅': 2, '☣️': 2, '❌': 1});
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'auto-update-link.md'), 'utf8');
+  assert.match(doc, /Direct conversion exception/);
+  assert.match(doc, /Direct ☣️ → ✅ conversion \(user-requested\)/);
+  assert.match(doc, /skip the browser completely/);
+  assert.match(doc, /scripts\/auto-link-direct\.js/);
+  assert.match(doc, /--publish --json/);
+});
