@@ -3096,48 +3096,6 @@ async function runReupFlow(tasks, port, options = {}) {
       const r = el.getBoundingClientRect();
       return {ok: true, x: r.x + r.width / 2, y: r.y + r.height / 2};
     })()`;
-    let createItem = null;
-    let lastMenuError = null;
-    for (let attempt = 1; attempt <= 3 && !createItem; attempt += 1) {
-      try {
-        if (attempt > 1) await pressEscape().catch(() => {});
-        if (attempt > 1) await sleep(150);
-        const menuBtn = await waitStage('row menu button ' + task.pageName, menuButtonExpr, attempt === 1 ? 12000 : 4000, 'REUP_MENU_BUTTON_NOT_FOUND');
-        await pauseAction();
-        await clickPoint(menuBtn.x, menuBtn.y);
-        try {
-          createItem = await waitStage('Create menu item', createMenuExpr, attempt === 1 ? 3000 : 4500, 'REUP_MENU_NOT_FOUND', 50);
-        } catch (error) {
-          if (error.code === 'CHECKPOINT') throw error;
-          lastMenuError = error;
-          if (attempt >= 2) {
-            // Re-locate and retry with real CDP mouse input when the first click missed (layout shift).
-            const retryMenuExpr = `(() => { ${VIS}
-              const id = ${JSON.stringify(chosen.postId)};
-              const rows = [...document.querySelectorAll('[role="row"]')];
-              const row = rows.find(r => [...r.querySelectorAll('input[type="checkbox"][aria-label]')].some(cb => (cb.getAttribute('aria-label') || '').includes(id)) || [...r.querySelectorAll('[data-surface]')].some(el => (el.getAttribute('data-surface') || '').includes(id)));
-              if (!row) return null;
-              return [...row.querySelectorAll('[role="button"],button')].filter(visible).find(e => e.getAttribute('aria-haspopup') === 'menu') || null;
-            })()`;
-            const retryHit = await waitStage('row menu retry point ' + task.pageName, domPointExpression(retryMenuExpr, true), 3000, 'REUP_MENU_NOT_FOUND', 80).catch(() => null);
-            if (retryHit && retryHit.ok) {
-              await clickPoint(retryHit.x, retryHit.y);
-              await sleep(300);
-              createItem = await waitStage('Create menu item after retry click', createMenuExpr, 3000, 'REUP_MENU_NOT_FOUND', 100);
-            }
-          }
-        }
-      } catch (error) {
-        if (error.code === 'CHECKPOINT') throw error;
-        lastMenuError = error;
-      }
-    }
-    if (!createItem) throw fail('REUP_MENU_NOT_FOUND', 'Could not open row menu for ' + task.pageName + ': ' + String(lastMenuError && lastMenuError.message || 'Create item missing').slice(0, 220));
-    debug('createItem', task.pageName, createItem);
-    for (const [dx, dy] of [[-46, 0], [-8, 0], [0, 0]]) {
-      await client.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x: createItem.x + dx, y: createItem.y + dy, button: 'none'});
-      await sleep(70);
-    }
     const submenuExpr = `(() => { ${VIS}
       const els = [...document.querySelectorAll('[role="menuitem"]')].filter(visible).filter(e => /^(?:Create reel|Create Reel|Tạo thước phim|Tạo Reel|Tạo video ngắn)$/i.test((e.innerText || e.textContent || '').trim()));
       if (!els.length) return {ok: false};
@@ -3148,47 +3106,99 @@ async function runReupFlow(tasks, port, options = {}) {
       if (!(hit && (hit === el || el.contains(hit) || hit.contains(el)))) return {ok: false, reason: 'not_hittable'};
       return {ok: true, x, y, text: (el.innerText || '').trim()};
     })()`;
-    let subItem = null;
-    try {
-      subItem = await waitStage('Create reel submenu', submenuExpr, 4000, 'REUP_CREATE_REEL_MISSING', 60);
-    } catch (error) {
-      if (error.code === 'CHECKPOINT') throw error;
-      await clickPoint(createItem.x, createItem.y);
-      subItem = await waitStage('Create reel submenu after click', submenuExpr, 5000, 'REUP_CREATE_REEL_MISSING', 60);
-    }
-    await sleep(60);
-    const freshSub = await evaluate(submenuExpr);
-    if (freshSub && freshSub.ok) subItem = freshSub;
-    debug('subItem', task.pageName, subItem);
-    await clickPoint(subItem.x, subItem.y);
-
-    let editorReady = false;
-    const editorDeadline = Date.now() + 20000;
-    while (Date.now() < editorDeadline) {
-      if (await dismissTutorial()) continue;
-      const st = await evaluate(`(() => { ${VIS}
-        const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
-        return {ok: !!dlg};
-      })()`);
-      if (st.ok) { editorReady = true; break; }
-      await assertPageSafe('waiting for Create video ' + task.pageName);
-      await sleep(100);
-    }
-    if (!editorReady) throw fail('REUP_EDITOR_NOT_OPEN', 'Create video dialog did not open for ' + task.pageName);
+    const openCreateEditor = async label => {
+      let createItem = null;
+      let lastMenuError = null;
+      for (let attempt = 1; attempt <= 3 && !createItem; attempt += 1) {
+        try {
+          if (attempt > 1) await pressEscape().catch(() => {});
+          if (attempt > 1) await sleep(150);
+          const menuBtn = await waitStage('row menu button ' + task.pageName, menuButtonExpr, attempt === 1 ? 12000 : 4000, 'REUP_MENU_BUTTON_NOT_FOUND');
+          await pauseAction();
+          await clickPoint(menuBtn.x, menuBtn.y);
+          try {
+            createItem = await waitStage('Create menu item', createMenuExpr, attempt === 1 ? 3000 : 4500, 'REUP_MENU_NOT_FOUND', 50);
+          } catch (error) {
+            if (error.code === 'CHECKPOINT') throw error;
+            lastMenuError = error;
+            if (attempt >= 2) {
+              // Re-locate and retry with real CDP mouse input when the first click missed (layout shift).
+              const retryMenuExpr = `(() => { ${VIS}
+                const id = ${JSON.stringify(chosen.postId)};
+                const rows = [...document.querySelectorAll('[role="row"]')];
+                const row = rows.find(r => [...r.querySelectorAll('input[type="checkbox"][aria-label]')].some(cb => (cb.getAttribute('aria-label') || '').includes(id)) || [...r.querySelectorAll('[data-surface]')].some(el => (el.getAttribute('data-surface') || '').includes(id)));
+                if (!row) return null;
+                return [...row.querySelectorAll('[role="button"],button')].filter(visible).find(e => e.getAttribute('aria-haspopup') === 'menu') || null;
+              })()`;
+              const retryHit = await waitStage('row menu retry point ' + task.pageName, domPointExpression(retryMenuExpr, true), 3000, 'REUP_MENU_NOT_FOUND', 80).catch(() => null);
+              if (retryHit && retryHit.ok) {
+                await clickPoint(retryHit.x, retryHit.y);
+                await sleep(300);
+                createItem = await waitStage('Create menu item after retry click', createMenuExpr, 3000, 'REUP_MENU_NOT_FOUND', 100);
+              }
+            }
+          }
+        } catch (error) {
+          if (error.code === 'CHECKPOINT') throw error;
+          lastMenuError = error;
+        }
+      }
+      if (!createItem) throw fail('REUP_MENU_NOT_FOUND', 'Could not open row menu for ' + task.pageName + ' (' + label + '): ' + String(lastMenuError && lastMenuError.message || 'Create item missing').slice(0, 220));
+      debug('createItem', label, task.pageName, createItem);
+      for (const [dx, dy] of [[-46, 0], [-8, 0], [0, 0]]) {
+        await client.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x: createItem.x + dx, y: createItem.y + dy, button: 'none'});
+        await sleep(70);
+      }
+      let subItem = null;
+      try {
+        subItem = await waitStage('Create reel submenu', submenuExpr, 4000, 'REUP_CREATE_REEL_MISSING', 60);
+      } catch (error) {
+        if (error.code === 'CHECKPOINT') throw error;
+        await clickPoint(createItem.x, createItem.y);
+        subItem = await waitStage('Create reel submenu after click', submenuExpr, 5000, 'REUP_CREATE_REEL_MISSING', 60);
+      }
+      await sleep(60);
+      const freshSub = await evaluate(submenuExpr).catch(() => null);
+      if (freshSub && freshSub.ok) subItem = freshSub;
+      debug('subItem', label, task.pageName, subItem);
+      await clickPoint(subItem.x, subItem.y);
+      let editorReady = false;
+      const editorDeadline = Date.now() + 20000;
+      while (Date.now() < editorDeadline) {
+        if (await dismissTutorial()) continue;
+        const st = await evaluate(`(() => { ${VIS}
+          const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
+          return {ok: !!dlg};
+        })()`);
+        if (st.ok) { editorReady = true; break; }
+        await assertPageSafe('waiting for Create video ' + task.pageName);
+        await sleep(100);
+      }
+      if (!editorReady) throw fail('REUP_EDITOR_NOT_OPEN', 'Create video dialog did not open for ' + task.pageName);
+      return {createItem, subItem};
+    };
+    const openedEditor = await openCreateEditor('initial');
+    const createItem = openedEditor.createItem;
+    const subItem = openedEditor.subItem;
 
     let trimBefore = null;
-    const trimDeadline = Date.now() + 30000;
-    while (Date.now() < trimDeadline) {
-      if (await dismissTutorial()) continue;
-      const st = await readTrimState();
-      if (st.ok) { trimBefore = st; break; }
-      await assertPageSafe('trim stage ' + task.pageName);
-      await sleep(100);
-    }
-    if (!trimBefore) throw fail('REUP_TRIM_NOT_READY', 'Trim editor did not load for ' + task.pageName);
-    await sleep(120);
-    trimBefore = await readTrimState();
-    if (!trimBefore.ok) throw fail('REUP_TRIM_NOT_READY', 'Trim editor did not settle for ' + task.pageName);
+    const waitTrimEditorReady = async label => {
+      let state = null;
+      const trimDeadline = Date.now() + 30000;
+      while (Date.now() < trimDeadline) {
+        if (await dismissTutorial()) continue;
+        const st = await readTrimState();
+        if (st.ok) { state = st; break; }
+        await assertPageSafe('trim stage ' + task.pageName + ' (' + label + ')');
+        await sleep(100);
+      }
+      if (!state) throw fail('REUP_TRIM_NOT_READY', 'Trim editor did not load for ' + task.pageName + ' (' + label + ')');
+      await sleep(120);
+      state = await readTrimState();
+      if (!state.ok) throw fail('REUP_TRIM_NOT_READY', 'Trim editor did not settle for ' + task.pageName + ' (' + label + ')');
+      return state;
+    };
+    trimBefore = await waitTrimEditorReady('initial');
     debug('trimBefore', task.pageName, {leftX: round1(trimBefore.left.x), rightX: round1(trimBefore.right.x), selectedSec: round2(trimBefore.selectedSec), duration: trimBefore.duration, readyState: trimBefore.readyState});
 
     const targetHeadSec = crypto.randomInt(10, 81) / 100;
@@ -3258,38 +3268,27 @@ async function runReupFlow(tasks, port, options = {}) {
 
     await clickDialogButton('trim Next ' + task.pageName, '/Create video|Tạo video|Tạo thước phim|Tạo Reel/i', '/^(?:Next|Tiếp)$/i', 'REUP_NEXT_MISSING');
 
-    const manualOptionExpr = `(() => { ${VIS}
+    const manualOptionElementExpr = `(() => { ${VIS}
       const clean = value => String(value == null ? '' : value).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[đĐ]/g, 'd').replace(/\\s+/g, ' ').trim().toLowerCase();
       const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create (?:video|reel)|Edit (?:video|reel)|Tạo video|Tạo thước phim|Tạo Reel|Chỉnh sửa (?:video|thước phim)|Cắt (?:video|thước phim)|Crop video|Layout|Bố cục/i.test(d.innerText || ''));
-      if (!dlg) return {ok: false};
+      if (!dlg) return null;
       const all = [...dlg.querySelectorAll('*')].filter(visible);
       let els = all.filter(e => { const t = (e.innerText || '').trim(); return t && t.length < 140 && /Manual Cropping|Cắt thủ công|Cắt khung thủ công|Chỉnh sửa thủ công/i.test(t); });
       if (!els.length) els = all.filter(e => { const t = (e.innerText || '').trim(); return t && t.length < 140 && /9\\s*[:x]\\s*16/i.test(t) && !/auto|tự động/i.test(clean(t)); });
-      if (!els.length) return {ok: false};
+      if (!els.length) return null;
       els.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
-      const el = els[0];
-      const r = el.getBoundingClientRect();
-      if (!(r.width > 0 && r.height > 0)) return {ok: false};
-      const x = r.x + r.width / 2, y = r.y + r.height / 2;
-      const hit = document.elementFromPoint(x, y);
-      if (!(hit && (hit === el || el.contains(hit) || hit.contains(el)))) return {ok: false, reason: 'not_hittable'};
-      return {ok: true, x, y, text: (el.innerText || '').trim().slice(0, 80)};
+      return els[0];
     })()`;
-    const originalOptionExpr = `(() => { ${VIS}
+    const manualOptionExpr = domPointExpression(manualOptionElementExpr, true);
+    const originalOptionElementExpr = `(() => { ${VIS}
       const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create (?:video|reel)|Edit (?:video|reel)|Tạo video|Tạo thước phim|Tạo Reel|Chỉnh sửa (?:video|thước phim)|Cắt (?:video|thước phim)|Crop video|Layout|Bố cục/i.test(d.innerText || ''));
-      if (!dlg) return {ok: false};
+      if (!dlg) return null;
       const all = [...dlg.querySelectorAll('*')].filter(visible);
-      let els = all.filter(e => { const t = (e.innerText || '').trim(); return t && t.length < 60 && /^Original(?:\\s|$)/i.test(t); });
+      const els = all.filter(e => { const t = (e.innerText || '').trim(); return t && t.length < 60 && /^Original(?:\\s|$)/i.test(t); });
       els.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
-      const el = els[0];
-      if (!el) return {ok: false};
-      const r = el.getBoundingClientRect();
-      if (!(r.width > 0 && r.height > 0)) return {ok: false};
-      const x = r.x + r.width / 2, y = r.y + r.height / 2;
-      const hit = document.elementFromPoint(x, y);
-      if (!(hit && (hit === el || el.contains(hit) || hit.contains(el)))) return {ok: false, reason: 'not_hittable'};
-      return {ok: true, x, y, text: (el.innerText || '').trim().slice(0, 60)};
+      return els[0] || null;
     })()`;
+    const originalOptionExpr = domPointExpression(originalOptionElementExpr, true);
 
     const cropStateExpr = `(() => { ${VIS}
       const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create (?:video|reel)|Edit (?:video|reel)|Tạo video|Tạo thước phim|Tạo Reel|Chỉnh sửa (?:video|thước phim)|Cắt (?:video|thước phim)|Crop video|Layout|Bố cục/i.test(d.innerText || ''));
@@ -3312,26 +3311,59 @@ async function runReupFlow(tasks, port, options = {}) {
     let lastCropError = null;
     let cropAttempts = 0;
     let lastCropState = null;
+    let editorReopenUsed = 0;
+    let cropRecovered = false;
     try {
-      const firstRaw = await waitStage('layout manual cropping option', manualOptionExpr, 20000, 'REUP_LAYOUT_NOT_READY', 60);
-      const firstFresh = await evaluate(manualOptionExpr).catch(() => null);
-      const firstOption = firstFresh && firstFresh.ok ? firstFresh : firstRaw;
+      const firstOption = await waitStage('layout manual cropping option', manualOptionExpr, 20000, 'REUP_LAYOUT_NOT_READY', 60);
       debug('manual layout click initial', task.pageName, firstOption);
       await clickPoint(firstOption.x, firstOption.y);
       cropAttempts = 1;
       const selectOriginal = async () => {
-        const raw = await waitStage('layout Original option', originalOptionExpr, 3000, 'REUP_LAYOUT_OPTION_MISSING', 60);
-        const fresh = await evaluate(originalOptionExpr).catch(() => null);
-        const pt = fresh && fresh.ok ? fresh : raw;
-        debug('original layout click', task.pageName, pt);
-        await clickPoint(pt.x, pt.y);
+        try {
+          const pt = await waitStage('layout Original option', originalOptionExpr, 3000, 'REUP_LAYOUT_OPTION_MISSING', 60);
+          debug('original layout click', task.pageName, pt);
+          await clickPoint(pt.x, pt.y);
+          return true;
+        } catch (error) {
+          if (error.code === 'CHECKPOINT') throw error;
+          lastCropError = {message: String(error.message || error)};
+          return false;
+        }
       };
       const selectManual = async () => {
-        const raw = await waitStage('layout manual cropping option', manualOptionExpr, 3000, 'REUP_LAYOUT_OPTION_MISSING', 60);
-        const fresh = await evaluate(manualOptionExpr).catch(() => null);
-        const pt = fresh && fresh.ok ? fresh : raw;
-        debug('manual layout click', task.pageName, pt);
-        await clickPoint(pt.x, pt.y);
+        try {
+          const pt = await waitStage('layout manual cropping option', manualOptionExpr, 3000, 'REUP_LAYOUT_OPTION_MISSING', 60);
+          debug('manual layout click', task.pageName, pt);
+          await clickPoint(pt.x, pt.y);
+          return true;
+        } catch (error) {
+          if (error.code === 'CHECKPOINT') throw error;
+          lastCropError = {message: String(error.message || error)};
+          return false;
+        }
+      };
+      const recoverCropStage = async () => {
+        await closeReupEditor();
+        await sleep(300);
+        const idJson = JSON.stringify(chosen.postId);
+        const onList = await evaluate(`(() => { ${VIS}
+          const id = ${idJson};
+          return [...document.querySelectorAll('[role="row"]')].some(r => [...r.querySelectorAll('input[type="checkbox"][aria-label]')].some(cb => (cb.getAttribute('aria-label') || '').includes(id)) || [...r.querySelectorAll('[data-surface]')].some(el => (el.getAttribute('data-surface') || '').includes(id)));
+        })()`).catch(() => false);
+        if (!onList) {
+          const businessUrl = 'https://business.facebook.com/latest/posts/published_posts/?asset_id=' + encodeURIComponent(task.pageId);
+          await navigate(businessUrl);
+          await waitStage('business posts page recovery ' + task.pageName, `(() => ({ok: location.hostname === 'business.facebook.com' && location.href.includes(${JSON.stringify('asset_id=' + task.pageId)}) && document.readyState !== 'loading'}))()`, 30000, 'REUP_PAGE_NOT_READY', 150);
+          await assertPageSafe('business recovery ' + task.pageName);
+          await sleep(PAGE_SWITCH_SETTLE_MS);
+        }
+        await openCreateEditor('recovery ' + editorReopenUsed + ' ' + task.pageName);
+        await waitTrimEditorReady('recovery ' + editorReopenUsed);
+        await dragHandle('left', trimPlan.targetStartX, 'left');
+        await dragHandle('right', trimPlan.targetEndX, 'right');
+        const trimNow = await readTrimState();
+        if (!trimNow.ok) throw fail('REUP_TRIM_NOT_READY', 'Trim editor lost after reopen for ' + task.pageName);
+        await clickDialogButton('trim Next recovery ' + task.pageName, '/Create video|Tạo video|Tạo thước phim|Tạo Reel/i', '/^(?:Next|Tiếp)$/i', 'REUP_NEXT_MISSING');
       };
       for (let attempt = 1; attempt <= 6 && !crop; attempt += 1) {
         const waitEnd = Date.now() + 3000;
@@ -3343,6 +3375,15 @@ async function runReupFlow(tasks, port, options = {}) {
           await assertPageSafe('crop stage ' + task.pageName);
         }
         if (crop) break;
+        if (lastCropState && lastCropState.reason === 'no_dialog' && editorReopenUsed < 1) {
+          editorReopenUsed += 1;
+          debug('editor dialog vanished after layout click; reopening Create reel once', task.pageName, lastCropState);
+          await recoverCropStage();
+          cropRecovered = true;
+          await selectManual();
+          cropAttempts += 1;
+          continue;
+        }
         if (attempt >= 6) break;
         debug('crop retry original+manual', task.pageName, {retry: attempt, lastCropState});
         await selectOriginal();
@@ -3350,7 +3391,7 @@ async function runReupFlow(tasks, port, options = {}) {
         await selectManual();
         cropAttempts += 1;
       }
-      if (!crop) debug('crop not ready', task.pageName, {cropAttempts, lastCropState});
+      if (!crop) debug('crop not ready', task.pageName, {cropAttempts, lastCropState, cropRecovered});
     } catch (error) {
       if (error.code === 'CHECKPOINT') throw error;
       lastCropError = {message: String(error.message || error)};

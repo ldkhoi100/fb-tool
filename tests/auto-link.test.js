@@ -655,7 +655,8 @@ test('common page-switch settle rule waits 1.5s after successful Page switch/ope
   const toolMate = fs.readFileSync(path.join(root, 'scripts', 'tool-mate.js'), 'utf8');
   const statsRunner = fs.readFileSync(path.join(root, 'assets', 'stats-code-runner.js'), 'utf8');
   assert.match(toolMate, /const PAGE_SWITCH_SETTLE_MS = Number\.isFinite\(Number\(RULES\.pageSwitchSettleMs\)\)/);
-  assert.equal((toolMate.match(/await sleep\(PAGE_SWITCH_SETTLE_MS\);/g) || []).length, 2);
+  assert.equal((toolMate.match(/await sleep\(PAGE_SWITCH_SETTLE_MS\);/g) || []).length, 3);
+  assert.match(toolMate, /await assertPageSafe\('business recovery ' \+ task\.pageName\);\s*await sleep\(PAGE_SWITCH_SETTLE_MS\);/);
   assert.match(toolMate, /await waitFor\('page context switch dialog close'[\s\S]{0,160}await sleep\(350\);\s*await sleep\(PAGE_SWITCH_SETTLE_MS\);/);
   assert.match(toolMate, /await assertPageSafe\('business ' \+ task\.pageName\);\s*await sleep\(PAGE_SWITCH_SETTLE_MS\);/);
   assert.match(statsRunner, /pageSwitchSettleMs: 1500/);
