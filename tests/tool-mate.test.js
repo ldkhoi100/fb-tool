@@ -1107,6 +1107,13 @@ test('tool-mate reup crop waits only for 4-corner crop frame, not video readines
   assert.match(source, /skipped: true, noCrop: true/);
   assert.doesNotMatch(source, /crypto\.randomInt\(2, 9\)/);
   assert.doesNotMatch(source, /crypto\.randomInt\(5, 21\)/);
+  assert.match(source, /const targetHeadSec = crypto\.randomInt\(10, 61\) \/ 100;/);
+  assert.match(source, /const targetTailSec = crypto\.randomInt\(30, 171\) \/ 100;/);
+  assert.doesNotMatch(source, /crypto\.randomInt\(10, 81\)|crypto\.randomInt\(30, 251\)/);
+  const trimDoc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
+  assert.match(trimDoc, /0\.10–0\.60s/);
+  assert.match(trimDoc, /0\.30–1\.70s/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'slash', 'help.md'), 'utf8'), /0,10–0,60s\/đuôi 0,30–1,70s/);
   assert.match(source, /if \(crop\.noCrop \|\| crop\.inch === 0\) details\.push\('không crop'\);/);
   const noCropSummary = reupResultSummary({taskCount: 1, results: [{pageName: 'P', via: 'V', idStory: '1', ok: true, reel: {durationText: '0:31', views: 1}, trim: {initialSec: 20, finalSec: 18, actualHeadSec: 0.5, actualTailSec: 2}, crop: {corner: null, inch: 0, noCrop: true}}]});
   assert.match(noCropSummary, /không crop/);

@@ -3201,8 +3201,8 @@ async function runReupFlow(tasks, port, options = {}) {
     trimBefore = await waitTrimEditorReady('initial');
     debug('trimBefore', task.pageName, {leftX: round1(trimBefore.left.x), rightX: round1(trimBefore.right.x), selectedSec: round2(trimBefore.selectedSec), duration: trimBefore.duration, readyState: trimBefore.readyState});
 
-    const targetHeadSec = crypto.randomInt(10, 81) / 100;
-    const targetTailSec = crypto.randomInt(30, 251) / 100;
+    const targetHeadSec = crypto.randomInt(10, 61) / 100;
+    const targetTailSec = crypto.randomInt(30, 171) / 100;
     const trimPlan = computeReupTrimDrag({
       track: trimBefore.track,
       left: trimBefore.left,
