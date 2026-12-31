@@ -800,11 +800,11 @@ test('tool-mate all modes keep per-Via stops in viaStops and let the next Via ru
   assert.match(doc, /stops only the current Via/);
 });
 
-test('tool-mate failed Via sets every Via row Status to Ngưng via webhook and verifies', async () => {
+test('tool-mate failed Via sets every Via row Status to Tạm ngưng via webhook and verifies', async () => {
   const rows = [
     {STT: '1', Status: 'Chưa làm', Via: 'Via A', 'Id Story': '501'},
     {STT: '2', Status: 'Đang làm', Via: 'via a', 'Id Story': '502'},
-    {STT: '3', Status: 'Ngưng', Via: 'Via A', 'Id Story': '503'},
+    {STT: '3', Status: 'Tạm ngưng', Via: 'Via A', 'Id Story': '503'},
     {STT: '4', Status: 'Chưa làm', Via: 'Via B', 'Id Story': '504'},
   ];
   const payloads = [];
@@ -814,10 +814,10 @@ test('tool-mate failed Via sets every Via row Status to Ngưng via webhook and v
     return {status: 200, ok: true, headers: {get: () => null}, text: async () => JSON.stringify({ok: true, results: payload.updates.map(u => ({stt: u.stt, ok: true, row: Number(u.stt) + 1, status: u.status}))})};
   };
   const settings = {excel: 'https://docs.google.com/spreadsheets/d/sheet1/edit', sheet_webhook: 'https://script.google.com/macros/s/demo/exec', sheet_secret: 'sheet-secret-12345'};
-  const result = await markViaSuspended(settings, 'Via A', {rows, fetchImpl, retries: 0, verifyStatuses: async stts => new Map(stts.map(stt => [stt, 'Ngưng']))});
+  const result = await markViaSuspended(settings, 'Via A', {rows, fetchImpl, retries: 0, verifyStatuses: async stts => new Map(stts.map(stt => [stt, 'Tạm ngưng']))});
   assert.equal(result.ok, true);
   assert.equal(result.via, 'Via A');
-  assert.equal(result.status, 'Ngưng');
+  assert.equal(result.status, 'Tạm ngưng');
   assert.equal(result.total, 3);
   assert.equal(result.updatedCount, 2);
   assert.equal(result.errors.length, 0);
@@ -826,18 +826,18 @@ test('tool-mate failed Via sets every Via row Status to Ngưng via webhook and v
   assert.equal(payloads[0].sheet, 'Via');
   assert.equal(payloads[0].secret, 'sheet-secret-12345');
   assert.deepEqual(payloads[0].updates, [
-    {stt: '1', idStory: '501', expectedStatus: 'Chưa làm', status: 'Ngưng'},
-    {stt: '2', idStory: '502', expectedStatus: 'Đang làm', status: 'Ngưng'},
+    {stt: '1', idStory: '501', expectedStatus: 'Chưa làm', status: 'Tạm ngưng'},
+    {stt: '2', idStory: '502', expectedStatus: 'Đang làm', status: 'Tạm ngưng'},
   ]);
-  assert.match(suspendSummaryLines(result).join('\n'), /Đã đổi Status các trang của Via Via A sang Ngưng \(2\/3 trang\)\./);
-  const already = await markViaSuspended(settings, 'Via A', {rows: rows.map(r => String(r.Via).toLowerCase() === 'via a' ? {...r, Status: 'Ngưng'} : r), fetchImpl, retries: 0, verifyStatuses: async stts => new Map(stts.map(stt => [stt, 'Ngưng']))});
+  assert.match(suspendSummaryLines(result).join('\n'), /Đã đổi Status các trang của Via Via A sang Tạm ngưng \(2\/3 trang\)\./);
+  const already = await markViaSuspended(settings, 'Via A', {rows: rows.map(r => String(r.Via).toLowerCase() === 'via a' ? {...r, Status: 'Tạm ngưng'} : r), fetchImpl, retries: 0, verifyStatuses: async stts => new Map(stts.map(stt => [stt, 'Tạm ngưng']))});
   assert.equal(already.ok, true);
   assert.equal(already.updatedCount, 0);
   assert.equal(payloads.length, 1);
   const missing = await markViaSuspended({excel: settings.excel}, 'Via A', {rows, retries: 0});
   assert.equal(missing.ok, false);
   assert.equal(missing.errors.length, 2);
-  assert.match(suspendSummaryLines(missing).join('\n'), /Chưa đổi được Status Via Via A sang Ngưng/);
+  assert.match(suspendSummaryLines(missing).join('\n'), /Chưa đổi được Status Via Via A sang Tạm ngưng/);
   const none = await markViaSuspended(settings, 'Unknown Via', {rows, retries: 0});
   assert.equal(none.ok, true);
   assert.equal(none.total, 0);
@@ -855,7 +855,7 @@ test('tool-mate failed Via sets every Via row Status to Ngưng via webhook and v
     raw: {errors: [{via: 'Via A', code: 'REUP_PUBLISH_FAILED'}], stopped: null},
     selectedVia: 'Via A',
     updateSettingsImpl: async () => ({settings}),
-    markOptions: {rows, fetchImpl, retries: 0, verifyStatuses: async stts => new Map(stts.map(stt => [stt, 'Ngưng']))},
+    markOptions: {rows, fetchImpl, retries: 0, verifyStatuses: async stts => new Map(stts.map(stt => [stt, 'Tạm ngưng']))},
   });
   assert.equal(viaSuspend.ok, true);
   assert.equal(viaSuspend.updatedCount, 2);
@@ -863,19 +863,19 @@ test('tool-mate failed Via sets every Via row Status to Ngưng via webhook and v
   assert.equal(await attachViaSuspendForStop({conversation: 'conv', raw: {errors: [{via: 'Via A', code: 'REUP_CROP_NOT_READY'}], stopped: null}, selectedVia: 'Via A', updateSettingsImpl: async () => ({settings})}), null);
   assert.equal(await attachViaSuspendForStop({conversation: 'conv', raw: {errors: [{via: 'Via A', code: 'REUP_PUBLISH_BUTTON_NOT_FOUND'}], stopped: null}, selectedVia: 'Via A', updateSettingsImpl: async () => ({settings})}), null);
   assert.equal(await attachViaSuspendForStop({conversation: 'conv', raw: {errors: [], stopped: {reason: 'repeated_error', code: 'REUP_CROP_NOT_READY', via: 'Via A'}}, selectedVia: 'Via A', updateSettingsImpl: async () => ({settings})}), null);
-  assert.equal((await attachViaSuspendForStop({conversation: 'conv', raw: {errors: [], stopped: {reason: 'checkpoint', code: 'CHECKPOINT', via: 'Via A'}}, selectedVia: 'Via A', updateSettingsImpl: async () => ({settings}), markOptions: {rows, fetchImpl, retries: 0, verifyStatuses: async stts => new Map(stts.map(stt => [stt, 'Ngưng']))}})).ok, true);
+  assert.equal((await attachViaSuspendForStop({conversation: 'conv', raw: {errors: [], stopped: {reason: 'checkpoint', code: 'CHECKPOINT', via: 'Via A'}}, selectedVia: 'Via A', updateSettingsImpl: async () => ({settings}), markOptions: {rows, fetchImpl, retries: 0, verifyStatuses: async stts => new Map(stts.map(stt => [stt, 'Tạm ngưng']))}})).ok, true);
   const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
-  assert.match(source, /const VIA_STATUS_SUSPENDED = 'Ngưng';/);
+  assert.match(source, /const VIA_STATUS_SUSPENDED = 'Tạm ngưng';/);
   assert.match(source, /viaSuspend = await attachViaSuspendForStop\(\{conversation: effectiveConversation, raw: rawResult, selectedVia\}\);/);
   assert.match(source, /viaSuspend = await attachViaSuspendForStop\(\{conversation, raw: rawResult, selectedVia\}\);/);
   assert.match(source, /viaSuspend = await attachViaSuspendForStop\(\{conversation, raw, selectedVia\}\);/);
   assert.match(source, /mark-via-stopped/);
   assert.match(source, /lines\.push\(\.\.\.suspendSummaryLines\(result\)\);/);
   const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
-  assert.match(doc, /Status `Ngưng` for a failed Via \(all modes\)/);
+  assert.match(doc, /Status `Tạm ngưng` for a failed Via \(all modes\)/);
   assert.match(doc, /Non-Facebook \/ UI-automation \/ skill errors must NOT change any Status/);
   assert.match(doc, /each update `expectedStatus` = that row's current Status/);
-  assert.match(doc, /status:"Ngưng"/);
+  assert.match(doc, /status:"Tạm ngưng"/);
   assert.match(doc, /mark-via-stopped CONVERSATION RUN_DIR --via/);
   assert.match(doc, /proxy\/profile launch failures, crop frame missing, publish button not clickable\/obscured/);
   assert.match(doc, /NEVER for proxy\/profile\/launch failures/);
@@ -1386,11 +1386,11 @@ test('tool-mate detects checkpoint 956/282 on profile open and returns checkpoin
   const postFlow = source.slice(source.indexOf('async function runPostFlow('), source.indexOf('async function postToolMate('));
   assert.match(postFlow, /try \{\s*\n\s*await client\.call\('Page\.bringToFront'\)[\s\S]{0,700}catch \(error\) \{\s*\n\s*if \(error\.code !== 'CHECKPOINT'\) throw error;\s*\n\s*client\.close\(\);\s*\n\s*return checkpointRawResult\(tasks, error\);/);
   assert.equal(isFacebookViaFailure({code: 'CHECKPOINT'}), true);
-  assert.match(source, /const VIA_STATUS_SUSPENDED = 'Ngưng';/);
+  assert.match(source, /const VIA_STATUS_SUSPENDED = 'Tạm ngưng';/);
   assert.match(source, /const viaRows = rows\.filter\(row => trimmed\(row\.STT\) && normalizeNameKey\(trimmed\(row\.Via\)\) === wanted\);/);
   assert.match(source, /const targets = viaRows\.filter\(row => trimmed\(row\.Status\) !== VIA_STATUS_SUSPENDED\);/);
   const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
   assert.match(doc, /checkpoint \*\*956\/282\*\*/);
-  assert.match(doc, /every row of that Via[^.]*`Ngưng`/);
+  assert.match(doc, /every row of that Via[^.]*`Tạm ngưng`/);
   assert.match(doc, /profile opens directly on a 956\/282 checkpoint/);
 });

@@ -33,7 +33,7 @@ const POST_STORY_REQUIRED = ['STT', 'Title Facebook'];
 const VIDEO_EXT = /\.(?:mp4|mov|mkv|webm|m4v|avi)$/i;
 const POST_UI_LIMIT = 2449;
 const POST_STATUS_DONE = 'Đang làm';
-const VIA_STATUS_SUSPENDED = 'Ngưng';
+const VIA_STATUS_SUSPENDED = 'Tạm ngưng';
 const FACEBOOK_VIA_FAILURE_CODES = new Set(['CHECKPOINT', 'POST_FAILED', 'REUP_PUBLISH_FAILED']);
 function isFacebookViaFailure(item) {
   return FACEBOOK_VIA_FAILURE_CODES.has(String(item?.code || '').trim());
