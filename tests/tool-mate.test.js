@@ -1354,3 +1354,43 @@ test('tool-mate link-reel waits 3s after each verified comment before continuing
   assert.match(skillDoc, /linkPostCommentWaitMs`, default 3s/);
   assert.match(readme, /wait 3s after each verified comment/);
 });
+
+test('tool-mate detects checkpoint 956/282 on profile open and returns checkpoint stop for automatic Via suspend', () => {
+  for (const url of [
+    'https://www.facebook.com/checkpoint/828288547642282/',
+    'https://www.facebook.com/checkpoint/1501092823525956',
+    'https://www.facebook.com/login/checkpoint/?next=https%3A%2F%2Fwww.facebook.com%2F',
+    'https://m.facebook.com/checkpoint/123456282/',
+  ]) {
+    assert.equal(isCheckpointPage(url, ''), true, url);
+  }
+  for (const text of [
+    'Chúng tôi đã khóa tài khoản của bạn',
+    'We\'ve locked your account',
+    'Vui lòng xác minh danh tính của bạn',
+    'Please verify your identity',
+    'Tài khoản của bạn đã bị tạm khóa',
+    'Két sắt tím',
+    'Mã lỗi 956',
+    'Checkpoint 282',
+  ]) {
+    assert.equal(isCheckpointPage('https://www.facebook.com/', text), true, text);
+  }
+  assert.equal(isCheckpointPage('https://www.facebook.com/profile.php?id=123', 'Bình luận về bài viết này'), false);
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  assert.match(source, /function checkpointRawResult\(tasks, error, extra = \{\}\)/);
+  assert.match(source, /const entry = \{ok: false, code: 'CHECKPOINT', via, pageId: task\.pageId \|\| null, pageName: task\.pageName \|\| null, error: message\};/);
+  assert.match(source, /stopped: \{reason: 'checkpoint', code: 'CHECKPOINT', via, pageId: entry\.pageId, pageName: entry\.pageName, message\}/);
+  const commentFlow = source.slice(source.indexOf('async function runCommentFlow('), source.indexOf('async function runPostFlow('));
+  assert.match(commentFlow, /try \{\s*\n\s*const currentInfo = await evaluate[\s\S]{0,2600}catch \(error\) \{\s*\n\s*if \(error\.code !== 'CHECKPOINT'\) throw error;\s*\n\s*client\.close\(\);\s*\n\s*return checkpointRawResult\(tasks, error, \{planRunId: plan\.reportRunId \|\| null\}\);/);
+  const postFlow = source.slice(source.indexOf('async function runPostFlow('), source.indexOf('async function postToolMate('));
+  assert.match(postFlow, /try \{\s*\n\s*await client\.call\('Page\.bringToFront'\)[\s\S]{0,700}catch \(error\) \{\s*\n\s*if \(error\.code !== 'CHECKPOINT'\) throw error;\s*\n\s*client\.close\(\);\s*\n\s*return checkpointRawResult\(tasks, error\);/);
+  assert.equal(isFacebookViaFailure({code: 'CHECKPOINT'}), true);
+  assert.match(source, /const VIA_STATUS_SUSPENDED = 'Ngưng';/);
+  assert.match(source, /const viaRows = rows\.filter\(row => trimmed\(row\.STT\) && normalizeNameKey\(trimmed\(row\.Via\)\) === wanted\);/);
+  assert.match(source, /const targets = viaRows\.filter\(row => trimmed\(row\.Status\) !== VIA_STATUS_SUSPENDED\);/);
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
+  assert.match(doc, /checkpoint \*\*956\/282\*\*/);
+  assert.match(doc, /every row of that Via[^.]*`Ngưng`/);
+  assert.match(doc, /profile opens directly on a 956\/282 checkpoint/);
+});

@@ -634,7 +634,30 @@ function buildLinkOnlyCandidate(preparedState, results) {
 }
 
 function isCheckpointPage(url, text) {
-  return /\/checkpoint(?:\/|\?|$)/i.test(String(url || '')) || /(xác minh bảo mật|security check|confirm your identity|we need to confirm|enter the security code|tài khoản của bạn đã bị khóa|your account has been locked)/i.test(String(text || ''));
+  const href = String(url || '');
+  const body = String(text || '');
+  return /\/checkpoint(?:[/?#]|$)/i.test(href)
+    || /(xác minh bảo mật|xác minh danh tính|security check|confirm your identity|verify your identity|we need to confirm|enter the security code|tài khoản của bạn đã bị khóa|tài khoản của bạn đã bị tạm khóa|chúng tôi đã khóa tài khoản của bạn|your account has been locked|your account was locked|we(?:'ve| have) locked your account|két sắt tím|checkpoint[^\n]{0,80}\b(?:956|282)\b|(?:lỗi|mã|error|code)\s*(?:956|282)\b)/i.test(body);
+}
+
+function checkpointRawResult(tasks, error, extra = {}) {
+  const task = (Array.isArray(tasks) ? tasks : [])[0] || {};
+  const message = String(error && error.message || error);
+  const via = task.via || '';
+  const entry = {ok: false, code: 'CHECKPOINT', via, pageId: task.pageId || null, pageName: task.pageName || null, error: message};
+  if (task.reelId) entry.reelId = task.reelId;
+  if (task.sheetRow != null) entry.sheetRow = task.sheetRow;
+  if (task.stt != null) entry.stt = task.stt;
+  if (task.idStory != null) entry.idStory = task.idStory;
+  return {
+    taskCount: (Array.isArray(tasks) ? tasks : []).length,
+    results: [],
+    errors: [entry],
+    skipped: [],
+    stopped: {reason: 'checkpoint', code: 'CHECKPOINT', via, pageId: entry.pageId, pageName: entry.pageName, message},
+    completedAt: new Date().toISOString(),
+    ...extra,
+  };
 }
 
 class CdpClient {
@@ -1176,15 +1199,22 @@ async function runCommentFlow(plan, port, options = {}) {
     return {ok: true, via: task.via, pageId: task.pageId, pageName: task.pageName, reelId: task.reelId, composerLabel: composer.label, beforeCount: beforeArts.length, afterCount: posted.count, checks: posted};
   };
 
-  const currentInfo = await evaluate(`({url: location.href, composer: (() => { const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận|Comment/i.test(e.getAttribute('aria-label') || '')); return el ? {label: el.getAttribute('aria-label') || '', text: (el.innerText || '').trim()} : null; })()})`);
-  const urlContext = parseCurrentContext(currentInfo?.url);
-  await assertNotCheckpoint('current page');
-  if (!/^https:\/\/www\.facebook\.com\//i.test(String(urlContext.url || ''))) {
-    // A leftover Business Suite tab has no main-Facebook account menu; open main Facebook before switching Page.
-    await client.call('Page.bringToFront').catch(() => {});
-    await client.call('Page.navigate', {url: 'https://www.facebook.com/'});
-    await waitFor('main Facebook', `(() => ({ok: location.origin === 'https://www.facebook.com' && document.readyState !== 'loading'}))()`, 30000);
-    await assertNotCheckpoint('main Facebook');
+  let urlContext;
+  try {
+    const currentInfo = await evaluate(`({url: location.href, composer: (() => { const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận|Comment/i.test(e.getAttribute('aria-label') || '')); return el ? {label: el.getAttribute('aria-label') || '', text: (el.innerText || '').trim()} : null; })()})`);
+    urlContext = parseCurrentContext(currentInfo?.url);
+    await assertNotCheckpoint('current page');
+    if (!/^https:\/\/www\.facebook\.com\//i.test(String(urlContext.url || ''))) {
+      // A leftover Business Suite tab has no main-Facebook account menu; open main Facebook before switching Page.
+      await client.call('Page.bringToFront').catch(() => {});
+      await client.call('Page.navigate', {url: 'https://www.facebook.com/'});
+      await waitFor('main Facebook', `(() => ({ok: location.origin === 'https://www.facebook.com' && document.readyState !== 'loading'}))()`, 30000);
+      await assertNotCheckpoint('main Facebook');
+    }
+  } catch (error) {
+    if (error.code !== 'CHECKPOINT') throw error;
+    client.close();
+    return checkpointRawResult(tasks, error, {planRunId: plan.reportRunId || null});
   }
   const ordered = groupCurrentFirst(tasks, urlContext);
   const results = [];
@@ -1558,10 +1588,16 @@ async function runPostFlow(tasks, port, options = {}) {
 
   let lastPageKey = null;
   // post-reel always starts from the main Facebook interface, never a leftover Business Suite tab.
-  await client.call('Page.bringToFront').catch(() => {});
-  await client.call('Page.navigate', {url: 'https://www.facebook.com/'});
-  await waitStage('Facebook home ' + tasks[0].pageName, `(() => ({ok: location.origin === 'https://www.facebook.com' && document.readyState !== 'loading'}))()`, 30000, 'FACEBOOK_HOME_NOT_READY', 150);
-  await assertNotCheckpoint('Facebook home');
+  try {
+    await client.call('Page.bringToFront').catch(() => {});
+    await client.call('Page.navigate', {url: 'https://www.facebook.com/'});
+    await waitStage('Facebook home ' + tasks[0].pageName, `(() => ({ok: location.origin === 'https://www.facebook.com' && document.readyState !== 'loading'}))()`, 30000, 'FACEBOOK_HOME_NOT_READY', 150);
+    await assertNotCheckpoint('Facebook home');
+  } catch (error) {
+    if (error.code !== 'CHECKPOINT') throw error;
+    client.close();
+    return checkpointRawResult(tasks, error);
+  }
   const postTask = async (task, submission = {clicked: false}) => {
     try {
       await assertNotCheckpoint('current page');
