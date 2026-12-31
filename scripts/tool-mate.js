@@ -14,6 +14,7 @@ const {finalizeState} = require('./finalize-state');
 const {validateState, buildChatSummary} = require('./state-lib');
 const {FACEBOOK_NOTIFICATION_ORIGINS} = require('./facebook-permissions');
 const RULES = Object.freeze(require('../config/rules.json'));
+const PAGE_SWITCH_SETTLE_MS = Number.isFinite(Number(RULES.pageSwitchSettleMs)) ? Math.max(0, Number(RULES.pageSwitchSettleMs)) : 1500;
 
 function randomBetween(min, max, rand = Math.random) {
   const lo = Math.max(0, Number(min) || 0);
@@ -989,6 +990,7 @@ function createPageEnsurer({client, evaluate, waitFor, clickPoint, clickMatch, l
     await sleep(450);
     await waitFor('page context switch dialog close', `(() => ({ok: !(${chooserExpr}) && !(${dialogExpr})}))()`, 10000);
     await sleep(350);
+    await sleep(PAGE_SWITCH_SETTLE_MS);
     return {skippedSwitch: false, first: top?.first?.text || null, switchedTo: pageEntry.label, searchUsed, searchLabel: search?.label || null};
   };
 }
@@ -3449,6 +3451,7 @@ async function runReupFlow(tasks, port, options = {}) {
       await navigate(businessUrl);
       await waitStage('business posts page ' + task.pageName, `(() => ({ok: location.hostname === 'business.facebook.com' && location.href.includes(${JSON.stringify('asset_id=' + task.pageId)}) && document.readyState !== 'loading'}))()`, 30000, 'REUP_PAGE_NOT_READY', 150);
       await assertPageSafe('business ' + task.pageName);
+      await sleep(PAGE_SWITCH_SETTLE_MS);
       const list = await loadReelsForPage(task);
       if (list.kind === 'none') {
         noReels.push({ok: true, status: 'no_reels', via: task.via, pageId: task.pageId, pageName: task.pageName, sheetRow: task.sheetRow, stt: task.stt, idStory: task.idStory, message: 'Page ' + task.pageName + ' chưa có thước phim nào'});

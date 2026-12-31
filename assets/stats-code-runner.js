@@ -52,12 +52,14 @@ if (!SOURCE_RUN_ID) throw new Error('Replace __FB_TOOL_SOURCE_RUN_ID__ with the 
 
 const rules = Object.assign(
   {reelsPerPage: 5, reelCardScanLimit: 12, maxPageWorkers: 3, retryLimit: 1, statsActionPauseMs: 600,
-    statsZeroGridWaitMs: 2000, gridOperationTimeoutMs: 10000, statsRecoveryDelayMs: 1000, statsRunnerRetryBudgetMs: 20000},
+    statsZeroGridWaitMs: 2000, gridOperationTimeoutMs: 10000, statsRecoveryDelayMs: 1000, statsRunnerRetryBudgetMs: 20000,
+    pageSwitchSettleMs: 1500},
   RULES || {}
 );
 const actionPauseMs = Number(rules.statsActionPauseMs);
 const zeroGridWaitMs = Number(rules.statsZeroGridWaitMs);
 const gridWaitMs = Number.isFinite(Number(rules.gridOperationTimeoutMs)) ? Number(rules.gridOperationTimeoutMs) : 10000;
+const pageSwitchSettleMs = Number.isFinite(Number(rules.pageSwitchSettleMs)) ? Math.max(0, Number(rules.pageSwitchSettleMs)) : 1500;
 const localRereads = Math.max(0, Number(rules.retryLimit == null ? 1 : rules.retryLimit) || 0);
 const recoveryDelayMs = Math.max(0, Number(rules.statsRecoveryDelayMs == null ? 1000 : rules.statsRecoveryDelayMs) || 0);
 const retryBudgetMs = Math.max(0, Number(rules.statsRunnerRetryBudgetMs == null ? 20000 : rules.statsRunnerRetryBudgetMs) || 0);
@@ -241,6 +243,7 @@ const scanPage = async (tabID, page) => {
     await handleForcedAccountSwitch(tabID);
   }
   await tools.browser.wait({tabID, selector: '[role="main"]', timeout: gridWaitMs});
+  await pause(tabID, pageSwitchSettleMs);
   let snap = await readPage(tabID, page);
   const zeroStarted = Date.now();
   while ((!snap.cards || snap.cards.length === 0) && !snap.explicitEmpty && !snap.unavailableMessage &&

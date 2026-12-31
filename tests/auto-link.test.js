@@ -645,3 +645,27 @@ test('post-reel and stats auto-link handle Facebook forced account switch automa
   assert.match(statsDoc, /mode: auto-link/);
   assert.match(runnerDoc, /forced_account_switch/);
 });
+
+test('common page-switch settle rule waits 1.5s after successful Page switch/open', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = path.join(__dirname, '..');
+  const rules = JSON.parse(fs.readFileSync(path.join(root, 'config', 'rules.json'), 'utf8'));
+  assert.equal(rules.pageSwitchSettleMs, 1500);
+  const toolMate = fs.readFileSync(path.join(root, 'scripts', 'tool-mate.js'), 'utf8');
+  const statsRunner = fs.readFileSync(path.join(root, 'assets', 'stats-code-runner.js'), 'utf8');
+  assert.match(toolMate, /const PAGE_SWITCH_SETTLE_MS = Number\.isFinite\(Number\(RULES\.pageSwitchSettleMs\)\)/);
+  assert.equal((toolMate.match(/await sleep\(PAGE_SWITCH_SETTLE_MS\);/g) || []).length, 2);
+  assert.match(toolMate, /await waitFor\('page context switch dialog close'[\s\S]{0,160}await sleep\(350\);\s*await sleep\(PAGE_SWITCH_SETTLE_MS\);/);
+  assert.match(toolMate, /await assertPageSafe\('business ' \+ task\.pageName\);\s*await sleep\(PAGE_SWITCH_SETTLE_MS\);/);
+  assert.match(statsRunner, /pageSwitchSettleMs: 1500/);
+  assert.match(statsRunner, /const pageSwitchSettleMs = Number\.isFinite\(Number\(rules\.pageSwitchSettleMs\)\)/);
+  assert.match(statsRunner, /await tools\.browser\.wait\(\{tabID, selector: '\[role="main"\]', timeout: gridWaitMs\}\);\s*await pause\(tabID, pageSwitchSettleMs\);\s*let snap = await readPage/);
+  const toolDoc = fs.readFileSync(path.join(root, 'slash', 'tool-mate.md'), 'utf8');
+  const statsDoc = fs.readFileSync(path.join(root, 'slash', 'stats-fanpage.md'), 'utf8');
+  const skillDoc = fs.readFileSync(path.join(root, 'SKILL.md'), 'utf8');
+  assert.match(toolDoc, /Common Page-switch settle rule \(all modes that switch\/open a Page\)/);
+  assert.match(toolDoc, /pageSwitchSettleMs` \(default \*\*1\.5 seconds\*\*\)/);
+  assert.match(statsDoc, /Page-switch settle:/);
+  assert.match(skillDoc, /Common Page-switch settle rule:/);
+});

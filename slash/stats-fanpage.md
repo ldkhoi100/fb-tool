@@ -8,6 +8,8 @@ Always run this command — including `mode: active-status` and `mode: auto-link
 
 **Forced account switch page:** if Facebook redirects a tab to `https://www.facebook.com/forced_account_switch` showing `Chuyển tài khoản` / `Switch account` with `Bạn cần chuyển sang … để tiếp tục` / `You need to switch to … to continue`, automatically click `Tiếp tục` / `Continue`, wait for the redirect, then re-open the target profile URL and continue the measurement/publishing flow. The packaged Code Mode stats runner handles this automatically after navigation; never treat this page as a checkpoint, unavailable Page, or measurement stop, and never stop the run because of it.
 
+**Page-switch settle:** after each Page URL opens successfully (including after a forced account switch), wait an additional `pageSwitchSettleMs` (default **1.5 seconds**) before reading; the packaged Code Mode stats runner does this automatically. Do not remove or shorten this wait.
+
 Apply `../references/unavailable-content.md` first for confirmed unavailable-content panels on any Page or Reel; skip the entire Page and still finalize an error-bearing report.
 
 Read Page names, Followers and Views from the Reels tab for each supplied Facebook Page. Do not open each Reel just to reread Views.
