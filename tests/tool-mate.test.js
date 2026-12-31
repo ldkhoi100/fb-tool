@@ -1337,3 +1337,20 @@ test('tool-mate uses safe trusted CDP input, real drags and minimum viewport nor
   assert.match(skillDoc, /Common safe CDP input rule:/);
   assert.match(readme, /Common safe CDP input rule in `\/tool-mate`/);
 });
+
+test('tool-mate link-reel waits 3s after each verified comment before continuing', () => {
+  const rules = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'config', 'rules.json'), 'utf8'));
+  assert.equal(rules.linkPostCommentWaitMs, 3000);
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  assert.match(source, /const LINK_POST_COMMENT_WAIT_MS = Number\.isFinite\(Number\(RULES\.linkPostCommentWaitMs\)\) \? Math\.max\(0, Number\(RULES\.linkPostCommentWaitMs\)\) : 3000;/);
+  const commentFlow = source.slice(source.indexOf('async function runCommentFlow('), source.indexOf('async function runPostFlow('));
+  assert.match(commentFlow, /const posted = await waitFor\('posted comment ' \+ task\.reelId,[\s\S]{0,4000}await sleep\(LINK_POST_COMMENT_WAIT_MS\);\s*\n\s*return \{ok: true, via: task\.via/);
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
+  const helpDoc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'help.md'), 'utf8');
+  const skillDoc = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
+  const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+  assert.match(doc, /linkPostCommentWaitMs` \(default \*\*3 seconds\*\*\) before navigating/);
+  assert.match(helpDoc, /chờ 3 giây sau mỗi bình luận/);
+  assert.match(skillDoc, /linkPostCommentWaitMs`, default 3s/);
+  assert.match(readme, /wait 3s after each verified comment/);
+});

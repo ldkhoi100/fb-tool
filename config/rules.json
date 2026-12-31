@@ -13,6 +13,7 @@
   "statsRecoveryDelayMs": 1000,
   "statsRunnerRetryBudgetMs": 20000,
   "linkActionPauseMs": 300,
+  "linkPostCommentWaitMs": 3000,
   "linkBlockBackoffMs": 2000,
   "linkRunnerBatchReels": 8,
   "statsBatchPages": 40,

@@ -15,6 +15,7 @@ const {validateState, buildChatSummary} = require('./state-lib');
 const {FACEBOOK_NOTIFICATION_ORIGINS} = require('./facebook-permissions');
 const RULES = Object.freeze(require('../config/rules.json'));
 const PAGE_SWITCH_SETTLE_MS = Number.isFinite(Number(RULES.pageSwitchSettleMs)) ? Math.max(0, Number(RULES.pageSwitchSettleMs)) : 1500;
+const LINK_POST_COMMENT_WAIT_MS = Number.isFinite(Number(RULES.linkPostCommentWaitMs)) ? Math.max(0, Number(RULES.linkPostCommentWaitMs)) : 3000;
 
 function randomBetween(min, max, rand = Math.random) {
   const lo = Math.max(0, Number(min) || 0);
@@ -1170,6 +1171,8 @@ async function runCommentFlow(plan, port, options = {}) {
     if (!submitHit) { const error = new Error('Submit comment button not found'); error.code = 'SUBMIT_NOT_FOUND'; throw error; }
     await clickPoint(submitHit.x, submitHit.y);
     const posted = await waitFor('posted comment ' + task.reelId, `(() => { const arts = [...document.querySelectorAll('div[role="article"]')].map(a => (a.innerText || '').trim()); const before = ${JSON.stringify(beforeArts)}; const hit = arts.find(t => t.includes(${JSON.stringify(titleSeed)}) && t.includes(${JSON.stringify(closingSeed)})); if (!hit) return {ok:false, count: arts.length}; if (arts.length <= before.length && before.includes(hit)) return {ok:false, count: arts.length, reason:'not-new'}; const box = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận|Comment/i.test(e.getAttribute('aria-label') || '')); return {ok: true, count: arts.length, hasTitle: hit.includes(${JSON.stringify(titleSeed)}), hasClosing: hit.includes(${JSON.stringify(closingSeed)}), hasNext: ${hasNext} ? hit.includes('NEXT PART 2') : true, hasSlug: ${JSON.stringify(slug)} ? hit.includes(${JSON.stringify(slug)}) : true, authorPage: hit.includes(${JSON.stringify(task.pageName)}), empty: box ? (box.innerText || '').trim() === '' : true}; })()`, 20000);
+    // Common link-reel settle: after a verified comment, wait 3s before the next Reel/Page action.
+    await sleep(LINK_POST_COMMENT_WAIT_MS);
     return {ok: true, via: task.via, pageId: task.pageId, pageName: task.pageName, reelId: task.reelId, composerLabel: composer.label, beforeCount: beforeArts.length, afterCount: posted.count, checks: posted};
   };
 
