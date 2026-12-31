@@ -44,7 +44,7 @@ const rules = Object.assign({
 const pollIntervalMs = Math.max(10, Number(rules.uiPollIntervalMs) || 150);
 const renderTimeoutMs = Math.max(pollIntervalMs, Number(rules.commentRenderTimeoutMs) || 8000);
 const actionPauseMs = Math.max(0, Number(rules.linkActionPauseMs) || 0);
-const workerLimit = Math.max(1, Number(rules.maxPageWorkers) || 3);
+const workerLimit = Math.max(1, Math.min(3, Number(rules.maxPageWorkers) || 3));
 const batchLimit = Math.max(1, Number(rules.linkRunnerBatchReels) || 8);
 
 if (!Array.isArray(TAB_IDS) || !TAB_IDS.length) throw new Error('Replace __FB_TOOL_TAB_IDS_JSON__ with retained Facebook tab IDs');

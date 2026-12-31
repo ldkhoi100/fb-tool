@@ -182,7 +182,7 @@ test('configured-worker scan accepts the first simple Page link with task tab cl
   assert.doesNotMatch(auto, /linkMaxWorkers/);
   const linkRunner = fs.readFileSync(path.join(__dirname, '..', 'assets', 'link-code-runner.js'), 'utf8');
   assert.doesNotMatch(linkRunner, /linkMaxWorkers/);
-  assert.match(linkRunner, /const workerLimit = Math\.max\(1, Number\(rules\.maxPageWorkers\) \|\| 3\);/);
+  assert.match(linkRunner, /const workerLimit = Math\.max\(1, Math\.min\(3, Number\(rules\.maxPageWorkers\) \|\| 3\)\);/);
   assert.equal(RULES.statsZeroGridWaitMs, 2000);
   assert.match(auto, /maxPageWorkers/);
   assert.match(stats, /references\/grid-readiness\.md/);

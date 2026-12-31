@@ -171,7 +171,8 @@ function createGridScanner({rules, selectCards, snapshotAction, now}) {
     const scope = pages.map(identity);
     if (new Set(scope).size !== scope.length) throw new Error('Duplicate Page identity');
     if (checkpoint && JSON.stringify(checkpoint.scope) !== JSON.stringify(scope)) throw new Error('Checkpoint scope mismatch');
-    const workers = adapters.slice(0, Math.min(rules.maxPageWorkers, pages.length));
+    const ceiling = Math.max(1, Math.min(3, Number(rules.maxPageWorkers) || 3));
+    const workers = adapters.slice(0, Math.max(1, Math.min(ceiling, pages.length)));
     const started = clock();
     const saved = new Map((checkpoint?.results || []).map(result => [identity(result.page), result]));
     const results = new Map(pages.filter(page => saved.has(identity(page))).map(page => [page, saved.get(identity(page))]));

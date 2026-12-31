@@ -62,23 +62,6 @@ const pageSwitchSettleMs = Number.isFinite(Number(rules.pageSwitchSettleMs)) ? M
 const localRereads = Math.max(0, Number(rules.retryLimit == null ? 1 : rules.retryLimit) || 0);
 const recoveryDelayMs = Math.max(0, Number(rules.statsRecoveryDelayMs == null ? 1000 : rules.statsRecoveryDelayMs) || 0);
 const retryBudgetMs = Math.max(0, Number(rules.statsRunnerRetryBudgetMs == null ? 20000 : rules.statsRunnerRetryBudgetMs) || 0);
-const configuredWorkerLimit = Math.max(1, Math.min(Number(rules.maxPageWorkers) || 3, pages.length));
-const tabsOpened = [];
-if (tabIds.length < configuredWorkerLimit && tools.browser && tools.browser.tabs && typeof tools.browser.tabs.open === 'function') {
-  while (tabIds.length < configuredWorkerLimit) {
-    try {
-      const opened = await tools.browser.tabs.open({url: 'about:blank', focus: false});
-      const id = String(opened && opened.id || '').trim();
-      if (!id || tabIds.includes(id)) break;
-      tabIds.push(id);
-      tabsOpened.push(id);
-    } catch (error) {
-      break;
-    }
-  }
-}
-if (!tabIds.length) throw new Error('No usable browser tab available and could not open a new tab');
-const workerLimit = Math.max(1, Math.min(configuredWorkerLimit, tabIds.length));
 const startedAt = Date.now();
 const checkedAt = new Date().toISOString();
 
@@ -105,6 +88,26 @@ if (RUN_META && typeof RUN_META === 'object' && !Array.isArray(RUN_META)) {
     pages: Object.fromEntries(pages.map(page => [page.pageId, {name: page.name, url: page.url}]))
   };
 }
+// Page-count worker tiers: <10 Pages => 1 worker, <30 => 2, >=30 => 3; hard ceiling 3.
+const workerScopeCount = Math.max(1, Array.isArray(metadata.scope) && metadata.scope.length ? metadata.scope.length : pages.length);
+const pageBasedWorkerLimit = workerScopeCount < 10 ? 1 : (workerScopeCount < 30 ? 2 : 3);
+const configuredWorkerLimit = Math.max(1, Math.min(3, Number(rules.maxPageWorkers) || 3, pageBasedWorkerLimit, pages.length));
+const tabsOpened = [];
+if (tabIds.length < configuredWorkerLimit && tools.browser && tools.browser.tabs && typeof tools.browser.tabs.open === 'function') {
+  while (tabIds.length < configuredWorkerLimit) {
+    try {
+      const opened = await tools.browser.tabs.open({url: 'about:blank', focus: false});
+      const id = String(opened && opened.id || '').trim();
+      if (!id || tabIds.includes(id)) break;
+      tabIds.push(id);
+      tabsOpened.push(id);
+    } catch (error) {
+      break;
+    }
+  }
+}
+if (!tabIds.length) throw new Error('No usable browser tab available and could not open a new tab');
+const workerLimit = Math.max(1, Math.min(configuredWorkerLimit, tabIds.length));
 const filename = 'fb-tool-stats-batch-' + Date.now() + '.json';
 
 const pause = async (tabID, ms = actionPauseMs) => {

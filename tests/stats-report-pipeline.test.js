@@ -381,6 +381,15 @@ function gridSnap(pageName, cards, extra = {}) {
     ...extra,
   };
 }
+function testPages(count, start = 101) {
+  return Array.from({length: count}, (_, index) => {
+    const id = String(start + index);
+    return {pageId: id, name: 'Page ' + id, url: 'https://www.facebook.com/profile.php?id=' + id};
+  });
+}
+function testGridMap(pages) {
+  return Object.fromEntries(pages.map((page, index) => [page.pageId, gridSnap(page.name, [index + 1], {baseId: Number(page.pageId) * 100})]));
+}
 async function runTemplate(values, browser, fetchResponder = null) {
   const code = loadRunnerTemplate(values);
   const fetchCalls = [];
@@ -532,11 +541,9 @@ test('stats Code Mode runner preserves partial batch and retry pages on temporar
   assert.deepEqual(errorMock.downloads[0].payload.results.map(result => result.page.pageId), ['101', '505']);
 });
 
-test('stats Code Mode runner measures concurrently across retained tabs and keeps input order', async () => {
-  const mock = codeModeGridBrowser({
-    '101': gridSnap('Page One', [3], {baseId:10100}),
-    '202': gridSnap('Page Two', [4], {baseId:20200}),
-  });
+test('stats Code Mode runner uses 1 worker for fewer than 10 Pages and keeps input order', async () => {
+  const pages = testPages(9);
+  const mock = codeModeGridBrowser(testGridMap(pages));
   let active = 0;
   let maxActive = 0;
   const baseEvaluate = mock.browser.evaluate;
@@ -544,32 +551,44 @@ test('stats Code Mode runner measures concurrently across retained tabs and keep
     if (params.script.includes('function readStatsGrid')) {
       active += 1;
       maxActive = Math.max(maxActive, active);
-      const pageId = (params.script.match(/"pageId":"(\d+)"/) || [])[1];
-      await new Promise(resolve => setTimeout(resolve, pageId === '101' ? 25 : 5));
+      await new Promise(resolve => setTimeout(resolve, 3));
       active -= 1;
     }
     return baseEvaluate(params);
   };
   const rules = {reelsPerPage:5, reelCardScanLimit:12, maxPageWorkers:3, statsActionPauseMs:0, statsZeroGridWaitMs:8, gridOperationTimeoutMs:1000, retryLimit:1, statsRecoveryDelayMs:1, statsRunnerRetryBudgetMs:500};
-  const {out} = await runTemplate({TAB_IDS_JSON:['tab-a','tab-b'], PAGES_JSON:[
-    {pageId:'101', name:'Page One', url:'https://www.facebook.com/profile.php?id=101'},
-    {pageId:'202', name:'Page Two', url:'https://www.facebook.com/profile.php?id=202'},
-  ], SOURCE_RUN_ID:'prev', RULES_JSON:rules}, mock.browser);
+  const {out} = await runTemplate({TAB_IDS_JSON:['tab-a','tab-b'], PAGES_JSON:pages, SOURCE_RUN_ID:'prev', RULES_JSON:rules}, mock.browser);
   assert.equal(out.ok, true);
-  assert.equal(out.summary.workerCount, 2);
+  assert.equal(out.summary.workerTarget, 1);
+  assert.equal(out.summary.workerCount, 1);
+  assert.equal(maxActive, 1);
   assert.equal(mock.downloads.length, 1);
-  assert.deepEqual(mock.downloads[0].payload.results.map(result => result.page.pageId), ['101', '202']);
-  assert.deepEqual(mock.calls.filter(call => call.method === 'navigate').map(call => call.tabID).sort(), ['tab-a', 'tab-b']);
-  assert.equal(maxActive, 2);
+  assert.deepEqual(mock.downloads[0].payload.results.map(result => result.page.pageId), pages.map(page => page.pageId));
+  assert.deepEqual([...new Set(mock.calls.filter(call => call.method === 'navigate').map(call => call.tabID))], ['tab-a']);
 });
 
-test('stats Code Mode runner caps workers at maxPageWorkers 3 even when more tabs are supplied', async () => {
-  const mock = codeModeGridBrowser({
-    '101': gridSnap('Page One', [1], {baseId:10100}),
-    '202': gridSnap('Page Two', [2], {baseId:20200}),
-    '303': gridSnap('Page Three', [3], {baseId:30300}),
-    '404': gridSnap('Page Four', [4], {baseId:40400}),
-  });
+test('stats Code Mode runner scales workers by Page count tiers: <10 => 1, <30 => 2, >=30 => 3', async () => {
+  const rules = {reelsPerPage:5, reelCardScanLimit:12, maxPageWorkers:4, statsActionPauseMs:0, statsZeroGridWaitMs:8, gridOperationTimeoutMs:1000, retryLimit:1, statsRecoveryDelayMs:1, statsRunnerRetryBudgetMs:500};
+  for (const entry of [{n:1, target:1}, {n:9, target:1}, {n:10, target:2}, {n:29, target:2}, {n:30, target:3}, {n:31, target:3}]) {
+    const pages = testPages(entry.n);
+    const mock = codeModeGridBrowser(testGridMap(pages));
+    let opened = 0;
+    mock.browser.tabs = {open: async () => { opened += 1; return {id:'tab-open-' + opened, url:'about:blank'}; }};
+    const {out} = await runTemplate({TAB_IDS_JSON:['tab-a'], PAGES_JSON:pages, SOURCE_RUN_ID:'prev', RULES_JSON:rules}, mock.browser);
+    assert.equal(out.ok, true, 'pages=' + entry.n);
+    assert.equal(out.summary.workerTarget, entry.target, 'target pages=' + entry.n);
+    assert.equal(out.summary.workerCount, entry.target, 'count pages=' + entry.n);
+    assert.ok(out.summary.workerCount <= 3, 'hard cap 3 for pages=' + entry.n);
+    assert.equal(out.summary.tabsOpened, entry.target - 1, 'opened pages=' + entry.n);
+    assert.equal(opened, entry.target - 1, 'open calls pages=' + entry.n);
+    assert.equal(out.tabIds.length, entry.target, 'pool pages=' + entry.n);
+    assert.equal(out.summary.processed, entry.n, 'processed pages=' + entry.n);
+  }
+});
+
+test('stats Code Mode runner caps workers at 3 even when rules ask for 4 and more tabs are supplied', async () => {
+  const pages = testPages(40);
+  const mock = codeModeGridBrowser(testGridMap(pages));
   let active = 0;
   let maxActive = 0;
   const baseEvaluate = mock.browser.evaluate;
@@ -577,28 +596,27 @@ test('stats Code Mode runner caps workers at maxPageWorkers 3 even when more tab
     if (params.script.includes('function readStatsGrid')) {
       active += 1;
       maxActive = Math.max(maxActive, active);
-      await new Promise(resolve => setTimeout(resolve, 8));
+      await new Promise(resolve => setTimeout(resolve, 4));
       active -= 1;
     }
     return baseEvaluate(params);
   };
-  const rules = {reelsPerPage:5, reelCardScanLimit:12, maxPageWorkers:3, statsActionPauseMs:0, statsZeroGridWaitMs:8, gridOperationTimeoutMs:1000, retryLimit:1, statsRecoveryDelayMs:1, statsRunnerRetryBudgetMs:500};
-  const pages = [101, 202, 303, 404].map(id => ({pageId:String(id), name:'Page ' + id, url:'https://www.facebook.com/profile.php?id=' + id}));
-  const {out} = await runTemplate({TAB_IDS_JSON:['tab-a','tab-b','tab-c','tab-d'], PAGES_JSON:pages, SOURCE_RUN_ID:'prev', RULES_JSON:rules}, mock.browser);
+  const rules = {reelsPerPage:5, reelCardScanLimit:12, maxPageWorkers:4, statsActionPauseMs:0, statsZeroGridWaitMs:8, gridOperationTimeoutMs:1000, retryLimit:1, statsRecoveryDelayMs:1, statsRunnerRetryBudgetMs:500};
+  const {out} = await runTemplate({TAB_IDS_JSON:['tab-a','tab-b','tab-c','tab-d','tab-e'], PAGES_JSON:pages, SOURCE_RUN_ID:'prev', RULES_JSON:rules}, mock.browser);
   assert.equal(out.ok, true);
+  assert.equal(out.summary.workerTarget, 3);
   assert.equal(out.summary.workerCount, 3);
   assert.ok(maxActive <= 3);
-  assert.equal(mock.calls.some(call => call.method === 'navigate' && call.tabID === 'tab-d'), false);
-  assert.deepEqual(mock.downloads[0].payload.results.map(result => result.page.pageId), ['101', '202', '303', '404']);
+  const navigated = new Set(mock.calls.filter(call => call.method === 'navigate').map(call => call.tabID));
+  assert.equal(navigated.has('tab-d'), false);
+  assert.equal(navigated.has('tab-e'), false);
+  assert.equal(navigated.size, 3);
+  assert.deepEqual(mock.downloads[0].payload.results.map(result => result.page.pageId), pages.map(page => page.pageId));
 });
 
-test('stats Code Mode runner opens background tabs to fill the configured worker pool', async () => {
-  const mock = codeModeGridBrowser({
-    '101': gridSnap('Page One', [1], {baseId:10100}),
-    '202': gridSnap('Page Two', [2], {baseId:20200}),
-    '303': gridSnap('Page Three', [3], {baseId:30300}),
-    '404': gridSnap('Page Four', [4], {baseId:40400}),
-  });
+test('stats Code Mode runner opens background tabs to fill the tiered worker pool', async () => {
+  const pages = testPages(12);
+  const mock = codeModeGridBrowser(testGridMap(pages));
   const opened = [];
   mock.browser.tabs = {
     open: async params => {
@@ -607,23 +625,20 @@ test('stats Code Mode runner opens background tabs to fill the configured worker
     },
   };
   const rules = {reelsPerPage:5, reelCardScanLimit:12, maxPageWorkers:3, statsActionPauseMs:0, statsZeroGridWaitMs:8, gridOperationTimeoutMs:1000, retryLimit:1, statsRecoveryDelayMs:1, statsRunnerRetryBudgetMs:500};
-  const pages = [101, 202, 303, 404].map(id => ({pageId:String(id), name:'Page ' + id, url:'https://www.facebook.com/profile.php?id=' + id}));
   const {out} = await runTemplate({TAB_IDS_JSON:['tab-a'], PAGES_JSON:pages, SOURCE_RUN_ID:'prev', RULES_JSON:rules}, mock.browser);
   assert.equal(out.ok, true);
-  assert.equal(out.summary.workerTarget, 3);
-  assert.equal(out.summary.workerCount, 3);
-  assert.equal(out.summary.tabsOpened, 2);
-  assert.equal(opened.length, 2);
+  assert.equal(out.summary.workerTarget, 2);
+  assert.equal(out.summary.workerCount, 2);
+  assert.equal(out.summary.tabsOpened, 1);
+  assert.equal(opened.length, 1);
   assert.ok(opened.every(params => params.url === 'about:blank' && params.focus === false));
-  assert.deepEqual(out.tabIds, ['tab-a', 'tab-open-1', 'tab-open-2']);
-  assert.deepEqual(mock.downloads[0].payload.results.map(result => result.page.pageId), ['101', '202', '303', '404']);
+  assert.deepEqual(out.tabIds, ['tab-a', 'tab-open-1']);
+  assert.deepEqual(mock.downloads[0].payload.results.map(result => result.page.pageId), pages.map(page => page.pageId));
   const navigatedTabs = new Set(mock.calls.filter(call => call.method === 'navigate').map(call => call.tabID));
-  assert.deepEqual([...navigatedTabs].sort(), ['tab-a', 'tab-open-1', 'tab-open-2']);
+  assert.deepEqual([...navigatedTabs].sort(), ['tab-a', 'tab-open-1']);
 
-  const emptyMock = codeModeGridBrowser({
-    '101': gridSnap('Page One', [1], {baseId:10100}),
-    '202': gridSnap('Page Two', [2], {baseId:20200}),
-  });
+  const emptyPages = testPages(10);
+  const emptyMock = codeModeGridBrowser(testGridMap(emptyPages));
   const emptyOpened = [];
   emptyMock.browser.tabs = {
     open: async params => {
@@ -631,9 +646,9 @@ test('stats Code Mode runner opens background tabs to fill the configured worker
       return {id:'tab-new-' + emptyOpened.length, url:'about:blank'};
     },
   };
-  const twoPages = pages.slice(0, 2);
-  const empty = await runTemplate({TAB_IDS_JSON:[], PAGES_JSON:twoPages, SOURCE_RUN_ID:'prev', RULES_JSON:rules}, emptyMock.browser);
+  const empty = await runTemplate({TAB_IDS_JSON:[], PAGES_JSON:emptyPages, SOURCE_RUN_ID:'prev', RULES_JSON:rules}, emptyMock.browser);
   assert.equal(empty.out.ok, true);
+  assert.equal(empty.out.summary.workerTarget, 2);
   assert.equal(empty.out.summary.workerCount, 2);
   assert.equal(empty.out.summary.tabsOpened, 2);
   assert.equal(emptyOpened.length, 2);
@@ -641,20 +656,17 @@ test('stats Code Mode runner opens background tabs to fill the configured worker
 });
 
 test('stats Code Mode runner keeps the usable pool when opening extra tabs fails', async () => {
-  const mock = codeModeGridBrowser({
-    '101': gridSnap('Page One', [1], {baseId:10100}),
-    '202': gridSnap('Page Two', [2], {baseId:20200}),
-  });
+  const pages = testPages(12);
+  const mock = codeModeGridBrowser(testGridMap(pages));
   mock.browser.tabs = {open: async () => { throw new Error('browser refused new tab'); }};
   const rules = {reelsPerPage:5, reelCardScanLimit:12, maxPageWorkers:3, statsActionPauseMs:0, statsZeroGridWaitMs:8, gridOperationTimeoutMs:1000, retryLimit:1, statsRecoveryDelayMs:1, statsRunnerRetryBudgetMs:500};
-  const pages = [101, 202].map(id => ({pageId:String(id), name:'Page ' + id, url:'https://www.facebook.com/profile.php?id=' + id}));
   const {out} = await runTemplate({TAB_IDS_JSON:['tab-a'], PAGES_JSON:pages, SOURCE_RUN_ID:'prev', RULES_JSON:rules}, mock.browser);
   assert.equal(out.ok, true);
   assert.equal(out.summary.workerTarget, 2);
   assert.equal(out.summary.workerCount, 1);
   assert.equal(out.summary.tabsOpened, 0);
   assert.deepEqual(out.tabIds, ['tab-a']);
-  assert.deepEqual(mock.downloads[0].payload.results.map(result => result.page.pageId), ['101', '202']);
+  assert.deepEqual(mock.downloads[0].payload.results.map(result => result.page.pageId), pages.map(page => page.pageId));
 });
 
 test('stats Code Mode runner retries temporary Page failures in place and resumes with carried metadata', async () => {

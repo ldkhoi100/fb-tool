@@ -1,6 +1,6 @@
 # Stats preparation, processing and completion
 
-Apply only to `/stats-fanpage`. Use `statsBatchPages` from rules for a 40-Page scheduling/persistence batch, not a worker/tab count. Preserve the configured `maxPageWorkers` ceiling, per-tab `statsActionPauseMs` lanes with one shared stop controller, complete-Page rules, batch acknowledgments and stop-on-access-block behavior. Other commands are unchanged.
+Apply only to `/stats-fanpage`. Use `statsBatchPages` from rules for a 40-Page scheduling/persistence batch, not a worker/tab count. Preserve the hard worker/tab ceiling of 3 (`maxPageWorkers` capped at 3; `/stats-fanpage` active workers follow Page-count tiers: <10 Pages → 1, <30 Pages → 2, ≥30 Pages → 3), per-tab `statsActionPauseMs` lanes with one shared stop controller, complete-Page rules, batch acknowledgments and stop-on-access-block behavior. Other commands are unchanged.
 
 ## Prepare once before capture
 
