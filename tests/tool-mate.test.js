@@ -1087,13 +1087,21 @@ test('tool-mate reup crop waits only for 4-corner crop frame, not video readines
   assert.doesNotMatch(block, /readyState|videoWidth|Number\.isFinite\(video\.duration\)/);
   assert.match(source, /const waitEnd = Date\.now\(\) \+ 3000;/);
   assert.match(source, /const clickPublishDom = \(\) => evaluate/);
-  assert.match(source, /const inch = crypto\.randomInt\(2, 9\) \/ 100;/);
+  assert.match(source, /const noCrop = crypto\.randomInt\(0, 100\) < 30;/);
+  assert.match(source, /const inch = noCrop \? 0 : crypto\.randomInt\(1, 6\) \/ 100;/);
+  assert.match(source, /skipped: true, noCrop: true/);
+  assert.doesNotMatch(source, /crypto\.randomInt\(2, 9\)/);
   assert.doesNotMatch(source, /crypto\.randomInt\(5, 21\)/);
+  assert.match(source, /if \(crop\.noCrop \|\| crop\.inch === 0\) details\.push\('không crop'\);/);
+  const noCropSummary = reupResultSummary({taskCount: 1, results: [{pageName: 'P', via: 'V', idStory: '1', ok: true, reel: {durationText: '0:31', views: 1}, trim: {initialSec: 20, finalSec: 18, actualHeadSec: 0.5, actualTailSec: 2}, crop: {corner: null, inch: 0, noCrop: true}}]});
+  assert.match(noCropSummary, /không crop/);
   const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
   assert.match(doc, /4 corner resize handles/);
   assert.match(doc, /do NOT require the video frame\/image to be loaded/);
-  assert.match(doc, /0\.02–0\.08 inch/);
-  assert.match(doc, /≈1\.92–7\.68 CSS px/);
+  assert.match(doc, /0\.01–0\.05 inch/);
+  assert.match(doc, /30% probability of no crop/);
+  assert.match(doc, /Overall crop range 0–0\.05 inch/);
+  assert.match(doc, /≈0\.96–4\.8 CSS px/);
 });
 
 test('tool-mate link-reel opens main Facebook before page switching from a leftover Business Suite tab', () => {

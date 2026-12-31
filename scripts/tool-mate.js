@@ -2571,7 +2571,8 @@ function reupResultSummary(result, plan = {}) {
       if (trim.actualHeadSec != null && trim.actualTailSec != null) details.push(trim.finalSec + 's (cắt đầu ' + trim.actualHeadSec + 's, đuôi ' + trim.actualTailSec + 's)');
       else if (trim.initialSec != null) details.push(trim.initialSec + 's→' + trim.finalSec + 's');
     }
-    if (crop.corner) details.push('crop ' + crop.corner + ' ' + crop.inch + 'in');
+    if (crop.noCrop || crop.inch === 0) details.push('không crop');
+    else if (crop.corner) details.push('crop ' + crop.corner + ' ' + crop.inch + 'in');
     lines.push(`| ${tableCell(item.pageName || item.pageId || '?')} | ${tableCell(item.via)} | ${tableCell(item.idStory || item.stt || '?', 30)} | ${tableCell(details.join(' · '), 160)} |`);
   }
   for (const item of noReels) {
@@ -3276,9 +3277,12 @@ async function runReupFlow(tasks, port, options = {}) {
     };
     const corners = cornerLayout(crop.handles);
     const picked = corners[crypto.randomInt(corners.length)];
-    const inch = crypto.randomInt(2, 9) / 100;
+    const noCrop = crypto.randomInt(0, 100) < 30;
+    const inch = noCrop ? 0 : crypto.randomInt(1, 6) / 100;
     const cropDelta = Math.round(inch * 96 * 10) / 10;
-    let cropDrag = null;
+    let cropDrag = noCrop
+      ? {corner: null, inch: 0, dragPx: 0, dx: 0, dy: 0, before: null, after: null, movedX: 0, movedY: 0, skipped: true, noCrop: true}
+      : null;
     for (let attempt = 1; attempt <= 2 && !cropDrag; attempt += 1) {
       const factor = attempt === 1 ? 1 : 1.25;
       const dx = picked.sx * cropDelta * factor;
