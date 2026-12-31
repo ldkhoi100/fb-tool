@@ -34,6 +34,7 @@ Show the fb-tool quick reference. Start the timer as usual, print the three tabl
 | Gõ lệnh | Gõ `/` để chọn lệnh; tham số ghi cách ra sau tên lệnh |
 | Nhiều mode | Ghi nhiều `mode:` trong 1 lần dùng; các mode chạy lần lượt theo thứ tự, mode không hỗ trợ báo lỗi và dừng |
 | Trình duyệt | `/stats-fanpage` (mọi mode) và `/auto-update-link` (quét bình luận thông thường) luôn chạy trong OpenCode browser; không thay bằng MateLogin/CDP hay dữ liệu tự tạo. Ngoại lệ: người dùng yêu cầu chuyển trực tiếp ☣️ sang ✅ thì không mở trình duyệt, dùng `scripts/auto-link-direct.js` |
+| Thao tác an toàn | `/tool-mate` dùng input CDP thật (`Input.dispatchMouseEvent` cho click/kéo, `Input.insertText` sau khi chọn toàn bộ bằng bàn phím thật) ở các bước quan trọng; không dùng `.click()` DOM. Nếu cửa sổ nhỏ hơn 1920×1080 (màn hình nhỏ, scale Windows, zoom), tự chuẩn viewport lên tối thiểu 1920×1080 rồi vẫn cuộn/tìm điểm click không bị che cho từng nút |
 | Không ghi đè | Khi gắn link chỉ ghi cột `Link Mới` (K); không sửa `Title Facebook` hay cột khác |
 | Lưu trữ | Profile và `/setting` lưu trên fbtool.site; mỗi chat OpenCode có binding riêng |
 | Bỏ qua | Reel không có ☣️ hoặc hàng đã có link thì bỏ qua |

@@ -1263,3 +1263,55 @@ test('tool-mate reup requires --via for multi-Via plans and skips CDP for zero t
     fs.rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('tool-mate uses safe trusted CDP input, real drags and minimum viewport normalization', () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'tool-mate.js'), 'utf8');
+  assert.match(source, /const MIN_VIEWPORT_WIDTH = 1920;/);
+  assert.match(source, /const MIN_VIEWPORT_HEIGHT = 1080;/);
+  assert.match(source, /function domPointExpression\(elementExpr, scroll = true\)/);
+  assert.match(source, /el\.scrollIntoView\(\{block:'center', inline:'center'\}\)/);
+  assert.match(source, /document\.elementFromPoint\(x, y\)/);
+  assert.match(source, /reason:'outside_viewport'/);
+  assert.match(source, /reason:'covered'/);
+  assert.match(source, /async function ensureMinimumViewport\(client, evaluate\)/);
+  assert.match(source, /Emulation\.setDeviceMetricsOverride/);
+  assert.match(source, /width, height, deviceScaleFactor: Number\(info\.dpr\) \|\| 1, mobile: false, screenWidth, screenHeight/);
+  assert.match(source, /await ensureMinimumViewport\(client, evaluate\);/);
+  assert.match(source, /const dragPoint = async \(sx, sy, ex, ey, steps = 10\) =>/);
+  assert.match(source, /type: 'mousePressed', x: sx, y: sy, button: 'left', clickCount: 1, buttons: 1/);
+  assert.match(source, /type: 'mouseMoved', x, y, button: 'left', buttons: 1/);
+  assert.match(source, /type: 'mouseReleased', x: ex, y: ey, button: 'left', buttons: 0, clickCount: 1/);
+  assert.match(source, /const selectAllText = async \(\) => \{\s*await dispatchKey\('a', 'KeyA', 65, 2\);/);
+  assert.match(source, /const locator = elementExpr => domPointExpression\(elementExpr, true\);/);
+  assert.match(source, /const setPublishBoxByClick = async \(kind, wanted\) =>/);
+  assert.equal(source.includes('setPublishBoxDom'), false);
+  assert.equal(/dispatchEvent\(new MouseEvent/.test(source), false);
+  const commentFlow = source.slice(source.indexOf('async function runCommentFlow('), source.indexOf('async function runPostFlow('));
+  const postFlow = source.slice(source.indexOf('async function runPostFlow('), source.indexOf('async function runReupFlow('));
+  const reupFlow = source.slice(source.indexOf('async function runReupFlow('), source.indexOf('async function reupToolMate('));
+  assert.equal(commentFlow.includes('.click()'), false);
+  assert.equal(postFlow.includes('.click()'), false);
+  // Reup keeps exactly one documented DOM fallback: clickPublishDom for an overlaying element (hittable=false).
+  const reupClicks = reupFlow.match(/\.click\(\)/g) || [];
+  assert.equal(reupClicks.length, 1);
+  assert.match(reupFlow, /const clickPublishDom = \(\) => evaluate/);
+  assert.match(reupFlow, /if \(readyBtn\.hittable === false\) \{\s*const domClicked = await clickPublishDom\(\);/);
+  // Checkboxes and trim/crop drags are real CDP interactions, not DOM toggles/synthetic MouseEvents.
+  assert.match(reupFlow, /await clickPoint\(box\.x, box\.y\);/);
+  assert.match(reupFlow, /await dragPoint\(moved\.sx, moved\.sy, moved\.sx \+ dx, moved\.sy, 8\);/);
+  assert.match(reupFlow, /await dragPoint\(corner\.sx, corner\.sy, corner\.sx \+ dx, corner\.sy \+ dy, 8\);/);
+  // Text entry selects with real keyboard input and inserts once.
+  assert.match(source, /await selectAllText\(\);\s*await client\.call\('Input\.insertText', \{text: pageName\}\);/);
+  assert.match(source, /await selectAllText\(\);\s*await client\.call\('Input\.insertText', \{text: fullTitle\}\);/);
+  assert.match(source, /await selectAllText\(\);\s*await client\.call\('Input\.insertText', \{text: task\.description\}\);/);
+  const doc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'tool-mate.md'), 'utf8');
+  const helpDoc = fs.readFileSync(path.join(__dirname, '..', 'slash', 'help.md'), 'utf8');
+  const skillDoc = fs.readFileSync(path.join(__dirname, '..', 'SKILL.md'), 'utf8');
+  const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+  assert.match(doc, /Common safe CDP input rule/);
+  assert.match(doc, /Emulation\.setDeviceMetricsOverride/);
+  assert.match(doc, /never use DOM input `\.click\(\)`/i);
+  assert.match(helpDoc, /Thao tác an toàn/);
+  assert.match(skillDoc, /Common safe CDP input rule:/);
+  assert.match(readme, /Common safe CDP input rule in `\/tool-mate`/);
+});

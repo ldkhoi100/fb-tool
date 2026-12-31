@@ -814,6 +814,63 @@ async function grantFacebookNotifications(port) {
   return {ok: granted > 0, granted};
 }
 
+const MIN_VIEWPORT_WIDTH = 1920;
+const MIN_VIEWPORT_HEIGHT = 1080;
+
+// Shared safe-point finder for real CDP input: scrolls the target into view, intersects its
+// rect with the current viewport, and returns a point that is not covered by overlays.
+function domPointExpression(elementExpr, scroll = true) {
+  return `(() => {
+    const visible = el => { if (!el) return false; const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden' && Number(s.opacity == null ? 1 : s.opacity) > 0; };
+    const el = ${elementExpr};
+    if (!el) return {ok:false, reason:'missing'};
+    if (!visible(el)) return {ok:false, reason:'hidden'};
+    if (${scroll ? 'true' : 'false'}) { try { el.scrollIntoView({block:'center', inline:'center'}); } catch (error) {} }
+    const r = el.getBoundingClientRect();
+    const vw = Math.max(0, Math.min(window.innerWidth || 0, document.documentElement.clientWidth || window.innerWidth || 0));
+    const vh = Math.max(0, Math.min(window.innerHeight || 0, document.documentElement.clientHeight || window.innerHeight || 0));
+    const padX = Math.min(10, Math.max(2, (r.width || 0) * 0.12));
+    const padY = Math.min(8, Math.max(2, (r.height || 0) * 0.12));
+    const left = Math.max(r.left, 6) + padX, right = Math.min(r.right, vw - 6) - padX;
+    const top = Math.max(r.top, 6) + padY, bottom = Math.min(r.bottom, vh - 6) - padY;
+    if (right - left < 2 || bottom - top < 2) return {ok:false, reason:'outside_viewport', rect:[Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)], viewport:[vw,vh]};
+    const label = ((el.getAttribute('aria-label') || el.innerText || el.textContent || '') + '').replace(/\\s+/g, ' ').trim().slice(0, 120);
+    const fxList = [0.5, 0.36, 0.64, 0.24, 0.76, 0.12, 0.88];
+    const fyList = [0.5, 0.38, 0.62, 0.26, 0.74, 0.14, 0.86];
+    for (const fy of fyList) {
+      for (const fx of fxList) {
+        const x = left + (right - left) * fx, y = top + (bottom - top) * fy;
+        const hit = document.elementFromPoint(x, y);
+        if (hit && (hit === el || el.contains(hit) || hit.contains(el))) {
+          return {ok:true, label, x:Math.round(x*10)/10, y:Math.round(y*10)/10, rect:{x:Math.round(r.x),y:Math.round(r.y),w:Math.round(r.width),h:Math.round(r.height)}, viewport:{vw,vh}};
+        }
+      }
+    }
+    const mid = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+    return {ok:false, reason:'covered', label, blocker: mid ? (mid.tagName + ' ' + ((mid.getAttribute('aria-label') || mid.innerText || mid.textContent || '') + '').replace(/\\s+/g, ' ').trim().slice(0, 80)) : 'none', rect:[Math.round(r.x),Math.round(r.y),Math.round(r.width),Math.round(r.height)], viewport:[vw,vh]};
+  })()`;
+}
+
+// If the MateLogin window is smaller than 1920x1080 (small monitor, Windows scaling, zoom),
+// normalize the CSS viewport through CDP so fixed dialogs/footers never clip important buttons.
+async function ensureMinimumViewport(client, evaluate) {
+  const info = await evaluate(`(() => ({w: window.innerWidth || 0, h: window.innerHeight || 0, sw: (window.screen && window.screen.width) || 0, sh: (window.screen && window.screen.height) || 0, dpr: window.devicePixelRatio || 1}))()`).catch(() => null);
+  if (!info) return {ok: false, skipped: true};
+  if (Number(info.w) >= MIN_VIEWPORT_WIDTH && Number(info.h) >= MIN_VIEWPORT_HEIGHT) return {ok: true, changed: false, ...info};
+  const width = Math.max(MIN_VIEWPORT_WIDTH, Number(info.w) || 0);
+  const height = Math.max(MIN_VIEWPORT_HEIGHT, Number(info.h) || 0);
+  const screenWidth = Math.max(MIN_VIEWPORT_WIDTH, Number(info.sw) || 0);
+  const screenHeight = Math.max(MIN_VIEWPORT_HEIGHT, Number(info.sh) || 0);
+  try {
+    await client.call('Emulation.setDeviceMetricsOverride', {width, height, deviceScaleFactor: Number(info.dpr) || 1, mobile: false, screenWidth, screenHeight});
+    await sleep(250);
+    const after = await evaluate(`(() => ({w: window.innerWidth || 0, h: window.innerHeight || 0}))()`).catch(() => null);
+    return {ok: true, changed: true, from: info, width, height, after};
+  } catch (error) {
+    return {ok: false, changed: false, error: String(error && error.message || error)};
+  }
+}
+
 async function createPageDriver(port, tabUrlPart = '') {
   await grantFacebookNotifications(port).catch(() => ({ok: false, granted: 0}));
   const targets = await (await fetch(`http://127.0.0.1:${Number(port)}/json`, {signal: AbortSignal.timeout(10000)})).json();
@@ -862,20 +919,30 @@ async function createPageDriver(port, tabUrlPart = '') {
     failure.code = 'TIMEOUT';
     throw failure;
   };
+  await ensureMinimumViewport(client, evaluate);
   const clickPoint = async (x, y) => {
-    await client.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
-    await client.call('Input.dispatchMouseEvent', {type: 'mousePressed', x, y, button: 'left', clickCount: 1});
-    await client.call('Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button: 'left', clickCount: 1});
+    await client.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y, button: 'none'});
+    await sleep(35 + Math.floor(Math.random() * 40));
+    await client.call('Input.dispatchMouseEvent', {type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1});
+    await sleep(45 + Math.floor(Math.random() * 40));
+    await client.call('Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1});
   };
-  const locator = elementExpr => `(() => { const el = ${elementExpr}; if (!el) return {ok:false}; el.scrollIntoView({block:'center', inline:'center'}); const r = el.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0)) return {ok:false, reason:'zero-size'}; return {ok:true, label: ((el.getAttribute('aria-label') || el.innerText || el.textContent || '') + '').trim().slice(0, 120), x: r.x + r.width / 2, y: r.y + r.height / 2}; })()`;
+  const dispatchKey = async (key, code, windowsVirtualKeyCode, modifiers = 0) => {
+    await client.call('Input.dispatchKeyEvent', {type: 'keyDown', key, code, windowsVirtualKeyCode, nativeVirtualKeyCode: windowsVirtualKeyCode, modifiers});
+    await client.call('Input.dispatchKeyEvent', {type: 'keyUp', key, code, windowsVirtualKeyCode, nativeVirtualKeyCode: windowsVirtualKeyCode, modifiers});
+  };
+  const selectAllText = async () => {
+    await dispatchKey('a', 'KeyA', 65, 2);
+    await sleep(50);
+  };
+  const locator = elementExpr => domPointExpression(elementExpr, true);
   const clickMatch = async (name, elementExpr, timeoutMs = 12000) => {
     const hit = await waitFor(name, locator(elementExpr), timeoutMs);
     await clickPoint(hit.x, hit.y);
     return hit;
   };
   const pressEscape = async () => {
-    await client.call('Input.dispatchKeyEvent', {type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27});
-    await client.call('Input.dispatchKeyEvent', {type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27});
+    await dispatchKey('Escape', 'Escape', 27);
   };
   const assertNotCheckpoint = async step => {
     const info = await evaluate(`({url: location.href, text: (document.body.innerText || '').slice(0, 5000), ready: document.readyState})`);
@@ -885,36 +952,34 @@ async function createPageDriver(port, tabUrlPart = '') {
       throw error;
     }
   };
-  return {client, target, evaluate, waitFor, clickPoint, locator, clickMatch, pressEscape, assertNotCheckpoint};
+  return {client, target, evaluate, waitFor, clickPoint, locator, clickMatch, pressEscape, dispatchKey, selectAllText, assertNotCheckpoint};
 }
 
-function createPageEnsurer({client, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape}) {
+function createPageEnsurer({client, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape, dispatchKey, selectAllText}) {
   const accountExpr = `document.querySelector('[aria-label="Tài khoản, trang cá nhân của bạn"], [aria-label="Your account, your profile"], [aria-label="Your profile"], [aria-label="Account"]') || [...document.querySelectorAll('button,[role="button"]')].find(e => /^(?:Tài khoản|Your account|Your profile|Account)(?:,|$)/i.test((e.getAttribute('aria-label') || '').trim()))`;
   const dialogExpr = `[...document.querySelectorAll('[role="dialog"]')].find(d => /Xem tất cả trang cá nhân|Trang cá nhân của bạn|Chọn trang cá nhân|Chuyển nhanh trang cá nhân|See all profiles|Your profiles|Choose profile|Select profile|Switch profiles?|Switch between profiles|Profiles and Pages/i.test(d.innerText || ''))`;
   const chooserExpr = `[...document.querySelectorAll('[role="dialog"]')].find(d => /Chọn trang cá nhân|Trang & trang cá nhân của bạn|Tìm kiếm trang cá nhân và Trang|Choose profile|Select profile|Profiles and Pages|Search profiles and Pages|Search profiles/i.test(d.innerText || ''))`;
-  const forcedSwitchExpr = `(() => {
+  const forcedStateExpr = `(() => {
     const visible = el => { if (!el) return false; const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; };
     const href = location.href || '';
     const body = (document.body && document.body.innerText) || '';
     const forced = /\\/forced_account_switch(?:\\/|\\?|$)/i.test(href) || (/(?:Chuyển tài khoản|Switch account)/i.test(body) && /(?:Bạn cần chuyển sang|You need to switch to)/i.test(body) && /(?:Tiếp tục|Continue)/i.test(body));
-    if (!forced) return {forced:false};
-    const btn = [...document.querySelectorAll('button,[role="button"],a,input[type="submit"]')].filter(visible).find(e => /^(?:Tiếp tục|Continue)$/i.test(((e.innerText || e.value || e.textContent || '') + '').trim()) || /^(?:Tiếp tục|Continue)$/i.test((e.getAttribute('aria-label') || '').trim()));
-    if (!btn) return {forced:true, ok:false};
-    btn.scrollIntoView({block:'center', inline:'center'});
-    const r = btn.getBoundingClientRect();
-    return {forced:true, ok:true, x:r.x+r.width/2, y:r.y+r.height/2, text:((btn.innerText || btn.value || btn.textContent || '') + '').trim().slice(0,40)};
+    return {forced};
+  })()`;
+  const forcedContinueExpr = `(() => {
+    const visible = el => { if (!el) return false; const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; };
+    return [...document.querySelectorAll('button,[role="button"],a,input[type="submit"]')].filter(visible).find(e => /^(?:Tiếp tục|Continue)$/i.test(((e.innerText || e.value || e.textContent || '') + '').trim()) || /^(?:Tiếp tục|Continue)$/i.test((e.getAttribute('aria-label') || '').trim())) || null;
   })()`;
   const clearForcedAccountSwitch = async () => {
     let sawForced = false;
     for (let attempt = 0; attempt < 4; attempt += 1) {
-      const state = await evaluate(forcedSwitchExpr).catch(() => null);
+      const state = await evaluate(forcedStateExpr).catch(() => null);
       if (!state || !state.forced) return sawForced;
       sawForced = true;
-      if (state.ok) {
-        await clickPoint(state.x, state.y);
-      } else {
-        await evaluate(`(() => { const visible = el => { if (!el) return false; const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; }; const btn = [...document.querySelectorAll('button,[role="button"],a,input[type="submit"]')].filter(visible).find(e => /^(?:Tiếp tục|Continue)$/i.test(((e.innerText || e.value || e.textContent || '') + '').trim()) || /^(?:Tiếp tục|Continue)$/i.test((e.getAttribute('aria-label') || '').trim())); if (!btn) return false; btn.click(); return true; })()`).catch(() => false);
-      }
+      try {
+        const hit = await waitFor('forced account switch Continue', domPointExpression(forcedContinueExpr, true), 3500);
+        await clickPoint(hit.x, hit.y);
+      } catch { /* wait and re-check below */ }
       await sleep(350);
       const waitEnd = Date.now() + 8000;
       while (Date.now() < waitEnd) {
@@ -922,8 +987,7 @@ function createPageEnsurer({client, evaluate, waitFor, clickPoint, clickMatch, l
         if (!after || !after.forced) return sawForced;
         await sleep(250);
       }
-      await evaluate(`(() => { const visible = el => { if (!el) return false; const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; }; const btn = [...document.querySelectorAll('button,[role="button"],a,input[type="submit"]')].filter(visible).find(e => /^(?:Tiếp tục|Continue)$/i.test(((e.innerText || e.value || e.textContent || '') + '').trim()) || /^(?:Tiếp tục|Continue)$/i.test((e.getAttribute('aria-label') || '').trim())); if (!btn) return false; btn.click(); return true; })()`).catch(() => false);
-      await sleep(600);
+      await sleep(300);
     }
     return sawForced;
   };
@@ -941,32 +1005,26 @@ function createPageEnsurer({client, evaluate, waitFor, clickPoint, clickMatch, l
     const viewAllExpr = `(() => { const d = ${dialogExpr}; if (!d) return null; return [...d.querySelectorAll('button,[role="button"],a,[role="link"]')].find(e => /^(?:Xem tất cả trang cá nhân|See all profiles|See all Pages and profiles|See all)$/i.test(((e.innerText || e.textContent || '') + '').trim())); })()`;
     await clickMatch('view all profiles', viewAllExpr);
     await waitFor('page chooser panel', `(() => ({ok: !!(${chooserExpr})}))()`, 8000);
-    const searchExpr = `(() => {
+    const searchInputExpr = `(() => {
       const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
       const roots = [...document.querySelectorAll('[role="dialog"]')].filter(d => /Chọn trang cá nhân|Trang & trang cá nhân của bạn|Tìm kiếm trang cá nhân và Trang|Choose profile|Select profile|Profiles and Pages|Search profiles and Pages|Search profiles/i.test(d.innerText || ''));
       const scope = roots.find(d => /Trang & trang cá nhân|Tìm kiếm trang cá nhân|Profiles and Pages|Search profiles/i.test(d.innerText || '')) || roots[0] || document;
-      const el = [...scope.querySelectorAll('input:not([type="hidden"]), [role="searchbox"], [role="textbox"], textarea')].filter(visible).find(e => {
+      return [...scope.querySelectorAll('input:not([type="hidden"]), [role="searchbox"], [role="textbox"], textarea')].filter(visible).find(e => {
         const text = [e.getAttribute('aria-label'), e.getAttribute('placeholder'), e.getAttribute('name')].filter(Boolean).join(' ');
         return /Tìm kiếm trang cá nhân|Tìm kiếm.*Trang|Search profiles|Search.*pages/i.test(text);
-      });
-      if (!el) return {ok:false};
-      el.scrollIntoView({block:'center'});
-      const r = el.getBoundingClientRect();
-      return {ok:true, x:r.x+r.width/2, y:r.y+r.height/2, label:(el.getAttribute('placeholder') || el.getAttribute('aria-label') || '').trim()};
+      }) || null;
     })()`;
-    const entryExpr = `(() => {
+    const searchExpr = domPointExpression(searchInputExpr, true);
+    const entryElementExpr = `(() => {
       const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
       const scope = (${chooserExpr}) || document;
       const name = ${JSON.stringify(pageName)}.toLowerCase();
-      const el = [...scope.querySelectorAll('button,[role="button"],a,[role="link"]')].filter(visible).find(e => {
+      return [...scope.querySelectorAll('button,[role="button"],a,[role="link"]')].filter(visible).find(e => {
         const t = (((e.getAttribute('aria-label') || '') + ' ' + (e.innerText || e.textContent || '')) + '').trim().toLowerCase();
         return t === name || t.startsWith(name + ',') || t.startsWith(name + ' ');
-      });
-      if (!el) return {ok:false};
-      el.scrollIntoView({block:'center'});
-      const r = el.getBoundingClientRect();
-      return {ok:true, label:(el.innerText || el.textContent || '').trim().slice(0,120), x:r.x+r.width/2, y:r.y+r.height/2};
+      }) || null;
     })()`;
+    const entryExpr = domPointExpression(entryElementExpr, true);
     const findEntry = async timeoutMs => {
       try { return await waitFor('page entry in chooser', entryExpr, timeoutMs); } catch (error) { return null; }
     };
@@ -974,8 +1032,10 @@ function createPageEnsurer({client, evaluate, waitFor, clickPoint, clickMatch, l
     let search = await evaluate(searchExpr);
     let searchUsed = false;
     const typeSearch = async () => {
-      await clickPoint(search.x, search.y);
-      await evaluate(`(() => { const roots = [...document.querySelectorAll('[role="dialog"]')].filter(d => /Chọn trang cá nhân|Trang & trang cá nhân của bạn|Tìm kiếm trang cá nhân và Trang|Choose profile|Select profile|Profiles and Pages|Search profiles and Pages|Search profiles/i.test(d.innerText || '')); const scope = roots.find(d => /Trang & trang cá nhân|Tìm kiếm trang cá nhân|Profiles and Pages|Search profiles/i.test(d.innerText || '')) || roots[0] || document; const el = [...scope.querySelectorAll('input:not([type="hidden"]), [role="searchbox"], [role="textbox"], textarea')].find(e => { const text = [e.getAttribute('aria-label'), e.getAttribute('placeholder'), e.getAttribute('name')].filter(Boolean).join(' '); return /Tìm kiếm trang cá nhân|Tìm kiếm.*Trang|Search profiles|Search.*pages/i.test(text); }); if (!el) return false; el.focus(); if (typeof el.select === 'function') el.select(); else { const range = document.createRange(); range.selectNodeContents(el); const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range); } return true; })()`);
+      const hit = await waitFor('chooser search box', searchExpr, 4000);
+      await clickPoint(hit.x, hit.y);
+      await sleep(80);
+      await selectAllText();
       await client.call('Input.insertText', {text: pageName});
       await sleep(700);
       searchUsed = true;
@@ -1010,8 +1070,8 @@ async function runCommentFlow(plan, port, options = {}) {
   const tasks = plan.tasks || [];
   const initialResult = {planRunId: plan.reportRunId || null, taskCount: tasks.length, results: [], errors: [], skipped: plan.skipped || [], completedAt: null};
   if (!tasks.length) return initialResult;
-  const {client, target, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape, assertNotCheckpoint} = await createPageDriver(port, options.tabUrlPart);
-  const ensurePage = createPageEnsurer({client, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape});
+  const {client, target, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape, dispatchKey, selectAllText, assertNotCheckpoint} = await createPageDriver(port, options.tabUrlPart);
+  const ensurePage = createPageEnsurer({client, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape, dispatchKey, selectAllText});
 
   const waitForReelPage = async task => {
     const end = Date.now() + 20000;
@@ -1054,11 +1114,11 @@ async function runCommentFlow(plan, port, options = {}) {
         if (state.expanded === 'true') {
           try { await waitFor('composer open ' + task.reelId, composerExpr, 4000); opened = true; break; } catch (error) { if (error.code === 'CHECKPOINT') throw error; continue; }
         }
-        const clicked = await evaluate(`(() => { const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; }; const btns = [...document.querySelectorAll('[role="button"],button')].filter(visible); const b = btns.find(e => /^(?:Bình luận|Comment)$/i.test((e.getAttribute('aria-label') || '').trim())) || btns.find(e => /^(?:Bình luận|Comment),/i.test((e.getAttribute('aria-label') || '').trim())); if (!b) return false; if (b.getAttribute('aria-expanded') === 'true') return 'already-open'; b.click(); return true; })()`);
-        if (clicked === 'already-open') {
-          try { await waitFor('composer open ' + task.reelId, composerExpr, 4000); opened = true; break; } catch (error) { if (error.code === 'CHECKPOINT') throw error; continue; }
-        }
-        if (!clicked) continue;
+        const commentBtnExpr = `(() => { const btns = [...document.querySelectorAll('[role="button"],button')]; const b = btns.find(e => /^(?:Bình luận|Comment)$/i.test((e.getAttribute('aria-label') || '').trim())) || btns.find(e => /^(?:Bình luận|Comment),/i.test((e.getAttribute('aria-label') || '').trim())); return b || null; })()`;
+        let hit = null;
+        try { hit = await waitFor('comment button ' + task.reelId, domPointExpression(commentBtnExpr, true), 5000); } catch (error) { if (error.code === 'CHECKPOINT') throw error; }
+        if (!hit) continue;
+        await clickPoint(hit.x, hit.y);
         try {
           await waitFor('composer open ' + task.reelId, composerExpr, 4500);
           opened = true;
@@ -1095,13 +1155,20 @@ async function runCommentFlow(plan, port, options = {}) {
     const slug = (fullTitle.match(/stories\/([a-z0-9-]+)/i) || [])[1] || '';
     const hasNext = /NEXT PART 2/i.test(fullTitle);
     await assertNotCheckpoint('composer ' + task.reelId);
-    await evaluate(`(() => { const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận|Comment/i.test(e.getAttribute('aria-label') || '')); if (!el) return {ok:false}; el.focus(); const sel = window.getSelection(); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); sel.removeAllRanges(); sel.addRange(r); return {ok:true}; })()`);
+    const composerBoxExpr = `(() => [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận|Comment/i.test(e.getAttribute('aria-label') || '')) || null)()`;
+    const composerHit = await waitFor('comment composer box ' + task.reelId, domPointExpression(composerBoxExpr, true), 8000);
+    await clickPoint(composerHit.x, composerHit.y);
+    await sleep(80);
+    await selectAllText();
     await client.call('Input.insertText', {text: fullTitle});
     await sleep(250);
     await waitFor('filled comment draft ' + task.reelId, `(() => { const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận|Comment/i.test(e.getAttribute('aria-label') || '')); const submit = [...document.querySelectorAll('button,[role="button"]')].find(e => /^(?:Đăng bình luận|Post comment|Post|Publish)$/i.test(((e.getAttribute('aria-label') || (e.innerText || e.textContent || '')) + '').trim())); const text = el ? (el.innerText || el.textContent || '') : ''; const enabled = !!submit && !(submit.disabled === true || submit.getAttribute('aria-disabled') === 'true'); return {ok: text.includes(${JSON.stringify(titleSeed)}) && text.includes(${JSON.stringify(closingSeed)}) && enabled, length: text.length, enabled}; })()`, 8000);
     const beforeArts = await evaluate(`[...document.querySelectorAll('div[role="article"]')].map(a => (a.innerText || '').trim())`);
-    const clicked = await evaluate(`(() => { const submit = [...document.querySelectorAll('button,[role="button"]')].find(e => /^(?:Đăng bình luận|Post comment|Post|Publish)$/i.test(((e.getAttribute('aria-label') || (e.innerText || e.textContent || '')) + '').trim())); if (!submit) return false; submit.click(); return true; })()`);
-    if (!clicked) { const error = new Error('Submit comment button not found'); error.code = 'SUBMIT_NOT_FOUND'; throw error; }
+    const submitExpr = `(() => [...document.querySelectorAll('button,[role="button"]')].find(e => /^(?:Đăng bình luận|Post comment|Post|Publish)$/i.test(((e.getAttribute('aria-label') || (e.innerText || e.textContent || '')) + '').trim())) || null)()`;
+    let submitHit = null;
+    try { submitHit = await waitFor('submit comment button ' + task.reelId, domPointExpression(submitExpr, true), 8000); } catch (error) { if (error.code === 'CHECKPOINT') throw error; }
+    if (!submitHit) { const error = new Error('Submit comment button not found'); error.code = 'SUBMIT_NOT_FOUND'; throw error; }
+    await clickPoint(submitHit.x, submitHit.y);
     const posted = await waitFor('posted comment ' + task.reelId, `(() => { const arts = [...document.querySelectorAll('div[role="article"]')].map(a => (a.innerText || '').trim()); const before = ${JSON.stringify(beforeArts)}; const hit = arts.find(t => t.includes(${JSON.stringify(titleSeed)}) && t.includes(${JSON.stringify(closingSeed)})); if (!hit) return {ok:false, count: arts.length}; if (arts.length <= before.length && before.includes(hit)) return {ok:false, count: arts.length, reason:'not-new'}; const box = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].find(e => /Bình luận|Comment/i.test(e.getAttribute('aria-label') || '')); return {ok: true, count: arts.length, hasTitle: hit.includes(${JSON.stringify(titleSeed)}), hasClosing: hit.includes(${JSON.stringify(closingSeed)}), hasNext: ${hasNext} ? hit.includes('NEXT PART 2') : true, hasSlug: ${JSON.stringify(slug)} ? hit.includes(${JSON.stringify(slug)}) : true, authorPage: hit.includes(${JSON.stringify(task.pageName)}), empty: box ? (box.innerText || '').trim() === '' : true}; })()`, 20000);
     return {ok: true, via: task.via, pageId: task.pageId, pageName: task.pageName, reelId: task.reelId, composerLabel: composer.label, beforeCount: beforeArts.length, afterCount: posted.count, checks: posted};
   };
@@ -1196,8 +1263,8 @@ async function runCommentFlow(plan, port, options = {}) {
 async function runPostFlow(tasks, port, options = {}) {
   const initialResult = {taskCount: tasks.length, results: [], errors: [], stopped: null, completedAt: null};
   if (!tasks.length) return initialResult;
-  const {client, target, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape, assertNotCheckpoint} = await createPageDriver(port, options.tabUrlPart);
-  const ensurePage = createPageEnsurer({client, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape});
+  const {client, target, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape, dispatchKey, selectAllText, assertNotCheckpoint} = await createPageDriver(port, options.tabUrlPart);
+  const ensurePage = createPageEnsurer({client, evaluate, waitFor, clickPoint, clickMatch, locator, pressEscape, dispatchKey, selectAllText});
   const repeatGuard = createErrorRepeatGuard(options.priorErrors || []);
   const VIS = `const visible = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };`;
   const results = [];
@@ -1261,17 +1328,15 @@ async function runPostFlow(tasks, port, options = {}) {
     const labelText = labelList.join('/');
     await waitStage('enabled ' + labelText + ' ' + task.pageName, `(() => { const s = ${buttonStateExpression(labelList)}; return {ok: !!(s.ok && !s.disabled), state:s}; })()`, 15000, code);
     await pauseAction();
-    const clicked = await evaluate(`(() => {
+    const btnExpr = `(() => {
       ${VIS}
       const wanted = ${JSON.stringify(labelList)};
       const matches = [...document.querySelectorAll('button,[role="button"]')].filter(visible).filter(el => wanted.some(label => (el.getAttribute('aria-label') || '') === label || ((el.innerText || el.textContent || '') + '').trim() === label));
-      const btn = matches.find(el => !(el.getAttribute('aria-disabled') === 'true' || el.disabled === true));
-      if (!btn) return {ok:false};
-      try { btn.scrollIntoView({block:'center', inline:'center'}); btn.click(); } catch (error) { return {ok:false, error:String(error)}; }
-      return {ok:true, text:(btn.innerText || btn.textContent || '').trim().slice(0,80)};
-    })()`);
-    if (!clicked?.ok) throw fail(code, 'Could not click ' + labelText + ' for ' + task.pageName);
-    return clicked;
+      return matches.find(el => !(el.getAttribute('aria-disabled') === 'true' || el.disabled === true)) || null;
+    })()`;
+    const hit = await waitStage('clickable ' + labelText + ' ' + task.pageName, domPointExpression(btnExpr, true), 12000, code, 80);
+    await clickPoint(hit.x, hit.y);
+    return {ok:true, text:(hit.label || labelText).slice(0,80), x:hit.x, y:hit.y};
   };
   const buttonStateExpression = labels => {
     const labelList = Array.isArray(labels) ? labels : [labels];
@@ -1297,8 +1362,11 @@ async function runPostFlow(tasks, port, options = {}) {
   const fillDescription = async task => {
     await waitStage('description box ' + task.pageName, descriptionStateExpression, 20000, 'DESCRIPTION_BOX_NOT_FOUND');
     await pauseAction();
-    const focused = await evaluate(`(() => { ${VIS} const el = [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim|Describe your reel/i.test(e.getAttribute('aria-label') || '')); if (!el) return false; el.focus(); const sel = window.getSelection(); const r = document.createRange(); r.selectNodeContents(el); sel.removeAllRanges(); sel.addRange(r); return true; })()`);
-    if (!focused) throw fail('DESCRIPTION_BOX_NOT_FOUND', 'Description box not found for ' + task.pageName);
+    const descriptionBoxExpr = `(() => { ${VIS} return [...document.querySelectorAll('[contenteditable="true"][role="textbox"]')].filter(visible).find(e => /Mô tả thước phim|Describe your reel/i.test(e.getAttribute('aria-label') || '')) || null; })()`;
+    const boxHit = await waitStage('clickable description box ' + task.pageName, domPointExpression(descriptionBoxExpr, true), 12000, 'DESCRIPTION_BOX_NOT_FOUND', 80);
+    await clickPoint(boxHit.x, boxHit.y);
+    await sleep(80);
+    await selectAllText();
     await client.call('Input.insertText', {text: task.description});
     const expected = task.description;
     const head = expected.slice(0, 60);
@@ -1388,8 +1456,10 @@ async function runPostFlow(tasks, port, options = {}) {
         return false;
       }
       await sleep(500);
-      const saved = await evaluate(`(() => { ${VIS} const dlgs = [...document.querySelectorAll('[role="dialog"]')].filter(visible); const scope = dlgs.length ? dlgs[dlgs.length - 1] : document; const btn = [...scope.querySelectorAll('button,[role="button"]')].filter(visible).find(e => /^(?:Save|Lưu)$/i.test(((e.innerText || e.textContent || '') + '').trim()) && !(e.getAttribute('aria-disabled') === 'true' || e.disabled === true)); if (!btn) return false; btn.click(); return true; })()`);
-      if (saved) await sleep(700);
+      const saveExpr = `(() => { ${VIS} const dlgs = [...document.querySelectorAll('[role="dialog"]')].filter(visible); const scope = dlgs.length ? dlgs[dlgs.length - 1] : document; return [...scope.querySelectorAll('button,[role="button"]')].filter(visible).find(e => /^(?:Save|Lưu)$/i.test(((e.innerText || e.textContent || '') + '').trim()) && !(e.getAttribute('aria-disabled') === 'true' || e.disabled === true)) || null; })()`;
+      let saved = null;
+      try { saved = await waitFor('Save shortened description ' + task.pageName, domPointExpression(saveExpr, true), 3000); } catch (error) { if (error.code === 'CHECKPOINT') throw error; }
+      if (saved) { await clickPoint(saved.x, saved.y); await sleep(700); }
       return true;
     };
     let clickable = null;
@@ -2639,10 +2709,24 @@ async function runReupFlow(tasks, port, options = {}) {
   const round2 = value => Math.round(value * 100) / 100;
   const clickPoint = async (x, y) => {
     await client.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y, button: 'none'});
-    await sleep(45);
+    await sleep(35 + Math.floor(Math.random() * 40));
     await client.call('Input.dispatchMouseEvent', {type: 'mousePressed', x, y, button: 'left', clickCount: 1, buttons: 1});
-    await sleep(45);
+    await sleep(45 + Math.floor(Math.random() * 40));
     await client.call('Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button: 'left', clickCount: 1, buttons: 0});
+  };
+  const dragPoint = async (sx, sy, ex, ey, steps = 10) => {
+    await client.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x: sx, y: sy, button: 'none'});
+    await sleep(45);
+    await client.call('Input.dispatchMouseEvent', {type: 'mousePressed', x: sx, y: sy, button: 'left', clickCount: 1, buttons: 1});
+    await sleep(55);
+    for (let i = 1; i <= steps; i += 1) {
+      const x = sx + (ex - sx) * i / steps;
+      const y = sy + (ey - sy) * i / steps;
+      await client.call('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y, button: 'left', buttons: 1});
+      await sleep(14 + Math.floor(Math.random() * 10));
+    }
+    await sleep(40);
+    await client.call('Input.dispatchMouseEvent', {type: 'mouseReleased', x: ex, y: ey, button: 'left', buttons: 0, clickCount: 1});
   };
 
   const assertPageSafe = async step => {
@@ -2695,22 +2779,18 @@ async function runReupFlow(tasks, port, options = {}) {
   };
 
   const clickDialogButton = async (name, scopeSource, labelSource, code, timeoutMs = 15000) => {
-    await pauseAction();
-    const hit = await waitStage(name, `(() => { ${VIS}
+    const buttonExpr = `(() => { ${VIS}
       const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => ${scopeSource}.test(d.innerText || ''));
-      if (!dlg) return {ok: false, reason: 'no_dialog'};
+      if (!dlg) return null;
       const btns = [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).filter(e => ${labelSource}.test((e.innerText || e.textContent || '').trim()));
-      const b = btns.find(e => !(e.getAttribute('aria-disabled') === 'true' || e.disabled === true)) || btns[0];
-      if (!b) return {ok: false, reason: 'no_button'};
-      const disabled = b.getAttribute('aria-disabled') === 'true' || b.disabled === true;
-      if (disabled) return {ok: false, reason: 'disabled'};
-      const label = (b.innerText || b.textContent || '').trim().slice(0, 80);
-      b.scrollIntoView({block: 'center', inline: 'center'});
-      b.click();
-      return {ok: true, text: label, clicked: true};
-    })()`, timeoutMs, code, 50);
-    debug('dom clickDialogButton', name, hit);
-    return hit;
+      const b = btns.find(e => !(e.getAttribute('aria-disabled') === 'true' || e.disabled === true));
+      return b || null;
+    })()`;
+    await pauseAction();
+    const hit = await waitStage(name, domPointExpression(buttonExpr, true), timeoutMs, code, 50);
+    await clickPoint(hit.x, hit.y);
+    debug('cdp clickDialogButton', name, hit);
+    return {...hit, text: hit.label, clicked: true};
   };
 
   const readReelsTable = () => evaluate(`(() => { ${VIS}
@@ -2850,16 +2930,17 @@ async function runReupFlow(tasks, port, options = {}) {
         await clickPoint(closeBtn.x, closeBtn.y);
         await sleep(250);
         if (await evaluate(anyOpenExpr)) {
-          // Real mouse can miss controls clipped at the viewport edge (narrow window / high DPI); DOM click fallback.
-          await evaluate(`(() => { ${VIS}
+          // Layout shift can move the close button after the first click; re-locate it and click again with real CDP input.
+          const retryExpr = `(() => { ${VIS}
             const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => ${dialogPattern}.test(d.innerText || ''));
-            if (!dlg) return false;
-            const b = [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).find(e => /^(?:Close|Đóng)(?:\\s|$)/i.test((e.innerText || e.textContent || '').trim()));
-            if (!b) return false;
-            b.click();
-            return true;
-          })()`);
-          await sleep(250);
+            if (!dlg) return null;
+            return [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).find(e => /^(?:Close|Đóng)(?:\\s|$)/i.test((e.innerText || e.textContent || '').trim())) || null;
+          })()`;
+          try {
+            const retryHit = await waitStage('close editor retry', domPointExpression(retryExpr, true), 2000, 'REUP_EDITOR_NOT_CLOSED', 80);
+            await clickPoint(retryHit.x, retryHit.y);
+            await sleep(250);
+          } catch { /* best-effort cleanup */ }
         }
       }
       const confirmExpr = `(() => { ${VIS}
@@ -2876,15 +2957,16 @@ async function runReupFlow(tasks, port, options = {}) {
         await sleep(300);
         const confirmStill = await evaluate(`(() => { ${VIS} return [...document.querySelectorAll('[role="dialog"]')].filter(visible).some(d => /Xác nhận thoát|Confirm editor exit|exit the editor/i.test(d.innerText || '')); })()`);
         if (confirmStill) {
-          await evaluate(`(() => { ${VIS}
+          const confirmBtnExpr = `(() => { ${VIS}
             const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Confirm editor exit|exit the editor|Xác nhận thoát|thoát (?:công cụ|trình) chỉnh sửa|Bạn có chắc.*thoát/i.test(d.innerText || ''));
-            if (!dlg) return false;
-            const b = [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).find(e => /^(?:Exit editor|Thoát(?: công cụ| trình)? chỉnh sửa|Thoát|Rời khỏi)$/i.test((e.innerText || e.textContent || '').trim()));
-            if (!b) return false;
-            b.click();
-            return true;
-          })()`);
-          await sleep(300);
+            if (!dlg) return null;
+            return [...dlg.querySelectorAll('button,[role="button"]')].filter(visible).find(e => /^(?:Exit editor|Thoát(?: công cụ| trình)? chỉnh sửa|Thoát|Rời khỏi)$/i.test((e.innerText || e.textContent || '').trim())) || null;
+          })()`;
+          try {
+            const retryHit = await waitStage('confirm editor exit retry', domPointExpression(confirmBtnExpr, true), 2000, 'REUP_EDITOR_NOT_CLOSED', 80);
+            await clickPoint(retryHit.x, retryHit.y);
+            await sleep(300);
+          } catch { /* best-effort cleanup */ }
         }
       } else {
         debug('closeReupEditor confirm not found', confirm);
@@ -2954,24 +3036,33 @@ async function runReupFlow(tasks, port, options = {}) {
     return {ok: true, reels, stories, publish, bothBtn, boxes, text: (dlg.innerText || '').replace(/\\s+/g, ' ').slice(0, 600)};
   })()`);
 
-  const setPublishBoxDom = async (kind, wanted) => evaluate(`(() => { ${VIS}
-    const clean = value => String(value == null ? '' : value).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[đĐ]/g, 'd').replace(/\\s+/g, ' ').trim().toLowerCase();
-    const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Publish video|Xuất bản video|Đăng video|Review and publish|Xem lại và xuất bản|Publish reels|Publish both|Đăng thước phim|Xuất bản thước phim|Đăng cả hai/i.test(d.innerText || ''));
-    if (!dlg) return {ok: false, reason: 'no_dialog'};
-    const boxes = [...dlg.querySelectorAll('input[type="checkbox"]')].filter(visible).filter(e => e.getAttribute('role') !== 'switch').map((e, i) => {
-      const wrap = e.closest('label') || e.parentElement;
-      return {e, i, cleanLabel: clean((wrap && wrap.innerText) || '')};
-    });
-    const kind = ${JSON.stringify(kind)};
-    const wanted = ${wanted ? 'true' : 'false'};
-    let target = boxes.find(b => kind === 'reels' ? /^(?:reels?|thuoc phim)\\b/.test(b.cleanLabel) : /^(?:stories|tin)\\b/.test(b.cleanLabel));
-    if (!target) target = boxes[kind === 'reels' ? 0 : 1] || null;
-    if (!target) return {ok: false, reason: 'box_missing'};
-    const before = !!target.e.checked;
-    if (before === wanted) return {ok: true, changed: false, checked: before, label: target.cleanLabel.slice(0, 60)};
-    target.e.click();
-    return {ok: true, changed: true, checked: before, label: target.cleanLabel.slice(0, 60)};
-  })()`);
+  const setPublishBoxByClick = async (kind, wanted) => {
+    const before = await readPublishState();
+    const box = before && kind === 'reels' ? before.reels : before.stories;
+    if (!box) return {ok: false, reason: 'box_missing'};
+    if (!!box.checked === wanted) return {ok: true, changed: false, checked: !!box.checked};
+    await clickPoint(box.x, box.y);
+    await sleep(200);
+    let after = await readPublishState();
+    let now = kind === 'reels' ? after.reels : after.stories;
+    if (now && !!now.checked === wanted) return {ok: true, changed: true, checked: !!now.checked};
+    const labelExpr = `(() => { ${VIS}
+      const clean = value => String(value == null ? '' : value).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[đĐ]/g, 'd').replace(/\\s+/g, ' ').trim().toLowerCase();
+      const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Publish video|Xuất bản video|Đăng video|Review and publish|Xem lại và xuất bản|Publish reels|Publish both|Đăng thước phim|Xuất bản thước phim|Đăng cả hai/i.test(d.innerText || ''));
+      if (!dlg) return null;
+      const boxes = [...dlg.querySelectorAll('input[type="checkbox"]')].filter(visible).filter(e => e.getAttribute('role') !== 'switch');
+      const target = boxes.find(e => { const wrap = e.closest('label') || e.parentElement; const t = clean((wrap && wrap.innerText) || ''); return ${JSON.stringify(kind)} === 'reels' ? /^(?:reels?|thuoc phim)\\b/.test(t) : /^(?:stories|tin)\\b/.test(t); }) || boxes[${JSON.stringify(kind)} === 'reels' ? 0 : 1];
+      return target ? (target.closest('label') || target.parentElement || target) : null;
+    })()`;
+    try {
+      const hit = await waitStage('publish ' + kind + ' checkbox label', domPointExpression(labelExpr, true), 3000, 'REUP_PUBLISH_BOX_MISSING', 80);
+      await clickPoint(hit.x, hit.y);
+      await sleep(200);
+    } catch { /* state below reports whether the box changed */ }
+    after = await readPublishState();
+    now = kind === 'reels' ? after.reels : after.stories;
+    return {ok: !!(now && !!now.checked === wanted), changed: true, checked: now ? !!now.checked : null};
+  };
 
   const clickPublishDom = () => evaluate(`(() => { ${VIS}
     const clean = value => String(value == null ? '' : value).normalize('NFD').replace(/[\\u0300-\\u036f]/g, '').replace(/[đĐ]/g, 'd').replace(/\\s+/g, ' ').trim().toLowerCase();
@@ -3020,8 +3111,20 @@ async function runReupFlow(tasks, port, options = {}) {
           if (error.code === 'CHECKPOINT') throw error;
           lastMenuError = error;
           if (attempt >= 2) {
-            // DOM click fallback when synthetic mouse click misses the dropdown (stale coordinates, layout shift).
-            await evaluate(menuButtonExpr).then(async hit => { if (hit && hit.ok) await evaluate(`(() => { const id = ${JSON.stringify(chosen.postId)}; const rows = [...document.querySelectorAll('[role="row"]')]; const row = rows.find(r => [...r.querySelectorAll('input[type="checkbox"][aria-label]')].some(cb => (cb.getAttribute('aria-label') || '').includes(id)) || [...r.querySelectorAll('[data-surface]')].some(el => (el.getAttribute('data-surface') || '').includes(id))); if (!row) return false; const btn = [...row.querySelectorAll('[role="button"],button')].find(e => e.getAttribute('aria-haspopup') === 'menu'); if (!btn) return false; btn.click(); return true; })()`); await sleep(300); createItem = await waitStage('Create menu item after DOM click', createMenuExpr, 3000, 'REUP_MENU_NOT_FOUND', 100); if (error.code === 'CHECKPOINT') throw error; });
+            // Re-locate and retry with real CDP mouse input when the first click missed (layout shift).
+            const retryMenuExpr = `(() => { ${VIS}
+              const id = ${JSON.stringify(chosen.postId)};
+              const rows = [...document.querySelectorAll('[role="row"]')];
+              const row = rows.find(r => [...r.querySelectorAll('input[type="checkbox"][aria-label]')].some(cb => (cb.getAttribute('aria-label') || '').includes(id)) || [...r.querySelectorAll('[data-surface]')].some(el => (el.getAttribute('data-surface') || '').includes(id)));
+              if (!row) return null;
+              return [...row.querySelectorAll('[role="button"],button')].filter(visible).find(e => e.getAttribute('aria-haspopup') === 'menu') || null;
+            })()`;
+            const retryHit = await waitStage('row menu retry point ' + task.pageName, domPointExpression(retryMenuExpr, true), 3000, 'REUP_MENU_NOT_FOUND', 80).catch(() => null);
+            if (retryHit && retryHit.ok) {
+              await clickPoint(retryHit.x, retryHit.y);
+              await sleep(300);
+              createItem = await waitStage('Create menu item after retry click', createMenuExpr, 3000, 'REUP_MENU_NOT_FOUND', 100);
+            }
           }
         }
       } catch (error) {
@@ -3108,32 +3211,23 @@ async function runReupFlow(tasks, port, options = {}) {
         if (!before.ok) throw fail('REUP_TRIM_NOT_READY', 'Trim editor disappeared during ' + label);
         const dx = targetContentX - contentOf(before);
         if (Math.abs(dx) <= 1.25) return before;
-        const moved = await evaluate(`(async () => { ${VIS}
+        const moved = await evaluate(`(() => { ${VIS}
           const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
           if (!dlg) return {ok: false, reason: 'no_dialog'};
           const cols = [...dlg.querySelectorAll('*')].filter(visible).filter(e => getComputedStyle(e).cursor === 'col-resize');
           const outer = cols.filter(e => { const r = e.getBoundingClientRect(); return r.width >= 8 && r.height >= 16; }).sort((a, b) => a.getBoundingClientRect().x - b.getBoundingClientRect().x);
           if (outer.length < 2) return {ok: false, reason: 'handles_missing'};
           const el = ${which === 'left' ? 'outer[0]' : 'outer[outer.length - 1]'};
+          try { el.scrollIntoView({block: 'center', inline: 'center'}); } catch (error) {}
           const r = el.getBoundingClientRect();
           const sx = r.x + r.width / 2, sy = r.y + r.height / 2;
-          const dx = ${JSON.stringify(dx)};
-          const mk = (type, x, y, buttons) => new MouseEvent(type, {bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons});
-          el.dispatchEvent(mk('mousedown', sx, sy, 1));
-          await new Promise(resolve => setTimeout(resolve, 20));
-          for (let i = 1; i <= 6; i += 1) {
-            const x = sx + dx * i / 6;
-            window.dispatchEvent(mk('mousemove', x, sy, 1));
-            document.dispatchEvent(mk('mousemove', x, sy, 1));
-            await new Promise(resolve => setTimeout(resolve, 16));
-          }
-          window.dispatchEvent(mk('mouseup', sx + dx, sy, 0));
-          document.dispatchEvent(mk('mouseup', sx + dx, sy, 0));
-          await new Promise(resolve => setTimeout(resolve, 180));
-          return {ok: true};
+          const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+          if (sx < 4 || sy < 4 || sx > vw - 4 || sy > vh - 4) return {ok: false, reason: 'handle_outside_viewport', sx, sy, vw, vh};
+          return {ok: true, sx, sy};
         })()`);
-        if (!moved.ok) throw fail('REUP_TRIM_FAILED', 'Could not drag ' + label + ' handle: ' + JSON.stringify(moved));
-        await sleep(100);
+        if (!moved || !moved.ok) throw fail('REUP_TRIM_FAILED', 'Could not drag ' + label + ' handle: ' + JSON.stringify(moved));
+        await dragPoint(moved.sx, moved.sy, moved.sx + dx, moved.sy, 8);
+        await sleep(180);
         const after = await readTrimState();
         if (!after.ok) continue;
         last = {before: round1(contentOf(before)), after: round1(contentOf(after)), target: round1(targetContentX), dx: round1(dx)};
@@ -3289,10 +3383,10 @@ async function runReupFlow(tasks, port, options = {}) {
       const factor = attempt === 1 ? 1 : 1.25;
       const dx = picked.sx * cropDelta * factor;
       const dy = picked.sy * cropDelta * factor;
-      const drag = await evaluate(`(async () => { ${VIS}
+      const corner = await evaluate(`(() => { ${VIS}
         const dlg = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => /Create video|Tạo video|Tạo thước phim|Tạo Reel/i.test(d.innerText || ''));
         if (!dlg) return {ok: false, reason: 'no_dialog'};
-        const hs = [...dlg.querySelectorAll('*')].filter(visible).filter(e => /resize/.test(getComputedStyle(e).cursor)).map(e => { const r = e.getBoundingClientRect(); return {el: e, x: r.x, y: r.y, w: r.width, h: r.height}; });
+        const hs = [...dlg.querySelectorAll('*')].filter(visible).filter(e => /resize/.test(getComputedStyle(e).cursor)).map(e => { const r = e.getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height}; });
         if (hs.length !== 4) return {ok: false, reason: 'handles_missing', count: hs.length};
         const byY = [...hs].sort((a, b) => (a.y + a.h / 2) - (b.y + b.h / 2));
         const top = byY.slice(0, 2).sort((a, b) => a.x - b.x);
@@ -3301,23 +3395,13 @@ async function runReupFlow(tasks, port, options = {}) {
         const h = map[${JSON.stringify(picked.label)}];
         if (!h) return {ok: false, reason: 'corner_missing'};
         const sx = h.x + h.w / 2, sy = h.y + h.h / 2;
-        const dx = ${JSON.stringify(dx)}, dy = ${JSON.stringify(dy)};
-        const mk = (type, x, y, buttons) => new MouseEvent(type, {bubbles: true, cancelable: true, composed: true, view: window, clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons});
-        h.el.dispatchEvent(mk('mousedown', sx, sy, 1));
-        await new Promise(resolve => setTimeout(resolve, 20));
-        for (let i = 1; i <= 6; i += 1) {
-          const x = sx + dx * i / 6, y = sy + dy * i / 6;
-          window.dispatchEvent(mk('mousemove', x, y, 1));
-          document.dispatchEvent(mk('mousemove', x, y, 1));
-          await new Promise(resolve => setTimeout(resolve, 16));
-        }
-        window.dispatchEvent(mk('mouseup', sx + dx, sy + dy, 0));
-        document.dispatchEvent(mk('mouseup', sx + dx, sy + dy, 0));
-        await new Promise(resolve => setTimeout(resolve, 220));
-        return {ok: true};
+        const vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+        if (sx < 4 || sy < 4 || sx > vw - 4 || sy > vh - 4) return {ok: false, reason: 'corner_outside_viewport', sx, sy, vw, vh};
+        return {ok: true, sx, sy};
       })()`);
-      if (!drag.ok) continue;
-      await sleep(80);
+      if (!corner || !corner.ok) continue;
+      await dragPoint(corner.sx, corner.sy, corner.sx + dx, corner.sy + dy, 8);
+      await sleep(200);
       const afterState = await evaluate(cropStateExpr);
       if (!afterState.ok) continue;
       const afterCorner = cornerLayout(afterState.handles).find(item => item.label === picked.label);
@@ -3353,27 +3437,17 @@ async function runReupFlow(tasks, port, options = {}) {
     if (!pub || !pub.ok) throw fail('REUP_PUBLISH_SCREEN_NOT_READY', 'Publish screen did not load for ' + task.pageName);
 
     if (pub.reels && !pub.reels.checked) {
-      const toggled = await setPublishBoxDom('reels', true);
-      debug('toggle reels dom', task.pageName, toggled);
+      const toggled = await setPublishBoxByClick('reels', true);
+      debug('toggle reels cdp', task.pageName, toggled);
       await sleep(120);
       pub = await readPublishState();
-      if (pub.reels && !pub.reels.checked) {
-        await clickPoint(pub.reels.x, pub.reels.y);
-        await sleep(180);
-        pub = await readPublishState();
-      }
     }
     if (!pub.reels || !pub.reels.checked) throw fail('REUP_REELS_UNCHECKED', 'Reels checkbox is not ticked for ' + task.pageName);
     for (let attempt = 0; attempt < 2 && pub.stories && pub.stories.checked; attempt += 1) {
-      const toggled = await setPublishBoxDom('stories', false);
-      debug('toggle stories dom', task.pageName, toggled);
+      const toggled = await setPublishBoxByClick('stories', false);
+      debug('toggle stories cdp', task.pageName, toggled);
       await sleep(120);
       pub = await readPublishState();
-      if (pub.stories && pub.stories.checked) {
-        await clickPoint(pub.stories.x, pub.stories.y);
-        await sleep(180);
-        pub = await readPublishState();
-      }
     }
     if (pub.stories && pub.stories.checked) throw fail('REUP_STORIES_UNCHECK_FAILED', 'Could not untick Stories for ' + task.pageName);
 
