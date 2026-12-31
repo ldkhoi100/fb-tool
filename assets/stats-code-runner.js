@@ -30,13 +30,12 @@ for (const base of READER_URLS) {
 }
 if (!readerSource) throw new Error('Could not load packaged stats reader: ' + String(readerError && readerError.message || readerError));
 
-if (!Array.isArray(TAB_IDS) || !TAB_IDS.length) throw new Error('Replace __FB_TOOL_TAB_IDS_JSON__ with retained Facebook tab IDs');
+if (!Array.isArray(TAB_IDS)) throw new Error('Replace __FB_TOOL_TAB_IDS_JSON__ with an array of retained Facebook tab IDs (may be empty)');
 const tabIds = [];
 for (const raw of TAB_IDS) {
   const id = String(raw || '').trim();
   if (id && !tabIds.includes(id)) tabIds.push(id);
 }
-if (!tabIds.length) throw new Error('Replace __FB_TOOL_TAB_IDS_JSON__ with at least one retained Facebook tab ID');
 const pages = (Array.isArray(PAGES) ? PAGES : []).map(page => {
   const pageId = String(page && page.pageId || '').trim();
   if (!/^\d+$/.test(pageId)) throw new Error('Expected canonical numeric Page ID: ' + pageId);
@@ -63,7 +62,23 @@ const pageSwitchSettleMs = Number.isFinite(Number(rules.pageSwitchSettleMs)) ? M
 const localRereads = Math.max(0, Number(rules.retryLimit == null ? 1 : rules.retryLimit) || 0);
 const recoveryDelayMs = Math.max(0, Number(rules.statsRecoveryDelayMs == null ? 1000 : rules.statsRecoveryDelayMs) || 0);
 const retryBudgetMs = Math.max(0, Number(rules.statsRunnerRetryBudgetMs == null ? 20000 : rules.statsRunnerRetryBudgetMs) || 0);
-const workerLimit = Math.max(1, Math.min(Number(rules.maxPageWorkers) || 3, tabIds.length, pages.length));
+const configuredWorkerLimit = Math.max(1, Math.min(Number(rules.maxPageWorkers) || 3, pages.length));
+const tabsOpened = [];
+if (tabIds.length < configuredWorkerLimit && tools.browser && tools.browser.tabs && typeof tools.browser.tabs.open === 'function') {
+  while (tabIds.length < configuredWorkerLimit) {
+    try {
+      const opened = await tools.browser.tabs.open({url: 'about:blank', focus: false});
+      const id = String(opened && opened.id || '').trim();
+      if (!id || tabIds.includes(id)) break;
+      tabIds.push(id);
+      tabsOpened.push(id);
+    } catch (error) {
+      break;
+    }
+  }
+}
+if (!tabIds.length) throw new Error('No usable browser tab available and could not open a new tab');
+const workerLimit = Math.max(1, Math.min(configuredWorkerLimit, tabIds.length));
 const startedAt = Date.now();
 const checkedAt = new Date().toISOString();
 
@@ -362,7 +377,9 @@ const retryPages = retryLater ? pending.slice() : [];
 const summary = {
   pageCount: pages.length,
   scopePageCount: metadata.scope.length,
+  workerTarget: configuredWorkerLimit,
   workerCount: Math.min(workerLimit, tabIds.length, pages.length),
+  tabsOpened: tabsOpened.length,
   wallMs: Date.now() - startedAt,
   processed: results.length,
   committed: results.filter(result => result.kind === 'committed').length,
@@ -377,8 +394,8 @@ if (results.length) {
     batch = await downloadBatch(payload, tabIds[0]);
   } catch (error) {
     if (!stopped) throw error;
-    return {ok: false, stopped, metadata, summary, batch: null, diagnostics, retryPages, error: 'Batch download failed: ' + String(error.message || error)};
+    return {ok: false, stopped, metadata, summary, batch: null, diagnostics, retryPages, tabIds: tabIds.slice(), error: 'Batch download failed: ' + String(error.message || error)};
   }
 }
-if (stopped) return {ok: false, stopped, metadata, summary, batch, diagnostics, retryPages};
-return {ok: true, stopped: null, metadata, summary, batch, diagnostics, retryPages};
+if (stopped) return {ok: false, stopped, metadata, summary, batch, diagnostics, retryPages, tabIds: tabIds.slice()};
+return {ok: true, stopped: null, metadata, summary, batch, diagnostics, retryPages, tabIds: tabIds.slice()};

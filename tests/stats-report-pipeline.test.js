@@ -592,6 +592,71 @@ test('stats Code Mode runner caps workers at maxPageWorkers 3 even when more tab
   assert.deepEqual(mock.downloads[0].payload.results.map(result => result.page.pageId), ['101', '202', '303', '404']);
 });
 
+test('stats Code Mode runner opens background tabs to fill the configured worker pool', async () => {
+  const mock = codeModeGridBrowser({
+    '101': gridSnap('Page One', [1], {baseId:10100}),
+    '202': gridSnap('Page Two', [2], {baseId:20200}),
+    '303': gridSnap('Page Three', [3], {baseId:30300}),
+    '404': gridSnap('Page Four', [4], {baseId:40400}),
+  });
+  const opened = [];
+  mock.browser.tabs = {
+    open: async params => {
+      opened.push(params);
+      return {id:'tab-open-' + opened.length, url:'about:blank'};
+    },
+  };
+  const rules = {reelsPerPage:5, reelCardScanLimit:12, maxPageWorkers:3, statsActionPauseMs:0, statsZeroGridWaitMs:8, gridOperationTimeoutMs:1000, retryLimit:1, statsRecoveryDelayMs:1, statsRunnerRetryBudgetMs:500};
+  const pages = [101, 202, 303, 404].map(id => ({pageId:String(id), name:'Page ' + id, url:'https://www.facebook.com/profile.php?id=' + id}));
+  const {out} = await runTemplate({TAB_IDS_JSON:['tab-a'], PAGES_JSON:pages, SOURCE_RUN_ID:'prev', RULES_JSON:rules}, mock.browser);
+  assert.equal(out.ok, true);
+  assert.equal(out.summary.workerTarget, 3);
+  assert.equal(out.summary.workerCount, 3);
+  assert.equal(out.summary.tabsOpened, 2);
+  assert.equal(opened.length, 2);
+  assert.ok(opened.every(params => params.url === 'about:blank' && params.focus === false));
+  assert.deepEqual(out.tabIds, ['tab-a', 'tab-open-1', 'tab-open-2']);
+  assert.deepEqual(mock.downloads[0].payload.results.map(result => result.page.pageId), ['101', '202', '303', '404']);
+  const navigatedTabs = new Set(mock.calls.filter(call => call.method === 'navigate').map(call => call.tabID));
+  assert.deepEqual([...navigatedTabs].sort(), ['tab-a', 'tab-open-1', 'tab-open-2']);
+
+  const emptyMock = codeModeGridBrowser({
+    '101': gridSnap('Page One', [1], {baseId:10100}),
+    '202': gridSnap('Page Two', [2], {baseId:20200}),
+  });
+  const emptyOpened = [];
+  emptyMock.browser.tabs = {
+    open: async params => {
+      emptyOpened.push(params);
+      return {id:'tab-new-' + emptyOpened.length, url:'about:blank'};
+    },
+  };
+  const twoPages = pages.slice(0, 2);
+  const empty = await runTemplate({TAB_IDS_JSON:[], PAGES_JSON:twoPages, SOURCE_RUN_ID:'prev', RULES_JSON:rules}, emptyMock.browser);
+  assert.equal(empty.out.ok, true);
+  assert.equal(empty.out.summary.workerCount, 2);
+  assert.equal(empty.out.summary.tabsOpened, 2);
+  assert.equal(emptyOpened.length, 2);
+  assert.deepEqual(empty.out.tabIds, ['tab-new-1', 'tab-new-2']);
+});
+
+test('stats Code Mode runner keeps the usable pool when opening extra tabs fails', async () => {
+  const mock = codeModeGridBrowser({
+    '101': gridSnap('Page One', [1], {baseId:10100}),
+    '202': gridSnap('Page Two', [2], {baseId:20200}),
+  });
+  mock.browser.tabs = {open: async () => { throw new Error('browser refused new tab'); }};
+  const rules = {reelsPerPage:5, reelCardScanLimit:12, maxPageWorkers:3, statsActionPauseMs:0, statsZeroGridWaitMs:8, gridOperationTimeoutMs:1000, retryLimit:1, statsRecoveryDelayMs:1, statsRunnerRetryBudgetMs:500};
+  const pages = [101, 202].map(id => ({pageId:String(id), name:'Page ' + id, url:'https://www.facebook.com/profile.php?id=' + id}));
+  const {out} = await runTemplate({TAB_IDS_JSON:['tab-a'], PAGES_JSON:pages, SOURCE_RUN_ID:'prev', RULES_JSON:rules}, mock.browser);
+  assert.equal(out.ok, true);
+  assert.equal(out.summary.workerTarget, 2);
+  assert.equal(out.summary.workerCount, 1);
+  assert.equal(out.summary.tabsOpened, 0);
+  assert.deepEqual(out.tabIds, ['tab-a']);
+  assert.deepEqual(mock.downloads[0].payload.results.map(result => result.page.pageId), ['101', '202']);
+});
+
 test('stats Code Mode runner retries temporary Page failures in place and resumes with carried metadata', async () => {
   const rules = {reelsPerPage:5, reelCardScanLimit:12, maxPageWorkers:3, statsActionPauseMs:0, statsZeroGridWaitMs:8, gridOperationTimeoutMs:1000, retryLimit:1, statsRecoveryDelayMs:1, statsRunnerRetryBudgetMs:500};
   const pages = [
