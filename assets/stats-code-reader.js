@@ -53,13 +53,15 @@ function readStatsGrid(args) {
     return Number.isFinite(result) && result >= 0 ? Math.round(result) : null;
   };
   const GENERIC_PAGE_NAMES = /^(?:quản lý|quản lý trang|page management|facebook|reels|thước phim|trang chủ|watch|video)$/i;
+  const LOGIN_HINT_TEXT = /(?:đăng nhập vào facebook|đăng nhập để tiếp tục|log in to facebook|log into facebook|log in to continue|bạn cần đăng nhập|you must log in|please log in|tạo tài khoản mới|create new account)/i;
+  const LOGIN_HEADING_NAMES = /^(?:đăng nhập(?:\s+vào facebook)?|log\s?in(?:\s+to facebook)?|log into facebook|sign up|create new account|tạo tài khoản mới|đăng ký)$/i;
   const sanitizePageName = value => {
     let text = clean(value);
     if (!text) return '';
     text = text.replace(/\s+\d[\d.,]*\s*(?:K|M|B|T|TRIỆU|TỶ|NGHÌN|NGÀN)\b.*$/i, '').trim();
     text = text.replace(/\s+\d[\d.,]*(?:\s+\d[\d.,]*)+$/, '').trim();
     if (!text || text.length > 64) return '';
-    if (GENERIC_PAGE_NAMES.test(text)) return '';
+    if (GENERIC_PAGE_NAMES.test(text) || LOGIN_HEADING_NAMES.test(text)) return '';
     if (/^(?:https?:\/\/|www\.)/i.test(text) || /^\d+$/.test(text)) return '';
     return text;
   };
@@ -72,6 +74,10 @@ function readStatsGrid(args) {
   const temporaryUnavailableMatch = bodyText.match(/(?:Trang này hiện không hiển thị|This Page Isn't Available Right Now|This Page isn’t available right now|This Page is not available right now)/i);
   const accessBlockMatch = bodyText.match(/(?:Bạn tạm thời bị chặn|bạn đang thao tác quá nhanh|you(?:'|’)re posting too fast|we temporarily blocked|tạm thời không thể thực hiện|action block|too-fast-use)/i);
   const checkpointMatch = /\/checkpoint(?:\/|\?|$)/i.test(location.href) || /(xác minh bảo mật|security check|confirm your identity|we need to confirm|enter the security code|tài khoản của bạn đã bị khóa|your account has been locked)/i.test(bodyText);
+  const loginUrl = /\/login(?:\/|\.php|\?|$)/i.test(location.href);
+  const loginDialog = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => LOGIN_HINT_TEXT.test((d.innerText || '').trim()) || !!d.querySelector('input[name="email"], input[name="pass"], input[type="password"]'));
+  const loginInput = [...document.querySelectorAll('input[name="email"], input[name="pass"], input[type="password"]')].filter(visible).length > 0;
+  const loginWallMessage = loginUrl ? 'Facebook yêu cầu đăng nhập' : (loginDialog || loginInput) ? 'Facebook hiển thị lời nhắc đăng nhập' : '';
 
   const urlId = (() => {
     try {
@@ -161,6 +167,7 @@ function readStatsGrid(args) {
     temporaryUnavailableMessage: temporaryUnavailableMatch ? clean(temporaryUnavailableMatch[0]) : '',
     accessBlockMessage: accessBlockMatch ? clean(accessBlockMatch[0]) : '',
     checkpointMessage: checkpointMatch ? 'Checkpoint/security verification detected' : '',
+    loginWallMessage,
     identityMismatch: Boolean(args.pageId && urlId && urlId !== String(args.pageId)),
     url: location.href
   };

@@ -669,6 +669,56 @@ test('stats Code Mode runner keeps the usable pool when opening extra tabs fails
   assert.deepEqual(mock.downloads[0].payload.results.map(result => result.page.pageId), pages.map(page => page.pageId));
 });
 
+test('stats Code Mode runner reads public Pages without forcing login and handles a dismissible login prompt', async () => {
+  const readerSource = fs.readFileSync(path.join(__dirname, '../assets/stats-code-reader.js'), 'utf8');
+  const runnerSource = fs.readFileSync(path.join(__dirname, '../assets/stats-code-runner.js'), 'utf8');
+  assert.match(readerSource, /const LOGIN_HINT_TEXT =/);
+  assert.match(readerSource, /const LOGIN_HEADING_NAMES =/);
+  assert.match(readerSource, /const loginWallMessage = loginUrl \? 'Facebook yêu cầu đăng nhập' : \(loginDialog \|\| loginInput\) \? 'Facebook hiển thị lời nhắc đăng nhập' : '';/);
+  assert.match(readerSource, /loginWallMessage,\s*\n\s*identityMismatch:/);
+  assert.match(readerSource, /GENERIC_PAGE_NAMES\.test\(text\) \|\| LOGIN_HEADING_NAMES\.test\(text\)/);
+  assert.match(runnerSource, /tools\.browser\.press\(\{tabID, key: 'Escape'\}\)/);
+  assert.match(runnerSource, /https:\/\/m\.facebook\.com\/profile\.php\?id='/);
+  assert.match(runnerSource, /code: 'LOGIN_WALL'/);
+
+  const pages = testPages(1);
+  const rules = {reelsPerPage:5, reelCardScanLimit:12, maxPageWorkers:3, statsActionPauseMs:0, statsZeroGridWaitMs:8, gridOperationTimeoutMs:1000, retryLimit:1, statsRecoveryDelayMs:1, statsRunnerRetryBudgetMs:500};
+  const loginWall = gridSnap('Page 101', [], {baseId:10100, loginWallMessage:'Facebook hiển thị lời nhắc đăng nhập'});
+  const publicGrid = gridSnap('Page 101', [9], {baseId:10100});
+  const mock = codeModeGridBrowser({'101': [loginWall, publicGrid]});
+  const presses = [];
+  mock.browser.press = async params => { presses.push(params); return {id:params.tabID}; };
+  const {out} = await runTemplate({TAB_IDS_JSON:['tab-a'], PAGES_JSON:pages, SOURCE_RUN_ID:'prev', RULES_JSON:rules}, mock.browser);
+  assert.equal(out.ok, true);
+  assert.equal(presses.length, 1);
+  assert.equal(presses[0].key, 'Escape');
+  assert.equal(out.summary.processed, 1);
+  assert.equal(mock.downloads[0].payload.results[0].kind, 'committed');
+
+  const publicMock = codeModeGridBrowser({'101': gridSnap('Page 101', [7], {baseId:10100, loginWallMessage:'Facebook hiển thị lời nhắc đăng nhập'})});
+  let publicPresses = 0;
+  publicMock.browser.press = async () => { publicPresses += 1; return {}; };
+  const publicOut = await runTemplate({TAB_IDS_JSON:['tab-a'], PAGES_JSON:pages, SOURCE_RUN_ID:'prev', RULES_JSON:rules}, publicMock.browser);
+  assert.equal(publicOut.out.ok, true);
+  assert.equal(publicPresses, 0);
+  assert.deepEqual(publicMock.downloads[0].payload.results[0].cards.map(card => card.views), [7]);
+
+  const fallbackMock = codeModeGridBrowser({'101': [loginWall, loginWall, publicGrid]});
+  const navigations = [];
+  const baseNavigate = fallbackMock.browser.navigate;
+  fallbackMock.browser.navigate = async params => {
+    navigations.push(params.url);
+    return baseNavigate(params);
+  };
+  fallbackMock.browser.press = async () => ({});
+  const fallbackOut = await runTemplate({TAB_IDS_JSON:['tab-a'], PAGES_JSON:pages, SOURCE_RUN_ID:'prev', RULES_JSON:rules}, fallbackMock.browser);
+  assert.equal(fallbackOut.out.ok, true);
+  assert.equal(navigations.length, 2);
+  assert.match(navigations[0], /^https:\/\/www\.facebook\.com\/profile\.php\?id=101&sk=reels_tab$/);
+  assert.match(navigations[1], /^https:\/\/m\.facebook\.com\/profile\.php\?id=101&sk=reels_tab$/);
+  assert.equal(fallbackMock.downloads[0].payload.results[0].kind, 'committed');
+});
+
 test('stats Code Mode runner retries temporary Page failures in place and resumes with carried metadata', async () => {
   const rules = {reelsPerPage:5, reelCardScanLimit:12, maxPageWorkers:3, statsActionPauseMs:0, statsZeroGridWaitMs:8, gridOperationTimeoutMs:1000, retryLimit:1, statsRecoveryDelayMs:1, statsRunnerRetryBudgetMs:500};
   const pages = [

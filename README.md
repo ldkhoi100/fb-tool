@@ -2,7 +2,7 @@
 
 OpenCode skill for measuring Facebook Fanpage Reels and publishing OnePublish stories.
 
-Version 1.153.
+Version 1.154.
 
 ## Install
 
@@ -29,7 +29,7 @@ Browser/CDP/DOM drift: each slash workflow reads machine-local notes from `scrip
 |---|---|
 | `/set-username: USERNAME` | Register or rename the active profile. |
 | `/setting` or `/setting: apiweb: ..., excel: ..., keyproxy: ..., folder_video: ..., sheet_webhook: ..., sheet_secret: ...` | Store settings (fixed tabs `Story`/`Via`; bare `/setting` opens masked local form; `sheet_secret: auto` generates one secret + `apps-script-webhook.gs` + chat instructions). |
-| `/stats-fanpage` | Measure Followers and Views for supplied Page links or stored scope (reuses retained Facebook tabs and auto-opens background tabs to fill the Page-tier worker pool: <10 Pages → 1 worker, <30 → 2, ≥30 → 3; hard maximum 3 everywhere even if `maxPageWorkers` asks for 4+); optional modes `active-status` (Pages with `Via.Status = Đang làm` from `excel`, ignoring supplied links) and `auto-link` (publish stories for ☣️ Reels after measurement). Multiple modes may be combined and run in order. Code Mode uses the packaged runner/reader (`references/stats-code-mode-runner.md`). |
+| `/stats-fanpage` | Measure Followers and Views for supplied Page links or stored scope (works without forcing a Facebook login for public Pages; dismisses a login prompt once and tries one mobile public fallback when public content is covered; reuses retained Facebook tabs and auto-opens background tabs to fill the Page-tier worker pool: <10 Pages → 1 worker, <30 → 2, ≥30 → 3; hard maximum 3 everywhere even if `maxPageWorkers` asks for 4+); optional modes `active-status` (Pages with `Via.Status = Đang làm` from `excel`, ignoring supplied links) and `auto-link` (publish stories for ☣️ Reels after measurement). Multiple modes may be combined and run in order. Code Mode uses the packaged runner/reader (`references/stats-code-mode-runner.md`). |
 | `/auto-update-link` | Update Linked markers for stored ☣️ Reels using the packaged Code Mode link runner/reader (`references/link-code-mode-runner.md`); URL rules reject file names/abbreviations and unwrap Facebook link wrappers locally. |
 | `/tool-mate: mode: link-reel` | Comment stored `FULL TITLE` on eligible ☣️ Reels via MateLogin (wait 3s after each verified comment before continuing, `linkPostCommentWaitMs`); update Linked once. |
 | `/tool-mate: mode: post-reel` | Create Reels from eligible Sheet `Via`/`Story` + `folder_video` via MateLogin; descriptions auto-fitted below 2450 characters with Facebook-like newline counting (`length + 2×newlines`; Part 1 only, CTA kept, sentence-boundary trimming when dialogue/CTA is too long) and automatically shortened + refilled (up to 3 tries) if Facebook returns a length validation error; clicks Post only when the button is visibly enabled/clickable and no upload progress remains; human-like anti-spam pacing (random 0.9–2.4s pauses before key actions, 7–10s final review before clicking Post, 10–15s cooldown between successful pages within a Via); set Status `Đang làm` via Apps Script webhook + gviz verification. |

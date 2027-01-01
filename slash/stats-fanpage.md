@@ -10,6 +10,8 @@ Always run this command — including `mode: active-status` and `mode: auto-link
 
 **Page-switch settle:** after each Page URL opens successfully (including after a forced account switch), wait an additional `pageSwitchSettleMs` (default **1.5 seconds**) before reading; the packaged Code Mode stats runner does this automatically. Do not remove or shorten this wait.
 
+**Public / no-login operation:** never require or force a Facebook login before measuring. Try reading the public Page Reels tab directly; public Page name, Followers and Reel Views are valid even when Facebook shows a login prompt/dialog, and login-wall text must never be used as the Page name. The packaged reader reports `loginWallMessage` separately and never treats it as checkpoint, access block, or unavailable-content skip. When the login prompt is a dismissible dialog covering public content, the Code Mode runner presses Escape once and rereads; if still blocked, it tries the public mobile URL (`m.facebook.com/profile.php?id=…&sk=reels_tab`) once and uses it only if a readable public grid appears. If the login wall still hides the public grid, keep the Page unresolved with a plain reason that Facebook requires login to view the content; never invent zero Views, never switch Status, and do not stall the run merely to force a login.
+
 Apply `../references/unavailable-content.md` first for confirmed unavailable-content panels on any Page or Reel; skip the entire Page and still finalize an error-bearing report.
 
 Read Page names, Followers and Views from the Reels tab for each supplied Facebook Page. Do not open each Reel just to reread Views.

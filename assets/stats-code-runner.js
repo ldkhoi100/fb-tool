@@ -263,9 +263,32 @@ const scanPage = async (tabID, page) => {
   await tools.browser.wait({tabID, selector: '[role="main"]', timeout: gridWaitMs});
   await pause(tabID, pageSwitchSettleMs);
   let snap = await readPage(tabID, page);
+  const loginWallBlocks = state => Boolean(state && state.loginWallMessage && (!state.cards || state.cards.length === 0) &&
+    !state.explicitEmpty && !state.unavailableMessage && !state.temporaryUnavailableMessage && !state.accessBlockMessage && !state.checkpointMessage);
+  // Public /stats-fanpage must not force a Facebook login. If a dismissible login prompt covers an otherwise public Page, close it and keep reading.
+  if (loginWallBlocks(snap)) {
+    try {
+      if (typeof tools.browser.press === 'function') {
+        await tools.browser.press({tabID, key: 'Escape'});
+        await pause(tabID);
+        await tools.browser.wait({tabID, delayMs: 300});
+        snap = await readPage(tabID, page);
+      }
+    } catch (_) { /* best effort; public content may still be readable */ }
+  }
+  if (loginWallBlocks(snap)) {
+    try {
+      const mobileUrl = 'https://m.facebook.com/profile.php?id=' + encodeURIComponent(page.pageId) + '&sk=reels_tab';
+      await tools.browser.navigate({tabID, url: mobileUrl});
+      await tools.browser.wait({tabID, selector: '[role="main"]', timeout: gridWaitMs});
+      await pause(tabID, pageSwitchSettleMs);
+      const mobileSnap = await readPage(tabID, page);
+      if (mobileSnap && (!mobileSnap.loginWallMessage || (mobileSnap.cards && mobileSnap.cards.length))) snap = mobileSnap;
+    } catch (_) { /* keep the original snapshot when the public mobile fallback fails */ }
+  }
   const zeroStarted = Date.now();
   while ((!snap.cards || snap.cards.length === 0) && !snap.explicitEmpty && !snap.unavailableMessage &&
-         !snap.temporaryUnavailableMessage && !snap.accessBlockMessage && !snap.checkpointMessage) {
+         !snap.temporaryUnavailableMessage && !snap.accessBlockMessage && !snap.checkpointMessage && !snap.loginWallMessage) {
     const elapsed = Date.now() - zeroStarted;
     if (elapsed >= zeroGridWaitMs) break;
     await pause(tabID);
@@ -288,6 +311,9 @@ const scanPage = async (tabID, page) => {
   if (!snap.cards || snap.cards.length === 0) {
     if (snap.explicitEmpty) {
       return {result: {page: {pageId: page.pageId}, kind: 'committed', reason: 'empty', pageName: snap.pageName || '', followers: Number.isFinite(snap.followers) ? snap.followers : null, cards: [], observedAt: snap.observedAt || new Date().toISOString()}};
+    }
+    if (snap.loginWallMessage) {
+      return {retry: {code: 'LOGIN_WALL', message: snap.loginWallMessage + '; public Reels grid is not visible for Page ' + page.pageId}};
     }
     return {retry: {code: 'UNRESOLVED_GRID', message: 'No readable Reel cards or explicit empty state for Page ' + page.pageId}};
   }
