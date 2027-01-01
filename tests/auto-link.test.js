@@ -129,11 +129,12 @@ test('prompt hash is stable and separates different prompts', () => {
   assert.match(hashPrompt('x'), /^[0-9a-f]{32}$/);
 });
 
-test('cover image uses synchronous /api/image.php directly with 180s timeout and one retry on 5xx', async () => {
+test('cover image uses one synchronous /api/image.php POST with 180s timeout and never auto-retries', async () => {
   assert.equal(IMAGE_TIMEOUT_MS, 180000);
   const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'auto-link-publish.js'), 'utf8');
   assert.equal(source.includes('async: true'), false);
   assert.equal(/awaitImageJob|startImageJob|rememberImageJob/.test(source), false);
+  assert.match(source, /Exactly one POST per publish attempt: never auto-retry/);
   assert.match(source, /body: JSON\.stringify\(\{prompt, aspect_ratio: '16:9', resolution: '1k'\}\)/);
   assert.match(source, /if \(result\.status === 200 && result\.body && typeof result\.body\.url === 'string' && result\.body\.url\) return result\.body\.url;/);
   assert.match(source, /context\.imageCache\[String\(stt\)\] = \{promptHash, url: imageUrl, at: new Date\(\)\.toISOString\(\)\};/);
@@ -142,17 +143,16 @@ test('cover image uses synchronous /api/image.php directly with 180s timeout and
   assert.equal(doctorSource.includes('async: true, job'), false);
   const originalFetch = global.fetch;
   try {
-    let calls = 0;
+    let successCalls = 0;
     const seen = [];
     global.fetch = async (url, options) => {
-      calls += 1;
+      successCalls += 1;
       seen.push({url: String(url), method: options.method, headers: options.headers, body: JSON.parse(options.body)});
-      if (calls === 1) return {status: 502, text: async () => JSON.stringify({status: 'image_failed', upstreamStatus: 502})};
       return {status: 200, text: async () => JSON.stringify({url: 'https://files.example/cover.png'})};
     };
     const imageUrl = await generateImage('ldk02', 'k'.repeat(64), 'prompt text');
     assert.equal(imageUrl, 'https://files.example/cover.png');
-    assert.equal(calls, 2);
+    assert.equal(successCalls, 1);
     assert.equal(seen[0].method, 'POST');
     assert.match(seen[0].url, /\/api\/image\.php\?profile=ldk02$/);
     assert.equal(seen[0].headers['X-FB-Profile-Key'], 'k'.repeat(64));
@@ -161,6 +161,13 @@ test('cover image uses synchronous /api/image.php directly with 180s timeout and
     assert.equal(seen[0].body.resolution, '1k');
     assert.equal('async' in seen[0].body, false);
     assert.equal('job' in seen[0].body, false);
+    let failCalls = 0;
+    global.fetch = async () => {
+      failCalls += 1;
+      return {status: 502, text: async () => JSON.stringify({status: 'image_failed', upstreamStatus: 502})};
+    };
+    await assert.rejects(() => generateImage('ldk02', 'k'.repeat(64), 'x'), /Image failed \(HTTP 502, image_failed, upstream 502\)/);
+    assert.equal(failCalls, 1);
     let noRetryCalls = 0;
     global.fetch = async () => {
       noRetryCalls += 1;

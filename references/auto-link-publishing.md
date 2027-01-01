@@ -19,7 +19,7 @@ node scripts/auto-link-publish.js publish CONVERSATION <STT[,STT...]> [--json FI
 - Pass `--sheet-csv FILE` when the `Story` tab is not link-shared: save the CSV exported from the logged-in browser tab first.
 - Pass `--doc-dir DIR` to read `<stt>.html` from that directory instead of downloading the document, for a document that is not link-shared. Export the tab in the browser first and save the HTML with the STT as the file name.
 - `--dry-run` validates the document and prints the part titles, paragraph count and content size without generating an image or publishing. Use it to confirm a repaired tab before the real run.
-- After the document validates, the script generates the cover image with a **synchronous** `POST /api/image.php` request and waits up to **180 seconds** (`IMAGE_TIMEOUT_MS`), with one retry for a 5xx/network timeout. The async `job` polling endpoint is not used because the server's job registry can stay `pending` forever even after Argolink has already produced the image.
+- After the document validates, the script generates the cover image with **exactly one synchronous** `POST /api/image.php` request and waits up to **180 seconds** (`IMAGE_TIMEOUT_MS`). It never auto-retries the image POST (even on 5xx/timeout) because the server/Argolink may already have generated and billed that image; an ambiguous failure is reported and the operator checks Argolink web before deciding whether to rerun. The async `job` polling endpoint is not used because the server's job registry can stay `pending` forever even after Argolink has already produced the image.
 - On success the returned image URL is stored in `auto-link-image-cache.json` in the conversation directory (keyed by STT and a hash of the `Prompt image` value) before publishing; if publishing fails, the next `publish` reuses the cached URL while it is still alive (`imageAlive`) and deletes the entry after successful publish.
 - When the document needs a repair, no image is generated yet; repair the document, then run `publish` again so the cover is generated once and used immediately.
 - Add `--validate-first` to check the document before spending an image. Use it when a document is likely to need repair; otherwise keep the default flow for speed.
@@ -117,7 +117,7 @@ Escape `&`, `<` and `>` in every text node. `/api/stories` splits parts on the `
 {"prompt": "<Prompt image column>", "aspect_ratio": "16:9", "resolution": "1k"}
 ```
 
-- The request normally returns HTTP 200 with `{url}` in 20–35 seconds (Argolink Seedream 5.5). The client waits up to **180 seconds** (`IMAGE_TIMEOUT_MS`) and retries once only for a 5xx/network timeout.
+- The request normally returns HTTP 200 with `{url}` in 20–35 seconds (Argolink Seedream 5.5). The client waits up to **180 seconds** (`IMAGE_TIMEOUT_MS`) and sends **at most one** image-generation POST per publish attempt; it never auto-retries a timeout/5xx image request, because a retry can create a second billed Argolink image for the same Reel.
 - The async job mode (`async: true`, `job` + `GET ...&job=<id>`) is intentionally not used: the server's job record can remain `state: "pending"` indefinitely even when Argolink shows the task `Succeeded` in under a minute, so polling it only ends in a false 60s timeout.
 - `409 image_key_missing` → the operator must save the Argolink key in the dashboard. `502 image_failed` with `upstreamStatus` 401/403 → the provider IP allowlist no longer matches the server; report it instead of retrying. Other 4xx validation errors are never retried.
 - The Argolink key never leaves the server; the client only receives the file URL.
@@ -162,7 +162,7 @@ The browser fallback run creates one spreadsheet tab, one document tab per repai
 - Sheet query for one STT: well under a second; never reload the full sheet to verify a cell.
 - Image generation dominates (roughly 20-35 seconds) and accepts up to three concurrent requests.
 - Publishing takes about 5 seconds per story.
-- Retry a 5xx or timeout once for the image and publish steps. Never retry `409`, `422`, or any other 4xx validation error.
+- The image POST is never auto-retried (one POST per publish attempt) to prevent double image charges; only the story publish step retries a 5xx/timeout once. Never retry `409`, `422`, or any other 4xx validation error.
 - Stop the run at the first failed step of a Reel, report the step, and do not publish that story.
 
 ## Known pitfalls
@@ -189,7 +189,7 @@ The browser fallback run creates one spreadsheet tab, one document tab per repai
 | `doc_link_invalid` | `Full story` lacks the document id or `tab=` value; fix the row. |
 | `no_chapters` | The tab has no `CHAPTER`/`PART` heading; check the tab id. |
 | `doc_chapter_fix_required` | Repair with `repair.steps`, verify the export, run `publish` again. |
-| `image_failed` | Synchronous image request failed or timed out after 180s (one 5xx/timeout retry already ran). Check `image_key_missing`, provider IP allowlist, and key quota. A successfully generated image URL is cached before publish and reused if publish fails. |
+| `image_failed` | Synchronous image request failed or timed out after 180s; only one image POST was sent and it is not auto-retried to avoid double billing. Check `image_key_missing`, provider IP allowlist, key quota, and Argolink Generation Tasks for whether the image was actually created before rerunning. A successfully generated image URL is cached before publish and reused if publish fails. |
 | `publish_failed` | The one retry already ran; tell the user briefly that publishing failed and stop; omit raw HTTP status unless the user asks for technical diagnostics. |
 | `LINK_UPDATE_LINK_PRESENT` | `Link Mới` already has a manual value; webhook left it unchanged — report it. |
 | `LINK_UPDATE_ROW_NOT_FOUND` | STT missing in fixed `Story` tab. |

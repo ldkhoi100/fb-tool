@@ -378,21 +378,18 @@ function hashPrompt(prompt) {
 async function generateImage(profile, key, prompt) {
   const url = new URL('/api/image.php', SITE);
   url.searchParams.set('profile', profile);
-  const call = async () => {
-    const result = await requestJson(url, {
-      method: 'POST',
-      headers: {'X-FB-Profile-Key': key, 'Content-Type': 'application/json'},
-      body: JSON.stringify({prompt, aspect_ratio: '16:9', resolution: '1k'}),
-    }, IMAGE_TIMEOUT_MS);
-    if (result.status === 200 && result.body && typeof result.body.url === 'string' && result.body.url) return result.body.url;
-    let detail = 'HTTP ' + result.status + ', ' + ((result.body && result.body.status) || 'unknown');
-    if (result.body && result.body.upstreamStatus) detail += ', upstream ' + result.body.upstreamStatus;
-    if (result.body && result.body.error) detail += ', ' + String(result.body.error).slice(0, 120);
-    const error = new Error('Image failed (' + detail + ')');
-    if (result.status < 500) error.noRetry = true;
-    throw error;
-  };
-  return retryOnce(call);
+  // Exactly one POST per publish attempt: never auto-retry a timeout/5xx image request because
+  // the server/Argolink may already have generated and billed an image for that request.
+  const result = await requestJson(url, {
+    method: 'POST',
+    headers: {'X-FB-Profile-Key': key, 'Content-Type': 'application/json'},
+    body: JSON.stringify({prompt, aspect_ratio: '16:9', resolution: '1k'}),
+  }, IMAGE_TIMEOUT_MS);
+  if (result.status === 200 && result.body && typeof result.body.url === 'string' && result.body.url) return result.body.url;
+  let detail = 'HTTP ' + result.status + ', ' + ((result.body && result.body.status) || 'unknown');
+  if (result.body && result.body.upstreamStatus) detail += ', upstream ' + result.body.upstreamStatus;
+  if (result.body && result.body.error) detail += ', ' + String(result.body.error).slice(0, 120);
+  throw new Error('Image failed (' + detail + ')');
 }
 
 async function imageAlive(url) {
