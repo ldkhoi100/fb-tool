@@ -289,11 +289,10 @@ function dashboardHistoryEntries(state) {
 }
 function aggregateComparisonNote(state) {
   const supplied = state?.current?.meta?.comparisonText;
-  const subtotal = isLegacyGridComparison(supplied) ? '' : supplied || '';
-  if (/^Cùng \d+ Page|^Tổng đo được:/.test(subtotal)) return subtotal;
-  if (measurementSkipped(state)) return 'Không so sánh tổng do có Page bỏ qua';
-  // This sealed measurement note survives later link-only runs that clear runErrors.
-  return /^Không so sánh tổng do (?:có Page bỏ qua|danh sách Page thay đổi)$/.test(subtotal) ? subtotal : '';
+  const note = isLegacyGridComparison(supplied) ? '' : supplied || '';
+  if (/^Cùng \d+ Page|^Tổng đo được:/.test(note)) return note;
+  // New stats runs always compare total Views directly; only legacy sealed notes may remain.
+  return '';
 }
 
 function measuredPageViews(report, excluded = new Set()) {
@@ -356,9 +355,10 @@ function buildChatSummary(state) {
   for (const pageId of current.pageOrder) for (const reelKey of current.pages[pageId].reelOrder) linked[current.pages[pageId].reels[reelKey].linked] += 1;
   const totalViews = current.meta?.totalViewsText || dashboardCompactNumber(current.rawTotals.totalViews) || 'Không có dữ liệu';
   const errors = reportAccessErrors(state);
+  const carriedSkipped = measurementSkipped(state) && errors.some(error => state.baselines?.full?.pages?.[error.pageId]);
   const completion = hasUnconfirmedGrid(state)
     ? `Đã ghi số liệu ${current.rawTotals.pageCount} Page${errors.length ? `, bỏ qua ${errors.length} Page` : ''}:`
-    : !errors.length ? `Đã quét đủ ${current.rawTotals.pageCount} Page:` : measurementSkipped(state) ? `Đã đo ${current.rawTotals.pageCount} Page; bỏ qua ${errors.length} Page:` : `Số liệu đã lưu: ${current.rawTotals.pageCount} Page; lượt kiểm tra link bỏ qua ${errors.length} Page:`;
+    : !errors.length ? `Đã quét đủ ${current.rawTotals.pageCount} Page:` : measurementSkipped(state) ? `Đã đo ${current.rawTotals.pageCount} Page; bỏ qua ${errors.length} Page${carriedSkipped ? ' (Page bỏ qua giữ số liệu lần trước trong tổng Views)' : ''}:` : `Số liệu đã lưu: ${current.rawTotals.pageCount} Page; lượt kiểm tra link bỏ qua ${errors.length} Page:`;
   const errorText = errors.length ? '\n\nPage bỏ qua / Lỗi truy cập:\n' + errors.map(error => {
     const label = error.pageName || error.pageUrl || 'Page không xác định';
     const where = error.pageName && error.pageUrl ? `: ${error.pageUrl}` : '';
@@ -383,59 +383,27 @@ function legacyChartComparison(current, pageCount, totalViews) {
 }
 
 function dashboardChart(state) {
+  // "Views theo lần thống kê" always plots the measurement total Views (history totalViews and
+  // current rawTotals.totalViews), never a shared-Page subset and never reset on scope changes/errors.
   const current = state.current;
-  const errors = (state.runErrors || []).filter(error => error.command !== '/auto-update-link'
-    && !/^Đã ghi \d+ Reel hiển thị\. Chưa xác nhận cuối danh sách\.$/.test(error.message));
-  const currentViews = measuredPageViews(current, new Set(errors.map(error => error.pageId)));
   const currentTotal = current.rawTotals.totalViews;
-  if (!Number.isFinite(currentTotal) || !current.pageOrder.length || (errors.length && !currentViews.size)) {
-    return {points: [], currentText: current.meta.totalViewsText, deltaText: ''};
-  }
-
-  const note = aggregateComparisonNote(state);
-  const scopeChanged = /danh sách Page thay đổi$/.test(note);
-  const history = scopeChanged ? [] : dashboardHistoryEntries(state);
-  let pageIds = [...currentViews.keys()];
-  const measuredEntries = [];
-  for (const entry of history) {
-    if (!entry.pageViews) continue;
-    const shared = pageIds.filter(id => Number.isFinite(entry.pageViews[id]));
-    if (!shared.length) continue;
-    pageIds = shared;
-    measuredEntries.push(entry);
-  }
-
-  const sum = lookUp => pageIds.reduce((total, id) => total + lookUp(id), 0);
-  const sameScope = !note && !errors.length && pageIds.length === current.pageOrder.length
-    && measuredEntries.every(entry => Object.keys(entry.pageViews).length === pageIds.length);
-  const usable = sameScope ? history.filter(entry => !entry.pageViews || measuredEntries.includes(entry)) : measuredEntries;
-  const currentValue = measuredEntries.length || errors.length ? sum(id => currentViews.get(id)) : currentTotal;
-  const entries = usable.map(entry => ({
-    checkedAt: entry.checkedAt,
-    totalViews: entry.pageViews ? sum(id => entry.pageViews[id]) : entry.totalViews
-  }));
-  if (!scopeChanged && pageIds.length === currentViews.size && pageIds.length === current.pageOrder.length) {
-    const legacy = legacyChartComparison(current, pageIds.length, currentValue);
-    if (legacy && !entries.some(entry => Math.floor(Date.parse(entry.checkedAt) / 60000) === Math.floor(Date.parse(legacy.checkedAt) / 60000))) {
-      entries.push(legacy);
-    }
-  }
-
-  entries.sort((a, b) => Date.parse(b.checkedAt) - Date.parse(a.checkedAt));
-  const latest = entries[0];
-  const delta = latest ? currentValue - latest.totalViews : null;
-  const deltaText = delta === null ? '' : `${latest.approximate ? '≈' : ''}${delta > 0 ? '+' : ''}${dashboardCompactNumber(delta)}`;
-  const currentText = currentValue === currentTotal && current.meta.totalViewsText
-    ? current.meta.totalViewsText : dashboardCompactNumber(currentValue);
+  if (!Number.isFinite(currentTotal)) return {points: [], currentText: current.meta.totalViewsText, deltaText: '', coverageText: ''};
+  const entries = dashboardHistoryEntries(state)
+    .filter(entry => Number.isFinite(entry.totalViews))
+    .map(entry => ({checkedAt: entry.checkedAt, totalViews: entry.totalViews}))
+    .sort((a, b) => Date.parse(b.checkedAt) - Date.parse(a.checkedAt));
+  const latest = entries[0] || null;
+  const delta = latest ? currentTotal - latest.totalViews : null;
+  const deltaText = delta === null ? '' : `${delta > 0 ? '+' : ''}${dashboardCompactNumber(delta)}`;
+  const currentText = current.meta.totalViewsText || dashboardCompactNumber(currentTotal);
   const points = entries.slice(0, RULES.chartHistoryLimit).reverse().map(entry => ({
     label: dashboardElapsedLabel(current.checkedAt, entry.checkedAt),
-    text: `${entry.approximate ? '≈' : ''}${dashboardCompactNumber(entry.totalViews)}`,
+    text: dashboardCompactNumber(entry.totalViews),
     value: entry.totalViews,
     checkedAt: entry.checkedAt
   }));
-  points.push({label: 'Hiện tại', text: currentText, value: currentValue, checkedAt: current.checkedAt});
-  const coverageText = latest && (note || errors.length || !sameScope) ? `Cùng ${pageIds.length} Page ở các mốc` : '';
-  return {points, currentText, deltaText, coverageText};
+  points.push({label: 'Hiện tại', text: currentText, value: currentTotal, checkedAt: current.checkedAt});
+  return {points, currentText, deltaText, coverageText: ''};
 }
 
 function appendHistory(history, previousCurrent, nextCurrent) {

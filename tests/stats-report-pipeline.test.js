@@ -150,7 +150,7 @@ test('fixed CLI reads a legacy source, delivers JSON by default, and adds HTML o
     assert.equal(state.runErrors[0].pageName, previous.current.pages['202'].name);
     assert.equal(state.current.pages['101'].name, 'Tên mới từ Facebook');
     assert.deepEqual(state.statsScope.pages['101'], {...input.pages['101'], name: 'Tên mới từ Facebook'});
-    assert.equal(state.current.rawTotals.totalViews, 1000300);
+    assert.equal(state.current.rawTotals.totalViews, 2000300);
     assert.deepEqual(state.baselines.full.pages['202'], previous.baselines.full.pages['202']);
     assert.deepEqual(run(), result);
     const htmlBase = path.join(dir, 'fb_stats_html.html');

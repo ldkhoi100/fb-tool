@@ -71,7 +71,7 @@ Snapshot means an immutable Page observation; checkpoint means the resumable que
 
 On a timeout, kernel reset or retry, reload the checkpoint for this same run/scope/source, reconcile uncertain active operations and pass it back to the queue. Rebuild reports from its committed snapshots plus newly recovered Pages, preserving actual observation times and full Page/Reel identities. Never restart the original list or rescan a committed smoke-test Page. A newly requested independent measurement starts a new run, rather than reusing a completed checkpoint.
 
-While errors remain queued, include the numeric accumulated Views subtotal, measured/pending/skipped Page counts and a same-Page comparison in periodic progress updates. Label these as in-progress figures. Keep the final report transaction until all Pages are committed or officially skipped; the finalizer's subtotal/comparison contract is in `state-and-output.md`.
+While errors remain queued, include the numeric accumulated Views subtotal, measured/pending/skipped Page counts and total Views progression in periodic progress updates. Label these as in-progress figures. Keep the final report transaction until all Pages are committed or officially skipped; the finalizer's total-Views/carry-forward/chart contract is in `state-and-output.md`.
 
 ## Browser capability adaptation
 

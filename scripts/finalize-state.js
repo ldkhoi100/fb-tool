@@ -4,11 +4,17 @@ if (require.main === module) require('./local-overrides').maybeReexec(__filename
 
 const fs = require('fs');
 const path = require('path');
-const {UNCONFIRMED_GRID_COMPLETION, hasUnconfirmedGrid, isLegacyGridComparison, reportAccessErrors, normalizeDeltaTexts, sealState, validateState, appendHistory, emptyHistory, normalizeUnchangedVelocity, buildChatSummary, measurementSkipped, compareMeasuredPages, dashboardCompactNumber} = require('./state-lib');
+const {UNCONFIRMED_GRID_COMPLETION, hasUnconfirmedGrid, isLegacyGridComparison, reportAccessErrors, normalizeDeltaTexts, sealState, validateState, appendHistory, emptyHistory, normalizeUnchangedVelocity, buildChatSummary, measurementSkipped, dashboardCompactNumber} = require('./state-lib');
 const {statsScopeFromInput} = require('./page-grid-rules');
 const {jsonStateBasePath, versionBasePath, versionedPath, readLatestState, readPreparedState} = require('./state-files');
 
 const commands = new Set(['/stats-fanpage', '/auto-update-link', '/tool-mate']);
+
+function signedTotalDelta(value) {
+  if (!Number.isFinite(value)) return '';
+  if (value === 0) return '0';
+  return `${value > 0 ? '+' : '-'}${dashboardCompactNumber(Math.abs(value))}`;
+}
 
 function nextOutputPaths(baseStatePath, baseHtmlPath) {
   let timestamp = Date.now();
@@ -61,67 +67,45 @@ function finalizeState({candidate: input, statePath, htmlPath, command, expected
   const inheritedHistory = previous?.history || candidate.history || emptyHistory();
   const unconfirmedGrid = hasUnconfirmedGrid(candidate);
   const skippedMeasurement = measurementSkipped(candidate);
-  const samePageIds = (left, right) => JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
-  const scopeChanged = measurementRun && previousCurrent && !samePageIds(previousCurrent.pageOrder, candidate.current.pageOrder);
-  const priorNote = previousCurrent?.meta?.comparisonText || '';
-  const priorSubset = measurementSkipped(previous) || (!isLegacyGridComparison(priorNote) && /^(?:Cùng \d+ Page|Tổng đo được:)/.test(priorNote));
-  const requestedIds = state => {
-    if (state?.statsScope?.checkedAt === state?.current?.checkedAt && state?.statsScope) return state.statsScope.pageOrder;
-    const skippedIds = reportAccessErrors(state).filter(error => error.command !== '/auto-update-link').map(error => error.pageId);
-    return [...new Set([...(state?.current?.pageOrder || []), ...skippedIds])];
-  };
-  const requestedChanged = Boolean(measurementRun && previousCurrent && !samePageIds(requestedIds(candidate), requestedIds(previous)));
   if (candidate.current) {
     if (isLegacyGridComparison(candidate.current.comparisonText)) candidate.current.comparisonText = '';
     if (isLegacyGridComparison(candidate.current.meta.comparisonText)) {
       candidate.current.meta.comparisonText = '';
-      if (measurementRun && previousCurrent && !scopeChanged && !skippedMeasurement) {
-        candidate.current.meta.totalViewsDeltaText = compareMeasuredPages(candidate.current, previousCurrent).deltaText;
-      }
     }
+    if (measurementRun) candidate.current.comparisonText = candidate.current.meta.comparisonText = '';
     if (unconfirmedGrid) candidate.current.meta.completionText = UNCONFIRMED_GRID_COMPLETION;
   }
-  candidate = {...candidate, history: requestedChanged ? emptyHistory() : appendHistory(inheritedHistory, previousCurrent, candidate.current)};
-  if (scopeChanged && !skippedMeasurement) {
-    // Totals over different Page sets cannot be compared or charted as growth.
-    candidate.current.comparisonText = candidate.current.meta.comparisonText = 'Không so sánh tổng do danh sách Page thay đổi';
-    for (const key of ['pageCountDeltaText', 'reelCountDeltaText', 'totalViewsDeltaText']) candidate.current.meta[key] = '';
-  }
+  // Keep one continuous Views-by-measurement history: never clear on Page-list changes or errors.
+  candidate = {...candidate, history: appendHistory(inheritedHistory, previousCurrent, candidate.current)};
   if (skippedMeasurement && candidate.current) {
-    // Preserve prior baselines for Pages that could not be measured.
-    if (!candidate.baselines?.full && !candidate.current.pageOrder.length && previous?.baselines?.full) candidate.baselines = {full: previous.baselines.full};
+    // Preserve prior baselines for Pages that could not be measured, and carry their last saved
+    // Views into this measurement's total so errors never reset or drop the aggregate chart.
+    if (!candidate.baselines?.full && !candidate.current.pageOrder.length && previous?.baselines?.full) candidate.baselines = {full: JSON.parse(JSON.stringify(previous.baselines.full))};
+    let carriedViews = 0;
     if (candidate.baselines?.full) for (const error of reportAccessErrors(candidate)) {
       const oldPage = previous?.baselines?.full?.pages?.[error.pageId];
-      if (oldPage) {
-        candidate.baselines.full.pages[error.pageId] = oldPage;
+      if (oldPage && !candidate.current.pages[error.pageId]) {
+        candidate.baselines.full.pages[error.pageId] = JSON.parse(JSON.stringify(oldPage));
         if (!candidate.baselines.full.pageOrder.includes(error.pageId)) candidate.baselines.full.pageOrder.push(error.pageId);
+        const values = Object.values(oldPage.reels || {}).map(reel => reel?.views?.raw).filter(Number.isFinite);
+        if (values.length) carriedViews += values.reduce((sum, value) => sum + value, 0);
       }
     }
     candidate.current.meta.completionText = 'Hoàn tất, có Page bỏ qua';
-    for (const key of ['pageCountDeltaText', 'reelCountDeltaText', 'totalViewsDeltaText']) candidate.current.meta[key] = '';
-    if (!candidate.current.pageOrder.length) {
+    const measuredTotal = candidate.current.pageOrder.reduce((sum, id) => sum + candidate.current.pages[id].reelOrder.reduce((n, key) => n + (candidate.current.pages[id].reels[key].views.raw ?? 0), 0), 0);
+    if (candidate.current.pageOrder.length || carriedViews > 0) {
+      candidate.current.rawTotals.totalViews = measuredTotal + carriedViews;
+      candidate.current.meta.totalViewsText = dashboardCompactNumber(candidate.current.rawTotals.totalViews);
+    } else {
       candidate.current.rawTotals.totalViews = null;
       candidate.current.meta.totalViewsText = 'Không có dữ liệu';
     }
   }
-  if (measurementRun && !requestedChanged && (skippedMeasurement || (priorSubset && scopeChanged))) {
-    const comparison = compareMeasuredPages(candidate.current, previousCurrent);
-    candidate.current.comparisonText = candidate.current.meta.comparisonText = comparison.note;
-    candidate.current.meta.totalViewsDeltaText = comparison.deltaText;
-  }
-  if (measurementRun && skippedMeasurement && requestedChanged) {
-    candidate.current.comparisonText = candidate.current.meta.comparisonText = 'Không so sánh tổng do danh sách Page thay đổi';
-    candidate.current.meta.totalViewsDeltaText = '';
-  }
-  if (measurementRun && !skippedMeasurement && !scopeChanged && priorSubset) {
-    candidate.current.comparisonText = candidate.current.meta.comparisonText = '';
-  }
-  if (measurementRun && skippedMeasurement) {
-    if (candidate.current.pageOrder.length) {
-      // Always retain the verified subtotal even when other Pages were skipped.
-      candidate.current.rawTotals.totalViews = candidate.current.pageOrder.reduce((sum, id) => sum + candidate.current.pages[id].reelOrder.reduce((n, key) => n + (candidate.current.pages[id].reels[key].views.raw ?? 0), 0), 0);
-      candidate.current.meta.totalViewsText = dashboardCompactNumber(candidate.current.rawTotals.totalViews);
-    }
+  if (measurementRun && candidate.current) {
+    // Totals always compare against the previous measurement total, even when the Page list or coverage changed.
+    const previousTotal = Number.isFinite(previousCurrent?.rawTotals?.totalViews) ? previousCurrent.rawTotals.totalViews : null;
+    const currentTotal = Number.isFinite(candidate.current.rawTotals.totalViews) ? candidate.current.rawTotals.totalViews : null;
+    candidate.current.meta.totalViewsDeltaText = previousTotal !== null && currentTotal !== null ? signedTotalDelta(currentTotal - previousTotal) : '';
   }
   const accessErrors = reportAccessErrors(candidate);
   if (accessErrors.length) candidate.runErrors = accessErrors;

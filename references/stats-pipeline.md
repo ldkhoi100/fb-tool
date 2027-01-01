@@ -56,7 +56,7 @@ When a supported persistent local process is available, keep the prepared builde
 
 ## Complete in one fixed transaction
 
-For the in-process path, drain `pipeline.build()`, serialize its returned candidate once and call `finalize-state.js` once under `state-and-output.md`. Do not append history manually: the finalizer already handles it. The finalizer derives the summary from the validated JSON.
+For the in-process path, drain `pipeline.build()`, serialize its returned candidate once and call `finalize-state.js` once under `state-and-output.md`. Do not append history manually: the finalizer always appends the prior measurement total (never resets on Page-list changes or errors), carries skipped Pages' last saved Views forward into the total, compares total Views to the previous total, and derives the summary from the validated JSON.
 
 For separate browser/local runtimes, execute exactly one prepared command:
 

@@ -450,7 +450,7 @@ test('all slash commands preserve unavailable-content errors in sealed JSON, HTM
     const dashboard = toDashboard(saved);
     assert.equal(dashboard.runErrors.length, 1);
     assert.equal(dashboard.meta.completionText, 'Hoàn tất, có Page bỏ qua');
-    if (command !== '/auto-update-link') { assert.deepEqual(dashboard.chart.points.map(point => point.value), [6001]); assert.match(summary, /Không so sánh tổng/); }
+    if (command !== '/auto-update-link') { assert.deepEqual(dashboard.chart.points.map(point => point.value), [6001]); assert.doesNotMatch(summary, /Không so sánh tổng/); assert.match(summary, /Đã đo 1 Page; bỏ qua 1 Page/); }
     else assert.match(summary, /Số liệu đã lưu/);
     assert.match(buildHtml(saved), /data-role="access-errors"/);
     const changed = JSON.parse(JSON.stringify(saved)); changed.runErrors[0].message = 'changed';
@@ -458,7 +458,7 @@ test('all slash commands preserve unavailable-content errors in sealed JSON, HTM
   }
 });
 
-test('all-skipped measurement still finalizes a fresh report without a false zero measurement', () => {
+test('all-skipped measurement keeps total Views from prior baseline and continues history without a false zero', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-tool-unavailable-'));
   try {
     const previousCurrent = current([reel(1, '101', metric(6001, '6K'), '☣️')]);
@@ -469,18 +469,21 @@ test('all-skipped measurement still finalizes a fresh report without a false zer
     fs.writeFileSync(statePath, JSON.stringify(previous)); fs.writeFileSync(candidatePath, JSON.stringify(candidate));
     const output = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'finalize-state.js'), candidatePath, statePath, htmlPath], {encoding: 'utf8'}));
     const saved = validateState(JSON.parse(fs.readFileSync(output.statePath, 'utf8')));
-    assert.equal(saved.current.rawTotals.totalViews, null);
+    assert.equal(saved.current.rawTotals.totalViews, 6001);
+    assert.equal(saved.current.meta.totalViewsText, '6K');
     assert.deepEqual(saved.history.full, [{checkedAt: at, totalViews: 6001, pageViews: {p1: 6001}}]);
-    assert.deepEqual(toDashboard(saved).chart.points, []);
+    assert.deepEqual(toDashboard(saved).chart.points.map(point => point.value), [6001, 6001]);
+    assert.equal(toDashboard(saved).chart.deltaText, '0');
     assert.deepEqual(saved.baselines.full.pages.p1, previous.baselines.full.pages.p1);
-    assert.match(output.chatSummary, /Đã đo 0 Page; bỏ qua 1 Page/);
-    assert.match(output.chatSummary, /Không có dữ liệu/);
+    assert.match(output.chatSummary, /Đã đo 0 Page; bỏ qua 1 Page \(Page bỏ qua giữ số liệu lần trước trong tổng Views\)/);
+    assert.match(output.chatSummary, /6K Views \(Không đổi\)/);
+    assert.doesNotMatch(output.chatSummary, /Không có dữ liệu/);
     assert.match(fs.readFileSync(output.htmlPath, 'utf8'), /Bạn hiện không xem được nội dung này/);
     assert.equal(JSON.parse(fs.readFileSync(statePath, 'utf8')).integrity.runId, previous.integrity.runId);
   } finally { fs.rmSync(directory, {recursive: true, force: true}); }
 });
 
-test('skipped Page keeps numeric subtotal and compares the same Pages in JSON HTML and chat', () => {
+test('skipped Page carries its last saved Views into total Views and chart history continues', () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-tool-subtotal-'));
   try {
     const before = current([reel(1, '101', metric(1000, '1K'))]);
@@ -493,19 +496,23 @@ test('skipped Page keeps numeric subtotal and compares the same Pages in JSON HT
     fs.writeFileSync(source, JSON.stringify(previous)); fs.writeFileSync(input, JSON.stringify(candidate));
     const output = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'finalize-state.js'), input, source, htmlPath, '/stats-fanpage'], {encoding: 'utf8'}));
     const saved = validateState(JSON.parse(fs.readFileSync(output.statePath, 'utf8')));
-    assert.equal(saved.current.rawTotals.totalViews, 1500);
+    // p2 failed; its last saved 9000 views stay in the total, so p1's +500 growth remains visible.
+    assert.equal(saved.current.rawTotals.totalViews, 10500);
     assert.equal(saved.current.meta.totalViewsDeltaText, '+500');
-    assert.match(output.chatSummary, /Cùng 1 Page.*Tăng 500 Views/);
-    assert.doesNotMatch(output.chatSummary, /Giảm/);
+    assert.match(output.chatSummary, /Page bỏ qua giữ số liệu lần trước trong tổng Views/);
+    assert.match(output.chatSummary, /Tăng 500 Views/);
+    assert.doesNotMatch(output.chatSummary, /Giảm|Không so sánh tổng/);
     assert.equal(toDashboard(saved).meta.totalViewsDeltaText, '+500');
-    assert.deepEqual(toDashboard(saved).chart.points.map(point => point.value), [1000, 1500]);
-    assert.equal(toDashboard(saved).chart.coverageText, 'Cùng 1 Page ở các mốc');
+    assert.deepEqual(toDashboard(saved).chart.points.map(point => point.value), [10000, 10500]);
+    assert.equal(toDashboard(saved).chart.coverageText, '');
+    assert.equal(toDashboard(saved).chart.deltaText, '+500');
     assert.deepEqual(saved.history.full[0].pageViews, {p1: 1000, p2: 9000});
-    assert.match(toDashboard(saved).meta.comparisonText, /Cùng 1 Page/);
+    assert.equal(toDashboard(saved).meta.comparisonText, 'So với lần trước: 1 giờ');
     assert.equal(verifyHtmlState(saved, fs.readFileSync(output.htmlPath, 'utf8')), true);
-    // Clearing link-only errors must retain the measurement's comparison.
+    // Clearing link-only errors keeps the same total Views comparison.
     delete saved.runErrors;
-    assert.match(buildChatSummary(sealState(saved)), /Cùng 1 Page.*Tăng 500 Views/);
+    assert.match(buildChatSummary(sealState(saved)), /Tăng 500 Views/);
+    assert.doesNotMatch(buildChatSummary(sealState(saved)), /Không so sánh tổng/);
     const finalizeNext = report => {
       fs.writeFileSync(input, JSON.stringify({schema: 'facebook_reel_stats', current: report, baselines: {full: baselineFromCurrent(report)}, history: {full: []}, integrity: null, statsScope: {...previous.statsScope, checkedAt: report.checkedAt}}));
       const out = JSON.parse(execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'finalize-state.js'), input, source, htmlPath, '/stats-fanpage'], {encoding: 'utf8'}));
@@ -513,18 +520,23 @@ test('skipped Page keeps numeric subtotal and compares the same Pages in JSON HT
     };
     const restored = structuredClone(before); restored.checkedAt = '2026-10-04T04:00:00Z';
     const restoredState = finalizeNext(restored);
-    assert.match(restoredState.current.meta.comparisonText, /Cùng 1 Page/);
-    assert.deepEqual(toDashboard(restoredState).chart.points.map(point => point.value), [1000, 1500, 1000]);
+    assert.equal(restoredState.current.meta.comparisonText, '');
+    assert.deepEqual(toDashboard(restoredState).chart.points.map(point => point.value), [10000, 10500, 10000]);
     const stable = structuredClone(restored); stable.checkedAt = '2026-10-04T05:00:00Z';
     assert.equal(finalizeNext(stable).current.meta.comparisonText, '');
-    // A later unrelated input change still uses the scope-change safeguard.
+    // A later Page-list change keeps history and continues total Views instead of resetting.
     const changed = structuredClone(stable); changed.checkedAt = '2026-10-04T06:00:00Z';
     changed.pages.p3 = changed.pages.p2; delete changed.pages.p2; changed.pageOrder[1] = 'p3';
-    assert.match(finalizeNext(changed).current.meta.comparisonText, /danh sách Page thay đổi/);
+    const changedState = finalizeNext(changed);
+    assert.equal(changedState.current.meta.comparisonText, '');
+    assert.equal(changedState.current.meta.totalViewsDeltaText, '0');
+    assert.equal(changedState.history.full.length, 4);
+    assert.deepEqual(toDashboard(changedState).chart.points.map(point => point.value), [10000, 10500, 10000, 10000, 10000]);
+    assert.equal(toDashboard(changedState).chart.coverageText, '');
   } finally { fs.rmSync(directory, {recursive: true, force: true}); }
 });
 
-test('chart keeps a shared Page set across mixed coverage and skips disjoint or aggregate-only history', () => {
+test('chart always plots measurement total Views across mixed coverage and disjoint history', () => {
   const report = current([reel(1, '101', metric(1500, '1,5K'))], {checkedAt: '2026-10-04T05:00:00Z'});
   report.pages.p2 = {...structuredClone(report.pages.p1), order: 2, reels: {'201': reel(1, '201', metric(9000, '9K'))}, reelOrder: ['201']};
   report.pageOrder.push('p2');
@@ -538,14 +550,14 @@ test('chart keeps a shared Page set across mixed coverage and skips disjoint or 
   ]};
   const saved = state(report, {history, runErrors: [accessError('/stats-fanpage', {pageId: 'p3'})]});
   const chart = toDashboard(saved).chart;
-  assert.deepEqual(chart.points.map(point => point.value), [1200, 1300, 1400, 1500]);
-  assert.equal(chart.currentText, '1,5K');
+  assert.deepEqual(chart.points.map(point => point.value), [10100, 10200, 3300, 9000, 10400, 10500]);
+  assert.equal(chart.currentText, '10,5K');
   assert.equal(chart.deltaText, '+100');
-  assert.equal(chart.coverageText, 'Cùng 1 Page ở các mốc');
+  assert.equal(chart.coverageText, '');
   assert.equal(saved.current.rawTotals.totalViews, 10500);
 });
 
-test('legacy skipped report can plot its saved comparison as an approximate prior point', () => {
+test('legacy report chart still uses stored total Views directly instead of shared-Page approximation', () => {
   const report = current([reel(1, '101', metric(4200000, '4,2M'))], {
     checkedAt: '2026-11-27T00:06:00Z',
     meta: meta({
@@ -555,10 +567,9 @@ test('legacy skipped report can plot its saved comparison as an approximate prio
   });
   const history = {full: [{checkedAt: '2026-11-26T22:00:00Z', totalViews: 9000000}]};
   const chart = toDashboard(state(report, {history, runErrors: [accessError('/stats-fanpage')]})).chart;
-  assert.deepEqual(chart.points.map(point => point.value), [4004100, 4200000]);
-  assert.match(chart.points[0].text, /^≈/);
-  assert.equal(chart.deltaText, '≈+195,9K');
-  assert.equal(chart.coverageText, 'Cùng 1 Page ở các mốc');
+  assert.deepEqual(chart.points.map(point => point.value), [9000000, 4200000]);
+  assert.equal(chart.deltaText, '-4,8M');
+  assert.equal(chart.coverageText, '');
 });
 
 test('link-only unavailable report preserves metrics, baselines and history and clean runs clear errors', () => {
