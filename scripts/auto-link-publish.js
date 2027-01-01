@@ -13,7 +13,7 @@ const GOOGLE_SHEET = /^https:\/\/docs\.google\.com\/spreadsheets\/d\/([A-Za-z0-9
 const DOC_LINK = /\/document\/d\/([A-Za-z0-9_-]+)/;
 const DOC_TAB = /[?&]tab=([^&#]+)/;
 const CHAPTER = /^(PART|CHAPTER)\s*(\d+)\s*[:.\-\u2013]?\s*(.*)$/i;
-const IMAGE_JOB_TIMEOUT_MS = 60000;
+const IMAGE_TIMEOUT_MS = 180000;
 
 const ENTITIES = {amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', ldquo: '\u201C', rdquo: '\u201D', lsquo: '\u2018', rsquo: '\u2019', mdash: '\u2014', ndash: '\u2013', hellip: '\u2026'};
 
@@ -372,63 +372,27 @@ function hashPrompt(prompt) {
   return require('node:crypto').createHash('sha256').update(String(prompt)).digest('hex').slice(0, 32);
 }
 
-async function startImageJob(profile, key, prompt) {
+// Use the synchronous /api/image.php response ({url}) directly. The server-side async job
+// registry can leave jobs "pending" forever even after Argolink generated the image, so the
+// client must not depend on async job polling to retrieve the finished cover.
+async function generateImage(profile, key, prompt) {
   const url = new URL('/api/image.php', SITE);
   url.searchParams.set('profile', profile);
-  const job = require('node:crypto').randomBytes(16).toString('hex');
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 2500);
-  try {
-    const response = await fetch(url, {
+  const call = async () => {
+    const result = await requestJson(url, {
       method: 'POST',
       headers: {'X-FB-Profile-Key': key, 'Content-Type': 'application/json'},
-      body: JSON.stringify({prompt, aspect_ratio: '16:9', resolution: '1k', async: true, job}),
-      signal: controller.signal,
-    });
-    if (response.status >= 400 && response.status !== 202) {
-      const text = await response.text();
-      const error = new Error('Image job rejected (HTTP ' + response.status + '): ' + text.slice(0, 120));
-      error.noRetry = true;
-      throw error;
-    }
-  } catch (error) {
-    if (error.name !== 'AbortError') throw error;
-  } finally {
-    clearTimeout(timer);
-  }
-  return job;
-}
-
-async function imageJobState(profile, key, job) {
-  const url = new URL('/api/image.php', SITE);
-  url.searchParams.set('profile', profile);
-  url.searchParams.set('job', job);
-  const result = await requestJson(url, {headers: {'X-FB-Profile-Key': key}}, 30000);
-  return result.status === 200 ? result.body : {state: 'unknown', status: result.status};
-}
-
-async function awaitImageJob(profile, key, job, timeoutMs = IMAGE_JOB_TIMEOUT_MS) {
-  const started = Date.now();
-  for (;;) {
-    const state = await imageJobState(profile, key, job);
-    if (state.state === 'ready' && state.url) return state.url;
-    if (state.state === 'unknown' && state.status === 404) {
-      const error = new Error('Image job not found; the website needs the /api/image.php async update');
-      error.noRetry = true;
-      throw error;
-    }
-    if (state.state === 'failed') {
-      const error = new Error('Image job failed' + (state.upstreamStatus ? ' (HTTP ' + state.upstreamStatus + ')' : ''));
-      error.noRetry = true;
-      throw error;
-    }
-    if (Date.now() - started > timeoutMs) {
-      const error = new Error('Image job timed out after ' + Math.round(timeoutMs / 1000) + 's');
-      error.code = 'IMAGE_JOB_TIMEOUT';
-      throw error;
-    }
-    await new Promise(resolve => setTimeout(resolve, 2000));
-  }
+      body: JSON.stringify({prompt, aspect_ratio: '16:9', resolution: '1k'}),
+    }, IMAGE_TIMEOUT_MS);
+    if (result.status === 200 && result.body && typeof result.body.url === 'string' && result.body.url) return result.body.url;
+    let detail = 'HTTP ' + result.status + ', ' + ((result.body && result.body.status) || 'unknown');
+    if (result.body && result.body.upstreamStatus) detail += ', upstream ' + result.body.upstreamStatus;
+    if (result.body && result.body.error) detail += ', ' + String(result.body.error).slice(0, 120);
+    const error = new Error('Image failed (' + detail + ')');
+    if (result.status < 500) error.noRetry = true;
+    throw error;
+  };
+  return retryOnce(call);
 }
 
 async function imageAlive(url) {
@@ -461,13 +425,6 @@ function writeImageCache(context) {
   }
 }
 
-function rememberImageJob(context, stt, promptHash, jobId) {
-  if (!jobId || !context || !context.imageCache) return false;
-  context.imageCache[String(stt)] = {promptHash, job: jobId, at: new Date().toISOString()};
-  writeImageCache(context);
-  return true;
-}
-
 async function publishStory(token, story, content, imageUrl) {
   const call = async () => {
     const result = await requestJson(STORYIFY + '/stories', {
@@ -498,32 +455,12 @@ async function publishOne(context, stt) {
   const prompt = String(record['Prompt image'] || '');
   const promptHash = hashPrompt(prompt);
   let cachedImage = null;
-
-  let jobId = null;
-  let jobStartedAt = 0;
-
   if (!context.dryRun) {
     const entry = context.imageCache ? context.imageCache[String(stt)] : null;
-    if (entry && entry.promptHash === promptHash) {
-      if (entry.url && await imageAlive(entry.url)) {
-        cachedImage = entry.url;
-        timings.imageCache = true;
-      } else if (entry.job) {
-        const state = await imageJobState(context.profile, context.key, entry.job);
-        if (state.state === 'ready' && state.url) {
-          cachedImage = state.url;
-          timings.imageCache = true;
-        } else if (state.state === 'pending') {
-          jobId = entry.job;
-          jobStartedAt = Date.now();
-          timings.imageJobReused = true;
-        }
-      }
+    if (entry && entry.promptHash === promptHash && entry.url && await imageAlive(entry.url)) {
+      cachedImage = entry.url;
+      timings.imageCache = true;
     }
-  }
-  if (!cachedImage && !jobId && !context.dryRun && !context.validateFirst) {
-    jobStartedAt = Date.now();
-    jobId = await startImageJob(context.profile, context.key, prompt);
   }
 
   let html;
@@ -536,7 +473,6 @@ async function publishOne(context, stt) {
   timings.doc = Number(((Date.now() - started) / 1000).toFixed(1));
   const parsed = parseDocument(html);
   if (parsed.glued.length) {
-    if (jobId) rememberImageJob(context, stt, promptHash, jobId);
     return {
       stt,
       status: 'doc_chapter_fix_required',
@@ -544,13 +480,12 @@ async function publishOne(context, stt) {
       tabId,
       glued: parsed.glued,
       repair: {docId, tabId, steps: parsed.steps},
-      imageJob: jobId,
       imageCached: Boolean(cachedImage),
-      detail: 'Repair this document tab with repair.steps while the cover image finishes, then run publish again. The image job is reused.',
+      detail: 'Repair this document tab with repair.steps, then run publish again. The cover image is generated after the document is valid.',
     };
   }
   if (!parsed.parts.length) {
-    return {stt, status: 'no_chapters', docId, tabId, imageJob: jobId};
+    return {stt, status: 'no_chapters', docId, tabId};
   }
   const content = buildContent(parsed.parts);
   if (context.dryRun) {
@@ -569,17 +504,17 @@ async function publishOne(context, stt) {
 
   let imageUrl = cachedImage;
   if (!imageUrl) {
+    const imageStartedAt = Date.now();
     try {
-      if (!jobId) {
-        jobStartedAt = Date.now();
-        jobId = await startImageJob(context.profile, context.key, prompt);
-      }
-      imageUrl = await awaitImageJob(context.profile, context.key, jobId);
+      imageUrl = await generateImage(context.profile, context.key, prompt);
     } catch (error) {
-      if (error.code === 'IMAGE_JOB_TIMEOUT') rememberImageJob(context, stt, promptHash, jobId);
-      return {stt, status: 'image_failed', detail: error.message, ...(jobId ? {imageJob: jobId} : {})};
+      return {stt, status: 'image_failed', detail: error.message};
     }
-    timings.image = Number(((Date.now() - jobStartedAt) / 1000).toFixed(1));
+    timings.image = Number(((Date.now() - imageStartedAt) / 1000).toFixed(1));
+    if (context.imageCache) {
+      context.imageCache[String(stt)] = {promptHash, url: imageUrl, at: new Date().toISOString()};
+      writeImageCache(context);
+    }
   }
   let story;
   try { story = await publishStory(context.token, record.Title, content, imageUrl); } catch (error) { return {stt, status: 'publish_failed', detail: error.message}; }
@@ -716,4 +651,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = {parseCsv, csvToObjects, normalize, stripChapterPrefixes, matchViaPage, parseDocument, buildContent, hashPrompt, imageCachePath, readImageCache, rememberImageJob, IMAGE_JOB_TIMEOUT_MS, buildLinkUpdatePayload, verifyLinksViaGviz, writeLinksViaWebhook};
+module.exports = {parseCsv, csvToObjects, normalize, stripChapterPrefixes, matchViaPage, parseDocument, buildContent, hashPrompt, imageCachePath, readImageCache, generateImage, IMAGE_TIMEOUT_MS, buildLinkUpdatePayload, verifyLinksViaGviz, writeLinksViaWebhook};

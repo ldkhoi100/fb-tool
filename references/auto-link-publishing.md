@@ -19,11 +19,10 @@ node scripts/auto-link-publish.js publish CONVERSATION <STT[,STT...]> [--json FI
 - Pass `--sheet-csv FILE` when the `Story` tab is not link-shared: save the CSV exported from the logged-in browser tab first.
 - Pass `--doc-dir DIR` to read `<stt>.html` from that directory instead of downloading the document, for a document that is not link-shared. Export the tab in the browser first and save the HTML with the STT as the file name.
 - `--dry-run` validates the document and prints the part titles, paragraph count and content size without generating an image or publishing. Use it to confirm a repaired tab before the real run.
-- The script starts an asynchronous image job as soon as the row is read and keeps working on the document while the provider renders. The job id is stored in `auto-link-image-cache.json` in the conversation directory, keyed by STT and a hash of the `Prompt image` value.
-- The client waits up to **60 seconds** for the image job. On timeout it records `image_failed` with `imageJob` and saves the pending `job` id in `auto-link-image-cache.json`; the next `publish` checks that job first and reuses its URL if ready instead of creating a new job.
-- When the document needs a repair, the job keeps rendering on the server while you repair the tab. The next `publish` run finds the finished job and publishes without waiting for an image, so the repair time overlaps the render instead of adding to it.
-- `imageJob` appears in the `doc_chapter_fix_required` result. Keep the cache file between runs.
-- Add `--validate-first` to check the document before spending an image. Use it when a document is likely to need repair; otherwise keep the default parallel order for speed.
+- After the document validates, the script generates the cover image with a **synchronous** `POST /api/image.php` request and waits up to **180 seconds** (`IMAGE_TIMEOUT_MS`), with one retry for a 5xx/network timeout. The async `job` polling endpoint is not used because the server's job registry can stay `pending` forever even after Argolink has already produced the image.
+- On success the returned image URL is stored in `auto-link-image-cache.json` in the conversation directory (keyed by STT and a hash of the `Prompt image` value) before publishing; if publishing fails, the next `publish` reuses the cached URL while it is still alive (`imageAlive`) and deletes the entry after successful publish.
+- When the document needs a repair, no image is generated yet; repair the document, then run `publish` again so the cover is generated once and used immediately.
+- Add `--validate-first` to check the document before spending an image. Use it when a document is likely to need repair; otherwise keep the default flow for speed.
 
 ## Preflight before the first run
 
@@ -93,7 +92,7 @@ Treat the document as broken when either:
    - `Enter` splits the paragraph at the caret. Wait about a second between the collapse and `Enter`; pressing `Enter` while the heading is still selected deletes the heading.
 3. When the heading is glued after the last sentence of a paragraph and the split would move that sentence's full stop, place the caret just after the punctuation instead: find the last words of that sentence, then `ArrowRight` twice before `Enter`.
 4. Export the same tab after each split and verify that every heading is a standalone paragraph and no block carries an inline `CHAPTER`. If a heading disappeared, press `Ctrl+Z` immediately and retry with longer waits.
-5. Close the document tab, then run the same `publish` command again. The cover image comes from the job cache, so the repair costs no second image.
+5. Close the document tab, then run the same `publish` command again. No cover image was spent before the repair, so this publish generates the image once.
 6. Repair only the tab of the STT being processed. If the tab is read-only or the verification still fails, stop with `doc_chapter_fix_failed` and report the exact heading; never publish from a broken document.
 
 Google Docs renders text on a canvas, so headings can only be located with the document find bar and repaired with keyboard editing; verification always uses the exported HTML.
@@ -112,15 +111,15 @@ Escape `&`, `<` and `>` in every text node. `/api/stories` splits parts on the `
 
 ## Generate the cover image
 
-`publish` starts an asynchronous job with the profile write key:
+`publish` calls `/api/image.php` synchronously with the profile write key:
 
 ```json
-{"prompt": "<Prompt image column>", "aspect_ratio": "16:9", "resolution": "1k", "async": true, "job": "<32 hex>"}
+{"prompt": "<Prompt image column>", "aspect_ratio": "16:9", "resolution": "1k"}
 ```
 
-- The client sends its own `job` id and stops waiting after about 2.5 seconds; the server keeps rendering with `ignore_user_abort`. Read the result with `GET /api/image.php?profile=<profile>&job=<id>` → `state` is `pending`, `ready` (with `url`) or `failed`.
-- Do not call the endpoint synchronously for a batch: a synchronous render blocks for 20–35 seconds.
-- `409 image_key_missing` → the operator must save the Argolink key in the dashboard. `502 image_failed` with `upstreamStatus` 401/403 → the provider IP allowlist no longer matches the server; report it instead of retrying.
+- The request normally returns HTTP 200 with `{url}` in 20–35 seconds (Argolink Seedream 5.5). The client waits up to **180 seconds** (`IMAGE_TIMEOUT_MS`) and retries once only for a 5xx/network timeout.
+- The async job mode (`async: true`, `job` + `GET ...&job=<id>`) is intentionally not used: the server's job record can remain `state: "pending"` indefinitely even when Argolink shows the task `Succeeded` in under a minute, so polling it only ends in a false 60s timeout.
+- `409 image_key_missing` → the operator must save the Argolink key in the dashboard. `502 image_failed` with `upstreamStatus` 401/403 → the provider IP allowlist no longer matches the server; report it instead of retrying. Other 4xx validation errors are never retried.
 - The Argolink key never leaves the server; the client only receives the file URL.
 
 ## Publish
@@ -163,7 +162,7 @@ The browser fallback run creates one spreadsheet tab, one document tab per repai
 - Sheet query for one STT: well under a second; never reload the full sheet to verify a cell.
 - Image generation dominates (roughly 20-35 seconds) and accepts up to three concurrent requests.
 - Publishing takes about 5 seconds per story.
-- Retry a 5xx or timeout once for the image and publish steps. Never retry `422` or any validation error.
+- Retry a 5xx or timeout once for the image and publish steps. Never retry `409`, `422`, or any other 4xx validation error.
 - Stop the run at the first failed step of a Reel, report the step, and do not publish that story.
 
 ## Known pitfalls
@@ -174,7 +173,7 @@ The browser fallback run creates one spreadsheet tab, one document tab per repai
 - `Enter` while a heading is still selected deletes the heading; collapse the selection first and wait about a second.
 - `gviz` answers are cached; add a cache-buster when verifying a write.
 - `publish` skips an STT whose `Link Mới` is filled; clear that cell first when a test needs a fresh link.
-- The image job returns in about 2.5 seconds because the client stops waiting; the website must run the version with the `async` job endpoint.
+- The server's async `job` status can stay `pending` forever after Argolink already finished; keep using the synchronous `POST /api/image.php` → `{url}` response (with the 180s timeout) instead of waiting on job polling.
 
 ## Status to action
 
@@ -190,7 +189,7 @@ The browser fallback run creates one spreadsheet tab, one document tab per repai
 | `doc_link_invalid` | `Full story` lacks the document id or `tab=` value; fix the row. |
 | `no_chapters` | The tab has no `CHAPTER`/`PART` heading; check the tab id. |
 | `doc_chapter_fix_required` | Repair with `repair.steps`, verify the export, run `publish` again. |
-| `image_failed` | Image job timed out (60s) or failed; the timed-out `job` id is cached for the next `publish` to recheck. Check `image_key_missing`, provider IP allowlist, and key quota. |
+| `image_failed` | Synchronous image request failed or timed out after 180s (one 5xx/timeout retry already ran). Check `image_key_missing`, provider IP allowlist, and key quota. A successfully generated image URL is cached before publish and reused if publish fails. |
 | `publish_failed` | The one retry already ran; tell the user briefly that publishing failed and stop; omit raw HTTP status unless the user asks for technical diagnostics. |
 | `LINK_UPDATE_LINK_PRESENT` | `Link Mới` already has a manual value; webhook left it unchanged — report it. |
 | `LINK_UPDATE_ROW_NOT_FOUND` | STT missing in fixed `Story` tab. |

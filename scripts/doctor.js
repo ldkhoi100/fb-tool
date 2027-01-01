@@ -262,26 +262,16 @@ async function main() {
 
   if (args.deep) {
     const deep = await time(async () => {
-      const job = require('node:crypto').randomBytes(16).toString('hex');
       const url = new URL('/api/image.php', SITE);
       url.searchParams.set('profile', profile);
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2500);
-      try {
-        await fetch(url, {method: 'POST', headers: {'X-FB-Profile-Key': key, 'Content-Type': 'application/json'}, body: JSON.stringify({prompt: 'Doctor probe: a plain white cup on a wooden table, daylight', aspect_ratio: '16:9', resolution: '1k', async: true, job}), signal: controller.signal});
-      } catch { /* aborted after queueing */ } finally { clearTimeout(timer); }
-      const begin = Date.now();
-      for (;;) {
-        const statusUrl = new URL('/api/image.php', SITE);
-        statusUrl.searchParams.set('profile', profile);
-        statusUrl.searchParams.set('job', job);
-        const state = await request(statusUrl, {headers: {'X-FB-Profile-Key': key}});
-        if (state.status !== 200) throw new Error('GET job HTTP ' + state.status);
-        if (state.body?.state === 'ready') return state.body.url;
-        if (state.body?.state === 'failed') throw new Error('Job failed: ' + JSON.stringify(state.body).slice(0, 120));
-        if (Date.now() - begin > 120000) throw new Error('Timeout job');
-        await new Promise(resolve => setTimeout(resolve, 2000));
-      }
+      const result = await request(url, {
+        method: 'POST',
+        headers: {'X-FB-Profile-Key': key, 'Content-Type': 'application/json'},
+        body: JSON.stringify({prompt: 'Doctor probe: a plain white cup on a wooden table, daylight', aspect_ratio: '16:9', resolution: '1k'}),
+      }, 180000);
+      if (result.status === 200 && result.body?.url) return result.body.url;
+      const detail = 'HTTP ' + result.status + ', ' + (result.body?.status || 'unknown') + (result.body?.upstreamStatus ? ', upstream ' + result.body.upstreamStatus : '');
+      throw new Error('Image failed (' + detail + ')');
     });
     add('Image deep test', deep.ok ? 'ok' : 'fail', deep.ok ? deep.value : deep.error.message, deep.ms);
   }

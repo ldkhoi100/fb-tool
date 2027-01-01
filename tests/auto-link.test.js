@@ -23,8 +23,8 @@ const {
   hashPrompt,
   imageCachePath,
   readImageCache,
-  rememberImageJob,
-  IMAGE_JOB_TIMEOUT_MS,
+  generateImage,
+  IMAGE_TIMEOUT_MS,
   buildLinkUpdatePayload,
   writeLinksViaWebhook,
 } = require('../scripts/auto-link-publish');
@@ -129,18 +129,47 @@ test('prompt hash is stable and separates different prompts', () => {
   assert.match(hashPrompt('x'), /^[0-9a-f]{32}$/);
 });
 
-test('image timeout is 60s and timed-out job id is cached for the next publish check', () => {
-  assert.equal(IMAGE_JOB_TIMEOUT_MS, 60000);
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-image-timeout-cache-'));
+test('cover image uses synchronous /api/image.php directly with 180s timeout and one retry on 5xx', async () => {
+  assert.equal(IMAGE_TIMEOUT_MS, 180000);
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'auto-link-publish.js'), 'utf8');
+  assert.equal(source.includes('async: true'), false);
+  assert.equal(/awaitImageJob|startImageJob|rememberImageJob/.test(source), false);
+  assert.match(source, /body: JSON\.stringify\(\{prompt, aspect_ratio: '16:9', resolution: '1k'\}\)/);
+  assert.match(source, /if \(result\.status === 200 && result\.body && typeof result\.body\.url === 'string' && result\.body\.url\) return result\.body\.url;/);
+  assert.match(source, /context\.imageCache\[String\(stt\)\] = \{promptHash, url: imageUrl, at: new Date\(\)\.toISOString\(\)\};/);
+  const doctorSource = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'doctor.js'), 'utf8');
+  assert.match(doctorSource, /body: JSON\.stringify\(\{prompt: 'Doctor probe: a plain white cup on a wooden table, daylight', aspect_ratio: '16:9', resolution: '1k'\}\)/);
+  assert.equal(doctorSource.includes('async: true, job'), false);
+  const originalFetch = global.fetch;
   try {
-    const context = {cachePath: imageCachePath(directory), imageCache: {}};
-    assert.equal(rememberImageJob(context, '228', 'prompt-hash-228', 'job-timeout-228'), true);
-    const saved = readImageCache(directory);
-    assert.equal(saved['228'].promptHash, 'prompt-hash-228');
-    assert.equal(saved['228'].job, 'job-timeout-228');
-    assert.equal(Number.isFinite(Date.parse(saved['228'].at)), true);
+    let calls = 0;
+    const seen = [];
+    global.fetch = async (url, options) => {
+      calls += 1;
+      seen.push({url: String(url), method: options.method, headers: options.headers, body: JSON.parse(options.body)});
+      if (calls === 1) return {status: 502, text: async () => JSON.stringify({status: 'image_failed', upstreamStatus: 502})};
+      return {status: 200, text: async () => JSON.stringify({url: 'https://files.example/cover.png'})};
+    };
+    const imageUrl = await generateImage('ldk02', 'k'.repeat(64), 'prompt text');
+    assert.equal(imageUrl, 'https://files.example/cover.png');
+    assert.equal(calls, 2);
+    assert.equal(seen[0].method, 'POST');
+    assert.match(seen[0].url, /\/api\/image\.php\?profile=ldk02$/);
+    assert.equal(seen[0].headers['X-FB-Profile-Key'], 'k'.repeat(64));
+    assert.equal(seen[0].body.prompt, 'prompt text');
+    assert.equal(seen[0].body.aspect_ratio, '16:9');
+    assert.equal(seen[0].body.resolution, '1k');
+    assert.equal('async' in seen[0].body, false);
+    assert.equal('job' in seen[0].body, false);
+    let noRetryCalls = 0;
+    global.fetch = async () => {
+      noRetryCalls += 1;
+      return {status: 409, text: async () => JSON.stringify({status: 'image_key_missing'})};
+    };
+    await assert.rejects(() => generateImage('ldk02', 'k'.repeat(64), 'x'), /Image failed \(HTTP 409, image_key_missing\)/);
+    assert.equal(noRetryCalls, 1);
   } finally {
-    fs.rmSync(directory, {recursive: true, force: true});
+    global.fetch = originalFetch;
   }
 });
 
