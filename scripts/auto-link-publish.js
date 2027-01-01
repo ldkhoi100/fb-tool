@@ -372,6 +372,14 @@ function hashPrompt(prompt) {
   return require('node:crypto').createHash('sha256').update(String(prompt)).digest('hex').slice(0, 32);
 }
 
+async function imageJobState(profile, key, job) {
+  const url = new URL('/api/image.php', SITE);
+  url.searchParams.set('profile', profile);
+  url.searchParams.set('job', job);
+  const result = await requestJson(url, {headers: {'X-FB-Profile-Key': key}}, 30000);
+  return result.status === 200 ? result.body : {state: 'unknown', status: result.status};
+}
+
 // Use the synchronous /api/image.php response ({url}) directly. The server-side async job
 // registry can leave jobs "pending" forever even after Argolink generated the image, so the
 // client must not depend on async job polling to retrieve the finished cover.
@@ -452,11 +460,24 @@ async function publishOne(context, stt) {
   const prompt = String(record['Prompt image'] || '');
   const promptHash = hashPrompt(prompt);
   let cachedImage = null;
+  let stalePendingJob = null;
   if (!context.dryRun) {
     const entry = context.imageCache ? context.imageCache[String(stt)] : null;
-    if (entry && entry.promptHash === promptHash && entry.url && await imageAlive(entry.url)) {
-      cachedImage = entry.url;
-      timings.imageCache = true;
+    if (entry && entry.promptHash === promptHash) {
+      if (entry.url && await imageAlive(entry.url)) {
+        cachedImage = entry.url;
+        timings.imageCache = true;
+      } else if (entry.job) {
+        // Legacy async-job cache: reuse it if the server now reports ready, but never start a
+        // new image generation while the old job is still pending (it may already be billed).
+        const state = await imageJobState(context.profile, context.key, entry.job).catch(() => ({state: 'unknown'}));
+        if (state.state === 'ready' && state.url) {
+          cachedImage = state.url;
+          timings.imageCache = true;
+        } else if (state.state === 'pending') {
+          stalePendingJob = entry.job;
+        }
+      }
     }
   }
 
@@ -501,6 +522,14 @@ async function publishOne(context, stt) {
 
   let imageUrl = cachedImage;
   if (!imageUrl) {
+    if (stalePendingJob) {
+      return {
+        stt,
+        status: 'image_failed',
+        pendingImageJob: true,
+        detail: 'Ảnh cũ của Reel này đã được Argolink tạo nhưng job trên fbtool.site vẫn pending; không tự tạo ảnh mới để tránh tính phí 2 lần. Kiểm tra Argolink Generation Tasks / xử lý thủ công rồi chạy lại.',
+      };
+    }
     const imageStartedAt = Date.now();
     try {
       imageUrl = await generateImage(context.profile, context.key, prompt);

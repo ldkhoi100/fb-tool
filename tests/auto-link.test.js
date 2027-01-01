@@ -135,6 +135,9 @@ test('cover image uses one synchronous /api/image.php POST with 180s timeout and
   assert.equal(source.includes('async: true'), false);
   assert.equal(/awaitImageJob|startImageJob|rememberImageJob/.test(source), false);
   assert.match(source, /Exactly one POST per publish attempt: never auto-retry/);
+  assert.match(source, /stalePendingJob = entry\.job/);
+  assert.match(source, /if \(stalePendingJob\) \{/);
+  assert.match(source, /không tự tạo ảnh mới để tránh tính phí 2 lần/);
   assert.match(source, /body: JSON\.stringify\(\{prompt, aspect_ratio: '16:9', resolution: '1k'\}\)/);
   assert.match(source, /if \(result\.status === 200 && result\.body && typeof result\.body\.url === 'string' && result\.body\.url\) return result\.body\.url;/);
   assert.match(source, /context\.imageCache\[String\(stt\)\] = \{promptHash, url: imageUrl, at: new Date\(\)\.toISOString\(\)\};/);
