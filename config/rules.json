@@ -1,6 +1,9 @@
 {
   "reelsPerPage": 5,
   "maxPageWorkers": 3,
+  "statsMaxPageWorkers": 2,
+  "statsAccessBlockWaitMs": 120000,
+  "statsAccessBlockWorkerLimit": 1,
   "reelCardScanLimit": 12,
   "retryLimit": 1,
   "minimalScrollLimit": 1,

@@ -178,6 +178,9 @@ test('configured-worker scan accepts the first simple Page link with task tab cl
   assert.match(auto, /Do not inspect previews.*validate the link's landing page/i);
   assert.match(auto, /working state at once/); assert.doesNotMatch(auto, /fallback pass|First pass/);
   assert.equal(RULES.maxPageWorkers, 3);
+  assert.equal(RULES.statsMaxPageWorkers, 2);
+  assert.equal(RULES.statsAccessBlockWaitMs, 120000);
+  assert.equal(RULES.statsAccessBlockWorkerLimit, 1);
   assert.equal(Object.prototype.hasOwnProperty.call(RULES, 'linkMaxWorkers'), false);
   assert.doesNotMatch(auto, /linkMaxWorkers/);
   const linkRunner = fs.readFileSync(path.join(__dirname, '..', 'assets', 'link-code-runner.js'), 'utf8');

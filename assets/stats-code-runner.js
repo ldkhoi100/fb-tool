@@ -50,7 +50,7 @@ if (new Set(pages.map(page => page.pageId)).size !== pages.length) throw new Err
 if (!SOURCE_RUN_ID) throw new Error('Replace __FB_TOOL_SOURCE_RUN_ID__ with the prepared sourceRunId (or "initial")');
 
 const rules = Object.assign(
-  {reelsPerPage: 5, reelCardScanLimit: 12, maxPageWorkers: 3, retryLimit: 1, statsActionPauseMs: 600,
+  {reelsPerPage: 5, reelCardScanLimit: 12, maxPageWorkers: 3, statsMaxPageWorkers: 2, statsAccessBlockWaitMs: 120000, statsAccessBlockWorkerLimit: 1, retryLimit: 1, statsActionPauseMs: 600,
     statsZeroGridWaitMs: 2000, gridOperationTimeoutMs: 10000, statsRecoveryDelayMs: 1000, statsRunnerRetryBudgetMs: 20000,
     pageSwitchSettleMs: 1500},
   RULES || {}
@@ -88,10 +88,12 @@ if (RUN_META && typeof RUN_META === 'object' && !Array.isArray(RUN_META)) {
     pages: Object.fromEntries(pages.map(page => [page.pageId, {name: page.name, url: page.url}]))
   };
 }
-// Page-count worker tiers: <10 Pages => 1 worker, <30 => 2, >=30 => 3; hard ceiling 3.
+// /stats-fanpage worker tiers: <10 Pages => 1 worker, >=10 Pages => 2 workers; hard ceiling 2.
+// A resumed call after an access warning passes rules.maxPageWorkers = 1 to cap that whole run.
 const workerScopeCount = Math.max(1, Array.isArray(metadata.scope) && metadata.scope.length ? metadata.scope.length : pages.length);
-const pageBasedWorkerLimit = workerScopeCount < 10 ? 1 : (workerScopeCount < 30 ? 2 : 3);
-const configuredWorkerLimit = Math.max(1, Math.min(3, Number(rules.maxPageWorkers) || 3, pageBasedWorkerLimit, pages.length));
+const pageBasedWorkerLimit = workerScopeCount < 10 ? 1 : 2;
+const statsCeiling = Math.max(1, Math.min(2, Number(rules.statsMaxPageWorkers) || 2));
+const configuredWorkerLimit = Math.max(1, Math.min(statsCeiling, Number(rules.maxPageWorkers) || 3, pageBasedWorkerLimit, pages.length));
 const tabsOpened = [];
 if (tabIds.length < configuredWorkerLimit && tools.browser && tools.browser.tabs && typeof tools.browser.tabs.open === 'function') {
   while (tabIds.length < configuredWorkerLimit) {
@@ -402,7 +404,20 @@ if (retryLater && !stopped) {
 }
 results.sort((left, right) => (order.get(left.page.pageId) ?? Number.MAX_SAFE_INTEGER) - (order.get(right.page.pageId) ?? Number.MAX_SAFE_INTEGER));
 pageSummaries.sort((left, right) => (order.get(left.pageId) ?? Number.MAX_SAFE_INTEGER) - (order.get(right.pageId) ?? Number.MAX_SAFE_INTEGER));
-const retryPages = retryLater ? pending.slice() : [];
+const accessBlock = Boolean(stopped && stopped.code === 'ACCESS_BLOCK');
+let retryPages = retryLater ? pending.slice() : [];
+let retryAfterMs = null;
+let reducedWorkerLimit = null;
+if (accessBlock) {
+  // Return every Page that has not produced a final snapshot yet so the agent can wait
+  // statsAccessBlockWaitMs and resume the SAME run with max 1 worker.
+  const finishedIds = new Set(results.map(result => result.page.pageId));
+  retryPages = pages.filter(page => !finishedIds.has(page.pageId))
+    .sort((left, right) => (order.get(left.pageId) ?? Number.MAX_SAFE_INTEGER) - (order.get(right.pageId) ?? Number.MAX_SAFE_INTEGER));
+  retryAfterMs = Number.isFinite(Number(rules.statsAccessBlockWaitMs)) ? Math.max(0, Number(rules.statsAccessBlockWaitMs)) : 120000;
+  reducedWorkerLimit = Math.max(1, Math.min(1, Number(rules.statsAccessBlockWorkerLimit) || 1));
+  stopped = {...stopped, retryAfterMs, reducedWorkerLimit, pendingCount: retryPages.length};
+}
 const summary = {
   pageCount: pages.length,
   scopePageCount: metadata.scope.length,
@@ -423,8 +438,8 @@ if (results.length) {
     batch = await downloadBatch(payload, tabIds[0]);
   } catch (error) {
     if (!stopped) throw error;
-    return {ok: false, stopped, metadata, summary, batch: null, diagnostics, retryPages, tabIds: tabIds.slice(), error: 'Batch download failed: ' + String(error.message || error)};
+    return {ok: false, stopped, metadata, summary, batch: null, diagnostics, retryPages, ...(accessBlock ? {retryAfterMs, reducedWorkerLimit} : {}), tabIds: tabIds.slice(), error: 'Batch download failed: ' + String(error.message || error)};
   }
 }
-if (stopped) return {ok: false, stopped, metadata, summary, batch, diagnostics, retryPages, tabIds: tabIds.slice()};
-return {ok: true, stopped: null, metadata, summary, batch, diagnostics, retryPages, tabIds: tabIds.slice()};
+if (stopped) return {ok: false, stopped, metadata, summary, batch, diagnostics, retryPages, ...(accessBlock ? {retryAfterMs, reducedWorkerLimit} : {}), tabIds: tabIds.slice()};
+return {ok: true, stopped: null, metadata, summary, batch, diagnostics, retryPages, ...(accessBlock ? {retryAfterMs, reducedWorkerLimit} : {}), tabIds: tabIds.slice()};

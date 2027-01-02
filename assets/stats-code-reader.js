@@ -72,7 +72,7 @@ function readStatsGrid(args) {
   const mainText = main && main.innerText || '';
   const unavailableMatch = bodyText.match(/(?:Bạn hiện không xem được nội dung này|Nội dung này hiện không hiển thị|This content isn't available right now|This content isn’t available right now)/i);
   const temporaryUnavailableMatch = bodyText.match(/(?:Trang này hiện không hiển thị|This Page Isn't Available Right Now|This Page isn’t available right now|This Page is not available right now)/i);
-  const accessBlockMatch = bodyText.match(/(?:Bạn tạm thời bị chặn|bạn đang thao tác quá nhanh|you(?:'|’)re posting too fast|we temporarily blocked|tạm thời không thể thực hiện|action block|too-fast-use)/i);
+  const accessBlockMatch = bodyText.match(/(?:Bạn tạm thời bị chặn|bạn đang thao tác quá nhanh|you(?:'|’)re posting too fast|you(?:'|’)re doing that too fast|we temporarily blocked|tạm thời không thể thực hiện|action block|too-fast-use|hoạt động bất thường|truy cập bất thường|hành vi truy cập bất thường|unusual activity|unusual traffic|suspicious activity|we(?:'|’)ve detected unusual|we have detected unusual|chúng tôi (?:đã )?phát hiện (?:hoạt động|hành vi) bất thường)/i);
   const checkpointMatch = /\/checkpoint(?:\/|\?|$)/i.test(location.href) || /(xác minh bảo mật|security check|confirm your identity|we need to confirm|enter the security code|tài khoản của bạn đã bị khóa|your account has been locked)/i.test(bodyText);
   const loginUrl = /\/login(?:\/|\.php|\?|$)/i.test(location.href);
   const loginDialog = [...document.querySelectorAll('[role="dialog"]')].filter(visible).find(d => LOGIN_HINT_TEXT.test((d.innerText || '').trim()) || !!d.querySelector('input[name="email"], input[name="pass"], input[type="password"]'));
